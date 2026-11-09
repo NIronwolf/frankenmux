@@ -23,8 +23,8 @@ Read a linked doc only when your task touches it.
 
 ## Workflow in one paragraph
 
-Every change starts as a Gitea issue (`status:triage`). Work starts only after the owner
-marks it `status:ready`. Create the branch `<issue#>-slug` from `main`, then open a PR
+Every change starts as a Gitea issue (`status/triage`). Work starts only after the owner
+marks it `status/ready`. Create the branch `<issue#>-slug` from `main`, then open a PR
 that says `Closes #N`, with a Conventional Commits title and an Evidence table. CI must
 pass, and the review required by the PR's risk tier must be done. The orchestrator then
 squash-merges. Details: [docs/workflow.md](docs/workflow.md).

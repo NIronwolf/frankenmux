@@ -5,9 +5,9 @@ Repo: the `origin` Gitea remote, `nironwolf/frankenmux` (CLI: `tea`, already log
 ## Issue lifecycle
 
 1. **Draft.** An agent or the owner opens an issue from a template in
-   `.gitea/ISSUE_TEMPLATE/`, labeled `status:triage`. Exploring in order to *write* the
+   `.gitea/ISSUE_TEMPLATE/`, labeled `status/triage`. Exploring in order to *write* the
    issue is fine. Implementing is not.
-2. **Ready.** The owner applies `status:ready` (or approves in a comment).
+2. **Ready.** The owner applies `status/ready` (or approves in a comment).
 3. **Branch** `<issue#>-<short-slug>` (e.g. `14-libmpv-render-context`) from `main`.
    Parallel agents each work in their own worktree.
 4. **PR** with a body that says `Closes #N`. Fill in the template, including the
@@ -27,14 +27,17 @@ state it, so nobody has to read the whole thread.
 | status | `triage`, `ready`, `blocked`, `needs-owner` |
 | risk | `low`, `high` |
 | area | `render`, `color`, `media`, `inventory`, `merge`, `ui`, `settings`, `integrations`, `build`, `docs` |
-| other | `needs:windows-validation`, `agent:codex` (scoped tightly enough to delegate) |
+| other | `needs/windows-validation`, `agent/codex` (scoped tightly enough to delegate) |
 
+Labels are scoped (`scope/name`). `type/`, `status/` and `risk/` are **exclusive**: an
+issue can have only one label from each of those scopes, so applying `status/ready`
+removes `status/triage` automatically. `area/` labels can be combined.
 `scripts/gitea-labels.sh` creates the labels and is safe to re-run.
 
 ## Review tiers
 
-- `risk:low` (docs, tests, small refactors, UI polish): self-check plus CI.
-- `risk:high` (rendering, color, sync/alignment, merge/staging/verification, schema and
+- `risk/low` (docs, tests, small refactors, UI polish): self-check plus CI.
+- `risk/high` (rendering, color, sync/alignment, merge/staging/verification, schema and
   migrations, source immutability, cgo/native code, path handling, secrets): a
   cross-family review is required. Each blocking finding must be fixed or rebutted in
   the PR.
@@ -74,7 +77,7 @@ amends `docs/brief/`.
 
 ```sh
 tea issues ls --repo nironwolf/frankenmux --state open
-tea issues create --repo nironwolf/frankenmux --title "..." --labels type:feature,status:triage --body-file FILE
+tea issues create --repo nironwolf/frankenmux --title "..." --labels type/feature,status/triage --body-file FILE
 tea pulls create --repo nironwolf/frankenmux --head BRANCH --base main --title "feat(x): ..." --description "Closes #N ..."
 tea comment --repo nironwolf/frankenmux N "review findings..."
 ```

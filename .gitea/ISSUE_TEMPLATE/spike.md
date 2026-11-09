@@ -1,7 +1,7 @@
 ---
 name: Spike
 about: Time-boxed investigation that produces findings, not product code
-labels: ["type:spike", "status:triage"]
+labels: ["type/spike", "status/triage"]
 ---
 ## Question
 The single question this spike answers.

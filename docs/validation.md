@@ -17,10 +17,10 @@ macOS: `compiled` at most unless stated otherwise. Write "unverified" honestly.
 The owner's Windows laptop runs T3 but is not always on.
 
 - When it shows up in `t3_environment_links`, an agent can build and run there directly.
-- When it does not, label the issue or PR `needs:windows-validation`, merge on lower
+- When it does not, label the issue or PR `needs/windows-validation`, merge on lower
   evidence if the issue allows, and keep going. Before a milestone closes, every
-  `needs:windows-validation` item must be resolved or explicitly deferred by the owner.
-- Each `risk:high` PR includes a short Windows check script or checklist.
+  `needs/windows-validation` item must be resolved or explicitly deferred by the owner.
+- Each `risk/high` PR includes a short Windows check script or checklist.
 
 ## Test media
 

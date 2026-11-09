@@ -1,6 +1,6 @@
 SHELL := bash
 VERSION := $(shell git describe --tags --always --dirty)
-LDFLAGS := -X example.com/frankenmux/internal/buildinfo.Version=$(VERSION)
+LDFLAGS := -X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(VERSION)
 
 .PHONY: fmt vet test build build-windows license check
 fmt:

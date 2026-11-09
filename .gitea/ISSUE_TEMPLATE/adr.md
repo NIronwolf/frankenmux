@@ -1,7 +1,7 @@
 ---
 name: Decision (ADR)
 about: Record a hard-to-reverse decision
-labels: ["type:adr", "status:triage", "risk:high"]
+labels: ["type/adr", "status/triage", "risk/high"]
 ---
 ## Decision needed
 ## Options and evidence

@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 
-	"example.com/frankenmux/internal/buildinfo"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo"
 )
 
 func main() {
