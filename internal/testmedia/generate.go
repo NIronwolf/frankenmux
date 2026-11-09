@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package testmedia generates small synthetic, disposable media fixtures.
+package testmedia
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// ErrUnsupported identifies an optional capability absent from the local ffmpeg.
+var ErrUnsupported = errors.New("unsupported ffmpeg capability")
+
+// Spec describes source frames. Offset and CutStart/CutEnd refer to source frame
+// identities; cuts use a half-open interval. Output timestamps start at zero.
+// SAR is a rational string such as "1/1"; empty means square pixels.
+type Spec struct {
+	Width, Height, FPSNum, FPSDen, Frames int
+	StartOffset, CutStart, CutEnd         int
+	Range, Matrix, Primaries, Transfer    string
+	HDR10                                 bool
+	AudioTracks                           int
+	Subtitle                              bool
+	SAR                                   string
+}
+
+// Variants covers rates, source alignment, missing scenes, independent color
+// metadata, HDR10 signaling, display aspect ratios, and selectable streams.
+func Variants() map[string]Spec {
+	base := Spec{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Frames: 72}
+	m := map[string]Spec{}
+	for _, n := range []string{"fps23976", "fps24", "fps25", "offset12", "cut", "tags_bt709_full", "tags_matrix_only", "tags_bt601", "range_full", "tags_none", "hdr10", "aspect_239", "aspect_178", "av_multi"} {
+		m[n] = base
+	}
+	edit := func(n string, f func(*Spec)) { s := m[n]; f(&s); m[n] = s }
+	edit("fps23976", func(s *Spec) { s.FPSNum = 24000; s.FPSDen = 1001 })
+	edit("fps25", func(s *Spec) { s.FPSNum = 25; s.Frames = 75 })
+	edit("offset12", func(s *Spec) { s.StartOffset = 12 })
+	edit("cut", func(s *Spec) { s.Frames = 96; s.CutStart = 48; s.CutEnd = 72 })
+	edit("tags_bt709_full", func(s *Spec) { s.Range = "pc"; s.Matrix = "bt709"; s.Primaries = "bt709"; s.Transfer = "bt709" })
+	edit("tags_matrix_only", func(s *Spec) { s.Matrix = "bt709" })
+	edit("tags_bt601", func(s *Spec) {
+		s.Range = "tv"
+		s.Matrix = "smpte170m"
+		s.Primaries = "smpte170m"
+		s.Transfer = "smpte170m"
+	})
+	edit("range_full", func(s *Spec) { s.Range = "pc" })
+	edit("hdr10", func(s *Spec) {
+		s.HDR10 = true
+		s.Matrix = "bt2020nc"
+		s.Primaries = "bt2020"
+		s.Transfer = "smpte2084"
+		s.Range = "tv"
+	})
+	edit("aspect_239", func(s *Spec) { s.Width = 860 })
+	edit("av_multi", func(s *Spec) { s.AudioTracks = 2; s.Subtitle = true })
+	return m
+}
+
+// Generate writes only inside dir. The cache key includes the complete spec and
+// ffmpeg version. Completed files are published by rename; failed runs never
+// leave a cache hit. HDR10 requires libx265 and includes mastering/CLL metadata.
+func Generate(ctx context.Context, s Spec, dir string) (string, error) {
+	if s.Width < 80 || s.Height < 40 || s.Width%2 != 0 || s.Height%2 != 0 || s.FPSNum <= 0 || s.FPSDen <= 0 || s.Frames <= 0 || s.StartOffset < 0 || s.StartOffset >= s.Frames || s.Frames > 256 || s.CutStart < 0 || s.CutEnd < s.CutStart || s.CutEnd > s.Frames || s.AudioTracks < 0 || s.AudioTracks > 8 {
+		return "", fmt.Errorf("invalid spec")
+	}
+	count := 0
+	for n := s.StartOffset; n < s.Frames; n++ {
+		if n < s.CutStart || n >= s.CutEnd {
+			count++
+		}
+	}
+	if count == 0 {
+		return "", fmt.Errorf("empty selection")
+	}
+	version, err := exec.CommandContext(ctx, "ffmpeg", "-version").Output()
+	if err != nil {
+		return "", err
+	}
+	data, _ := json.Marshal(s)
+	key := fmt.Sprintf("%x", sha256.Sum256(append(data, strings.SplitN(string(version), "\n", 2)[0]...)))
+	if err = os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, key+".mkv")
+	if st, e := os.Stat(path); e == nil && st.Size() > 0 {
+		return path, nil
+	}
+	enc, _ := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+	filters, _ := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-filters").Output()
+	codec := "ffv1"
+	if strings.Contains(string(enc), "libx264") {
+		codec = "libx264"
+	}
+	if s.HDR10 {
+		if !strings.Contains(string(enc), "libx265") {
+			return "", fmt.Errorf("%w: libx265 required for HDR10", ErrUnsupported)
+		}
+		codec = "libx265"
+	}
+	tmp, err := os.MkdirTemp(dir, ".generate-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=%d/%d:duration=%.9f", s.Width, s.Height, s.FPSNum, s.FPSDen, float64(s.Frames*s.FPSDen)/float64(s.FPSNum))}
+	for i := 0; i < s.AudioTracks; i++ {
+		args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=48000", 440+i*220))
+	}
+	if s.Subtitle {
+		p := filepath.Join(tmp, "caption.srt")
+		if err = os.WriteFile(p, []byte("1\n00:00:00,000 --> 00:00:03,000\nSynthetic fixture\n"), 0600); err != nil {
+			return "", err
+		}
+		args = append(args, "-i", p)
+	}
+	// Twenty cells: WB guards, eight bits repeated twice, WB guards.
+	// drawbox enable is evaluated once per source frame, avoiding per-pixel
+	// expression evaluation across the entire image.
+	cell := s.Width / 20
+	h := s.Height / 8
+	vf := fmt.Sprintf("drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", h)
+	for _, i := range []int{0, 18} {
+		vf += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill", i*cell, cell, h)
+	}
+	for i := 0; i < 16; i++ {
+		vf += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill:enable='mod(floor(n/%d),2)'", (i+2)*cell, cell, h, 1<<uint(i%8))
+	}
+
+	if strings.Contains(string(filters), " drawtext ") {
+		vf += ",drawtext=text='frame %{n} pts %{pts}':x=10:y=h/2:fontsize=24:fontcolor=white"
+	}
+	vf += fmt.Sprintf(",select='gte(n,%d)*not(between(n,%d,%d))',setpts=N/(%d/%d*TB)", s.StartOffset, s.CutStart, s.CutEnd-1, s.FPSNum, s.FPSDen)
+	if s.CutStart == s.CutEnd {
+		vf = strings.Replace(vf, fmt.Sprintf("*not(between(n,%d,%d))", s.CutStart, s.CutEnd-1), "", 1)
+	}
+	if s.SAR != "" {
+		vf += ",setsar=" + s.SAR
+	}
+	for _, tag := range [][2]string{{"range", s.Range}, {"colorspace", s.Matrix}, {"color_primaries", s.Primaries}, {"color_trc", s.Transfer}} {
+		if tag[1] != "" {
+			vf += ",setparams=" + tag[0] + "=" + tag[1]
+		}
+	}
+	args = append(args, "-vf", vf, "-map", "0:v", "-c:v", codec, "-threads", "1")
+	if codec == "libx264" {
+		args = append(args, "-preset", "ultrafast", "-crf", "18")
+	}
+	pix := "yuv420p"
+	if s.HDR10 {
+		pix = "yuv420p10le"
+		args = append(args, "-preset", "ultrafast", "-x265-params", "pools=none:frame-threads=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")
+	}
+	args = append(args, "-pix_fmt", pix)
+	for _, v := range [][2]string{{"-color_range", s.Range}, {"-colorspace", s.Matrix}, {"-color_primaries", s.Primaries}, {"-color_trc", s.Transfer}} {
+		if v[1] != "" {
+			args = append(args, v[0], v[1])
+		}
+	}
+	for i := 0; i < s.AudioTracks; i++ {
+		args = append(args, "-map", fmt.Sprintf("%d:a", i+1))
+	}
+	if s.AudioTracks > 0 {
+		args = append(args, "-c:a", "pcm_s16le")
+	}
+	if s.Subtitle {
+		args = append(args, "-map", fmt.Sprintf("%d:s", s.AudioTracks+1), "-c:s", "srt")
+	}
+	output := filepath.Join(tmp, "output.mkv")
+	args = append(args, "-t", fmt.Sprintf("%.9f", float64(count*s.FPSDen)/float64(s.FPSNum)), output)
+	if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
+		return "", fmt.Errorf("ffmpeg: %w: %s", e, out)
+	}
+	if err = os.Rename(output, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
