@@ -60,7 +60,9 @@ amends `docs/brief/`.
 - **Squash merges.** One commit per issue on `main`. Branch commits can be free-form.
 - **Conventional Commits PR titles**, which become the squash commit: `type(scope): summary`.
   - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`.
-  - Scopes follow the `area:` labels: `feat(render): libmpv GL render context`.
+  - Scopes follow the `area/` labels, plus `ci` (workflows) and `deps` (dependency
+    bumps): `feat(render): libmpv GL render context`, `ci(ci): cache Go modules`.
+    The scope is optional.
   - Gitea appends the PR number on squash. CI lints the title.
   - Breaking changes use `!` (`feat(schema)!: ...`). Before 1.0 they bump the minor version.
 - **Releases** are annotated SemVer tags on `main`:
