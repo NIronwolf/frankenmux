@@ -58,6 +58,34 @@ func TestDecode(t *testing.T) {
 		})
 	}
 }
+
+// TestDecodeWide checks identities beyond eight bits, including an offset
+// that starts above 255 and frames on both sides of the byte boundaries.
+func TestDecodeWide(t *testing.T) {
+	ctx := mediaContext(t)
+	s := Spec{Width: 320, Height: 180, FPSNum: 25, FPSDen: 1, Frames: 800, StartOffset: 250, CutStart: 300, CutEnd: 310}
+	p, err := Generate(ctx, s, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for frame, want := range map[int]int{0: 250, 5: 255, 6: 256, 49: 299, 50: 310, 459: 719, 539: 799} {
+		out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", p, "-vf", fmtSelect(frame), "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := DecodeFrameIndex(img); err != nil || got != want {
+			t.Fatalf("frame %d: got %d, %v; want %d", frame, got, err, want)
+		}
+	}
+	if _, err := Generate(ctx, Spec{Width: 320, Height: 180, FPSNum: 25, FPSDen: 1, Frames: MaxFrames + 1}, t.TempDir()); err == nil {
+		t.Fatal("accepted more frames than the code holds")
+	}
+}
+
 func TestDecodeInvalid(t *testing.T) {
 	if _, err := DecodeFrameIndex(image.NewGray(image.Rect(0, 0, 1, 1))); err == nil {
 		t.Fatal("accepted tiny image")
@@ -71,6 +99,10 @@ func TestDecodeInvalid(t *testing.T) {
 	}
 	if _, err := DecodeFrameIndex(img); err == nil {
 		t.Fatal("accepted corrupt repetition")
+	}
+	img.SetGray(2*32+16, 22, color.Gray{})
+	if _, err := DecodeFrameIndex(img); err == nil {
+		t.Fatal("accepted missing high row")
 	}
 }
 
