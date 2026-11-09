@@ -1,0 +1,13 @@
+# Owner-only, never commit
+local/
+
+# Build output
+/bin/
+/dist/
+/build/bin/
+
+# Media and test artifacts
+*.mkv
+*.mp4
+*.m2ts
+testdata/generated/
