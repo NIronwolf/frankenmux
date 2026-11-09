@@ -15,6 +15,13 @@ import (
 	"strings"
 )
 
+// MaxFrames is the largest number of source identities the frame code holds.
+const MaxFrames = 1 << 16
+
+// generatorVersion changes whenever the encoded picture changes, so that stale
+// cached fixtures are never reused.
+const generatorVersion = "2"
+
 // ErrUnsupported identifies an optional capability absent from the local ffmpeg.
 var ErrUnsupported = errors.New("unsupported ffmpeg capability")
 
@@ -69,7 +76,7 @@ func Variants() map[string]Spec {
 // ffmpeg version. Completed files are published by rename; failed runs never
 // leave a cache hit. HDR10 requires libx265 and includes mastering/CLL metadata.
 func Generate(ctx context.Context, s Spec, dir string) (string, error) {
-	if s.Width < 80 || s.Height < 40 || s.Width%2 != 0 || s.Height%2 != 0 || s.FPSNum <= 0 || s.FPSDen <= 0 || s.Frames <= 0 || s.StartOffset < 0 || s.StartOffset >= s.Frames || s.Frames > 256 || s.CutStart < 0 || s.CutEnd < s.CutStart || s.CutEnd > s.Frames || s.AudioTracks < 0 || s.AudioTracks > 8 {
+	if s.Width < 80 || s.Height < 40 || s.Width%2 != 0 || s.Height%2 != 0 || s.FPSNum <= 0 || s.FPSDen <= 0 || s.Frames <= 0 || s.StartOffset < 0 || s.StartOffset >= s.Frames || s.Frames > MaxFrames || s.CutStart < 0 || s.CutEnd < s.CutStart || s.CutEnd > s.Frames || s.AudioTracks < 0 || s.AudioTracks > 8 {
 		return "", fmt.Errorf("invalid spec")
 	}
 	count := 0
@@ -86,6 +93,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 		return "", err
 	}
 	data, _ := json.Marshal(s)
+	data = append(data, generatorVersion...)
 	key := fmt.Sprintf("%x", sha256.Sum256(append(data, strings.SplitN(string(version), "\n", 2)[0]...)))
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		return "", err
@@ -122,17 +130,20 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 		}
 		args = append(args, "-i", p)
 	}
-	// Twenty cells: WB guards, eight bits repeated twice, WB guards.
+	// Two rows of twenty cells: WB guards, eight bits repeated twice, WB guards.
+	// Row zero holds bits 0-7 and row one bits 8-15.
 	// drawbox enable is evaluated once per source frame, avoiding per-pixel
 	// expression evaluation across the entire image.
 	cell := s.Width / 20
 	h := s.Height / 8
-	vf := fmt.Sprintf("drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", h)
-	for _, i := range []int{0, 18} {
-		vf += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill", i*cell, cell, h)
-	}
-	for i := 0; i < 16; i++ {
-		vf += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill:enable='mod(floor(n/%d),2)'", (i+2)*cell, cell, h, 1<<uint(i%8))
+	vf := fmt.Sprintf("drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", 2*h)
+	for row := 0; row < 2; row++ {
+		for _, i := range []int{0, 18} {
+			vf += fmt.Sprintf(",drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill", i*cell, row*h, cell, h)
+		}
+		for i := 0; i < 16; i++ {
+			vf += fmt.Sprintf(",drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill:enable='mod(floor(n/%d),2)'", (i+2)*cell, row*h, cell, h, 1<<uint(row*8+i%8))
+		}
 	}
 
 	if strings.Contains(string(filters), " drawtext ") {

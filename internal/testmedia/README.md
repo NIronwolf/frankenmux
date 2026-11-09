@@ -5,7 +5,7 @@ Use `Generate(ctx, Variants()["fps24"], stagingDir)` with a disposable directory
 read or modified. ffmpeg must be on PATH; verification also needs ffprobe.
 The implementation uses the Go standard library and local ffmpeg executables.
 
-Source frame identities run from zero through Frames-1 (at most 256).
+Source frame identities run from zero through Frames-1 (at most 65536).
 StartOffset drops initial source frames, and CutStart/CutEnd removes a half-open
 source interval. Both preserve burned-in source identity while output timestamps
 are reset to zero. The cut variant removes identities 48–71 from 96 source frames.
@@ -13,8 +13,8 @@ The offset variant begins at identity 12. These are content offsets, not nonzero
 container start timestamps. Text, when drawtext is installed, shows source number
 and source PTS before selection; decoding never depends on a font.
 
-The top row has twenty cells: WB guards, eight identity bits repeated twice,
-then WB guards. White means one, least significant bit first. Decode original
+The top two rows each have twenty cells: WB guards, eight identity bits repeated
+twice, then WB guards. Row zero holds bits 0-7, row one bits 8-15. White means one, least significant bit first. Decode original
 resolution frames; arbitrary resizing or cropping is outside the decoder contract.
 The pattern uses limited-range luma endpoints and a mid-gray decoder threshold,
 so decoding tolerates both full and limited range interpretations.
