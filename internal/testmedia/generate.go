@@ -20,7 +20,7 @@ const MaxFrames = 1 << 16
 
 // generatorVersion changes whenever the encoded picture changes, so that stale
 // cached fixtures are never reused.
-const generatorVersion = "2"
+const generatorVersion = "3"
 
 // ErrUnsupported identifies an optional capability absent from the local ffmpeg.
 var ErrUnsupported = errors.New("unsupported ffmpeg capability")
@@ -32,7 +32,7 @@ type Spec struct {
 	Width, Height, FPSNum, FPSDen, Frames int
 	StartOffset, CutStart, CutEnd         int
 	Range, Matrix, Primaries, Transfer    string
-	HDR10                                 bool
+	HDR10, RealPQ, VisualSync             bool
 	AudioTracks                           int
 	Subtitle                              bool
 	SAR                                   string
@@ -43,7 +43,7 @@ type Spec struct {
 func Variants() map[string]Spec {
 	base := Spec{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Frames: 72}
 	m := map[string]Spec{}
-	for _, n := range []string{"fps23976", "fps24", "fps25", "offset12", "cut", "tags_bt709_full", "tags_matrix_only", "tags_bt601", "range_full", "tags_none", "hdr10", "aspect_239", "aspect_178", "av_multi"} {
+	for _, n := range []string{"fps23976", "fps24", "fps25", "offset12", "cut", "tags_bt709_full", "tags_matrix_only", "tags_bt601", "range_full", "tags_none", "hdr10", "hdr10_mislabelled", "visual_sync", "visual_sync_hdr10", "aspect_239", "aspect_178", "av_multi"} {
 		m[n] = base
 	}
 	edit := func(n string, f func(*Spec)) { s := m[n]; f(&s); m[n] = s }
@@ -67,6 +67,10 @@ func Variants() map[string]Spec {
 		s.Transfer = "smpte2084"
 		s.Range = "tv"
 	})
+	edit("hdr10_mislabelled", func(s *Spec) { *s = m["hdr10"] })
+	edit("hdr10", func(s *Spec) { s.RealPQ = true })
+	edit("visual_sync", func(s *Spec) { s.VisualSync = true })
+	edit("visual_sync_hdr10", func(s *Spec) { *s = m["hdr10"]; s.VisualSync = true })
 	edit("aspect_239", func(s *Spec) { s.Width = 860 })
 	edit("av_multi", func(s *Spec) { s.AudioTracks = 2; s.Subtitle = true })
 	return m
@@ -114,6 +118,9 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 		}
 		codec = "libx265"
 	}
+	if s.RealPQ && !strings.Contains(string(filters), " zscale ") {
+		return "", fmt.Errorf("%w: zscale required for PQ conversion", ErrUnsupported)
+	}
 	tmp, err := os.MkdirTemp(dir, ".generate-")
 	if err != nil {
 		return "", err
@@ -136,7 +143,14 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	// expression evaluation across the entire image.
 	cell := s.Width / 20
 	h := s.Height / 8
-	vf := fmt.Sprintf("drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", 2*h)
+	vf := "null"
+	if s.VisualSync {
+		vf += ",drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='eq(mod(n,2),0)',drawbox=x=0:y=0:w=iw:h=ih:color=yellow:t=fill:enable='eq(mod(n,2),1)',drawbox=x=0:y=ih/2:w=iw:h=ih/2:color=red:t=fill:enable='eq(mod(floor(t),2),1)'"
+	}
+	if s.RealPQ {
+		vf += ",drawbox=x=0:y=ih*3/4:w=iw/4:h=ih/4:color=white:t=fill,zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:matrix=2020_ncl:transfer=smpte2084:primaries=2020:range=limited:npl=203,format=yuv420p10le,drawbox=x=iw*3/4:y=ih*3/4:w=iw/8:h=ih/8:color=0xbfbfbf:t=fill"
+	}
+	vf += fmt.Sprintf(",drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", 2*h)
 	for row := 0; row < 2; row++ {
 		for _, i := range []int{0, 18} {
 			vf += fmt.Sprintf(",drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill", i*cell, row*h, cell, h)
@@ -168,7 +182,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	pix := "yuv420p"
 	if s.HDR10 {
 		pix = "yuv420p10le"
-		args = append(args, "-preset", "ultrafast", "-x265-params", "pools=none:frame-threads=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")
+		args = append(args, "-preset", "ultrafast", "-crf", "10", "-x265-params", "pools=none:frame-threads=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")
 	}
 	args = append(args, "-pix_fmt", pix)
 	for _, v := range [][2]string{{"-color_range", s.Range}, {"-colorspace", s.Matrix}, {"-color_primaries", s.Primaries}, {"-color_trc", s.Transfer}} {

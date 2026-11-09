@@ -20,10 +20,9 @@ The pattern uses limited-range luma endpoints and a mid-gray decoder threshold,
 so decoding tolerates both full and limited range interpretations.
 
 The aspect variants are 860x360 (approximately 2.39) and 640x360 (approximately
-1.78), with square pixels. The HDR10 fixture uses synthetic 10-bit HEVC with
-BT.2020/PQ signaling, mastering display and content light metadata; it is not a
-reference for visually correct HDR luminance. No visual color claim is made.
-Without libx265 HDR10 returns ErrUnsupported. Other variants prefer libx264 and
+1.78), with square pixels. The hdr10 fixture converts BT.709 to BT.2020/PQ with zscale at 203-nit reference white. hdr10_mislabelled retains the retag-only case. The visual_sync variants alternate full-frame fields. HDR10 uses synthetic 10-bit HEVC with
+BT.2020/PQ signaling, mastering display and content light metadata; visual appearance requires owner verification.
+Without libx265 or, for converted PQ, zscale, the corresponding variant returns ErrUnsupported. Other variants prefer libx264 and
 fall back to FFV1. Missing drawtext only omits human-readable text. Untagged
 yuv420p codecs may report the codec's default limited range; primaries, transfer and matrix
 remain unspecified. All requested explicit tags are checked with ffprobe.

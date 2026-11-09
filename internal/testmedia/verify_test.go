@@ -3,6 +3,7 @@
 package testmedia
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -134,5 +135,28 @@ func btoi(b bool) int {
 func TestInvalidSpec(t *testing.T) {
 	if _, err := Generate(t.Context(), Spec{}, t.TempDir()); err == nil {
 		t.Fatal("accepted invalid spec")
+	}
+}
+
+func TestPQWhite(t *testing.T) {
+	ctx := mediaContext(t)
+	p, err := Generate(ctx, Variants()["hdr10"], t.TempDir())
+	if errors.Is(err, ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", p, "-frames:v", "1", "-pix_fmt", "yuv420p10le", "-f", "rawvideo", "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := 2 * (330*640 + 50)
+	if len(out) < i+2 {
+		t.Fatal("short frame")
+	}
+	y := binary.LittleEndian.Uint16(out[i:])
+	if y < 500 || y > 650 {
+		t.Fatalf("PQ white luma code %d outside expected range", y)
 	}
 }

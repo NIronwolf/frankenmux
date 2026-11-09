@@ -5,6 +5,7 @@ package testmedia
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -27,10 +28,13 @@ func mediaContext(t *testing.T) context.Context {
 }
 func TestDecode(t *testing.T) {
 	ctx := mediaContext(t)
-	for _, name := range []string{"tags_none", "range_full", "offset12", "cut"} {
+	for _, name := range []string{"tags_none", "range_full", "offset12", "cut", "hdr10", "visual_sync", "visual_sync_hdr10"} {
 		t.Run(name, func(t *testing.T) {
 			s := Variants()[name]
 			p, err := Generate(ctx, s, t.TempDir())
+			if errors.Is(err, ErrUnsupported) {
+				t.Skip(err)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
