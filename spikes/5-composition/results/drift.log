@@ -1,0 +1,20 @@
+B dual-core controller=false visible=false | equal-fps+offset (23.976 vs 23.976 off13)
+  ticks=3300 dur=55.0s gap=0: 100.0%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=0.0ms max=0.0ms
+  lead mean first5s=+0.3ms last5s=+0.1ms slope=-0.188 ms/min  |time-pos lead| max=41.2ms  last ids a=1366 b=1366
+  controller seeks: 0
+B dual-core controller=true visible=false | equal-fps+offset (23.976 vs 23.976 off13)
+  ticks=3300 dur=55.0s gap=0: 100.0%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=0.0ms max=0.0ms
+  lead mean first5s=+0.3ms last5s=+0.0ms slope=-0.670 ms/min  |time-pos lead| max=0.8ms  last ids a=1366 b=1366
+A2 overlay-guard single core visible=false | equal-fps+offset (23.976 vs 23.976 off13)
+  ticks=3300 dur=55.0s gap=0: 100.0%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=0.0ms max=0.0ms
+  lead mean first5s=+0.0ms last5s=+0.0ms slope=+0.000 ms/min  |time-pos lead| max=0.0ms  last ids a=1366 b=1366
+B dual-core controller=false visible=false | diff-fps+offset (23.976 vs 25 off37)
+  ticks=3300 dur=55.0s gap=0: 56.8%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=32.4ms max=37.1ms
+  lead mean first5s=+40.3ms last5s=+38.0ms slope=-0.300 ms/min  |time-pos lead| max=75.0ms  last ids a=1366 b=1425
+  controller seeks: 0
+B dual-core controller=true visible=false | diff-fps+offset (23.976 vs 25 off37)
+  ticks=3300 dur=55.0s gap=0: 98.8%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=1.0ms max=34.6ms
+  lead mean first5s=+15.5ms last5s=+1.0ms slope=-10.443 ms/min  |time-pos lead| max=69.0ms  last ids a=1366 b=1424
+A2 overlay-guard single core visible=false | diff-fps+offset (23.976 vs 25 off37)
+  ticks=3300 dur=55.0s gap=0: 100.0%  gap<=1frame(41.7ms): 100.00%  <=2frames: 100.00%  p99=0.0ms max=0.0ms
+  lead mean first5s=-18.1ms last5s=-18.0ms slope=-0.041 ms/min  |time-pos lead| max=0.0ms  last ids a=1366 b=1424

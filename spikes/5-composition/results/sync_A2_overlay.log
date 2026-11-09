@@ -1,0 +1,393 @@
+
+### equal-fps+offset (23.976 vs 23.976 off13)
+A2 hstack hsdo=0         naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   71 errB=+0  gap=   -0.0ms settle= 160ms time-posA=3.003000
+A2 hstack hsdo=0         naive     seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 138ms time-posA=7.340208
+A2 hstack hsdo=0         naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 123ms time-posA=20.020000
+A2 hstack hsdo=0         naive     seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 107ms time-posA=33.366208
+A2 hstack hsdo=0         naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1095 errB=+0  gap=   -0.0ms settle= 113ms time-posA=45.712000
+A2 hstack hsdo=0         naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1249 errB=+0  gap=   -0.0ms settle= 178ms time-posA=52.135000
+A2 hstack hsdo=0         framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 160ms time-posA=2.961000
+A2 hstack hsdo=0         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 170ms time-posA=7.299000
+A2 hstack hsdo=0         framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 120ms time-posA=20.020000
+A2 hstack hsdo=0         framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 106ms time-posA=33.325000
+A2 hstack hsdo=0         framepts  seek    expA= 1095 gotA= 1094 errA=-1  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 110ms time-posA=45.670208
+A2 hstack hsdo=0         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 123ms time-posA=52.094000
+A2 hstack hsdo=0         halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 159ms time-posA=2.961000
+A2 hstack hsdo=0         halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 168ms time-posA=7.299000
+A2 hstack hsdo=0         halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 171ms time-posA=20.020000
+A2 hstack hsdo=0         halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 111ms time-posA=33.325000
+A2 hstack hsdo=0         halfback  seek    expA= 1095 gotA= 1094 errA=-1  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 112ms time-posA=45.670208
+A2 hstack hsdo=0         halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 128ms time-posA=52.094000
+A2 hstack hsdo=0         -         step+   expA=  240 gotA=  239 errA=-1  expB=  239 gotB=  239 errB=+0  gap=   +0.0ms settle=   2ms time-posA=9.968208
+A2 hstack hsdo=0         -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  239 errB=-1  gap=   -0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=0         -         step+   expA=  241 gotA=  240 errA=-1  expB=  240 gotB=  240 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010208
+A2 hstack hsdo=0         -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  240 errB=-1  gap=   -0.0ms settle=  84ms time-posA=10.052000
+A2 hstack hsdo=0         -         step+   expA=  242 gotA=  241 errA=-1  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle=  50ms time-posA=10.052208
+A2 hstack hsdo=0         -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  241 errB=-1  gap=   -0.0ms settle=  91ms time-posA=10.093000
+A2 hstack hsdo=0         -         step+   expA=  243 gotA=  242 errA=-1  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle=  51ms time-posA=10.093208
+A2 hstack hsdo=0         -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  242 errB=-1  gap=   -0.0ms settle=  91ms time-posA=10.135000
+A2 hstack hsdo=0         -         step+   expA=  244 gotA=  243 errA=-1  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle=  50ms time-posA=10.135208
+A2 hstack hsdo=0         -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  243 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.177000
+A2 hstack hsdo=0         -         step-   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle= 176ms time-posA=10.135208
+A2 hstack hsdo=0         -         step-   expA=  242 gotA=  243 errA=+1  expB=  243 gotB=  242 errB=-1  gap=   -0.0ms settle= 173ms time-posA=10.135000
+A2 hstack hsdo=0         -         step-   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle= 122ms time-posA=10.093208
+A2 hstack hsdo=0         -         step-   expA=  241 gotA=  242 errA=+1  expB=  242 gotB=  241 errB=-1  gap=   -0.0ms settle= 125ms time-posA=10.093000
+A2 hstack hsdo=0         -         step-   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle= 172ms time-posA=10.052208
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  395 errB=+0  gap=   +0.0ms settle=   3ms time-posA=16.475208
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  515 errB=+0  gap=   +0.0ms settle=   4ms time-posA=21.480208
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  635 gotB=  635 errB=+0  gap=   +0.0ms settle=   3ms time-posA=26.485208
+SUMMARY equal-fps+offset (23.976 vs 23.976 off13) | A2 hstack hsdo=0
+  seek/framepts      n= 6 A-mismatch=1 (max 1) B-mismatch=5 (max 1)
+  seek/halfback      n= 6 A-mismatch=1 (max 1) B-mismatch=5 (max 1)
+  step+/-            n=10 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  step-/-            n= 5 A-mismatch=2 (max 1) B-mismatch=2 (max 1)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/naive         n= 6 A-mismatch=3 (max 1) B-mismatch=3 (max 1)
+A2 hstack hsdo=3         naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   71 errB=+0  gap=   -0.0ms settle= 161ms time-posA=3.003000
+A2 hstack hsdo=3         naive     seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 139ms time-posA=7.340208
+A2 hstack hsdo=3         naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 124ms time-posA=20.020000
+A2 hstack hsdo=3         naive     seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 180ms time-posA=33.366208
+A2 hstack hsdo=3         naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1095 errB=+0  gap=   -0.0ms settle= 163ms time-posA=45.712000
+A2 hstack hsdo=3         naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1249 errB=+0  gap=   -0.0ms settle= 176ms time-posA=52.135000
+A2 hstack hsdo=3         framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 110ms time-posA=2.961000
+A2 hstack hsdo=3         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 119ms time-posA=7.299000
+A2 hstack hsdo=3         framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 121ms time-posA=20.020000
+A2 hstack hsdo=3         framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 175ms time-posA=33.325000
+A2 hstack hsdo=3         framepts  seek    expA= 1095 gotA= 1094 errA=-1  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 163ms time-posA=45.670208
+A2 hstack hsdo=3         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 174ms time-posA=52.094000
+A2 hstack hsdo=3         halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 113ms time-posA=2.961000
+A2 hstack hsdo=3         halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 118ms time-posA=7.299000
+A2 hstack hsdo=3         halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 123ms time-posA=20.020000
+A2 hstack hsdo=3         halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 177ms time-posA=33.325000
+A2 hstack hsdo=3         halfback  seek    expA= 1095 gotA= 1094 errA=-1  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 163ms time-posA=45.670208
+A2 hstack hsdo=3         halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 172ms time-posA=52.094000
+A2 hstack hsdo=3         -         step+   expA=  240 gotA=  239 errA=-1  expB=  239 gotB=  239 errB=+0  gap=   +0.0ms settle=   2ms time-posA=9.968208
+A2 hstack hsdo=3         -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  239 errB=-1  gap=   -0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=3         -         step+   expA=  241 gotA=  240 errA=-1  expB=  240 gotB=  240 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010208
+A2 hstack hsdo=3         -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  240 errB=-1  gap=   -0.0ms settle=  83ms time-posA=10.052000
+A2 hstack hsdo=3         -         step+   expA=  242 gotA=  241 errA=-1  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle=  50ms time-posA=10.052208
+A2 hstack hsdo=3         -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  241 errB=-1  gap=   -0.0ms settle=  91ms time-posA=10.093000
+A2 hstack hsdo=3         -         step+   expA=  243 gotA=  242 errA=-1  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle=  50ms time-posA=10.093208
+A2 hstack hsdo=3         -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  242 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.135000
+A2 hstack hsdo=3         -         step+   expA=  244 gotA=  243 errA=-1  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle=  50ms time-posA=10.135208
+A2 hstack hsdo=3         -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  243 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.177000
+A2 hstack hsdo=3         -         step-   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle= 176ms time-posA=10.135208
+A2 hstack hsdo=3         -         step-   expA=  242 gotA=  243 errA=+1  expB=  243 gotB=  242 errB=-1  gap=   -0.0ms settle= 175ms time-posA=10.135000
+A2 hstack hsdo=3         -         step-   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle= 122ms time-posA=10.093208
+A2 hstack hsdo=3         -         step-   expA=  241 gotA=  242 errA=+1  expB=  242 gotB=  241 errB=-1  gap=   -0.0ms settle= 123ms time-posA=10.093000
+A2 hstack hsdo=3         -         step-   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle= 175ms time-posA=10.052208
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  395 errB=+0  gap=   +0.0ms settle=   4ms time-posA=16.475208
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  515 errB=+0  gap=   +0.0ms settle=   3ms time-posA=21.480208
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  635 gotB=  635 errB=+0  gap=   +0.0ms settle=   2ms time-posA=26.485208
+SUMMARY equal-fps+offset (23.976 vs 23.976 off13) | A2 hstack hsdo=3
+  seek/naive         n= 6 A-mismatch=3 (max 1) B-mismatch=3 (max 1)
+  seek/framepts      n= 6 A-mismatch=1 (max 1) B-mismatch=5 (max 1)
+  seek/halfback      n= 6 A-mismatch=1 (max 1) B-mismatch=5 (max 1)
+  step+/-            n=10 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  step-/-            n= 5 A-mismatch=2 (max 1) B-mismatch=2 (max 1)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+A2 overlay hsdo=3        naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   71 errB=+0  gap=   -0.0ms settle= 164ms time-posA=3.003000
+A2 overlay hsdo=3        naive     seek    expA=  175 gotA=  176 errA=+1  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 165ms time-posA=7.341000
+A2 overlay hsdo=3        naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 132ms time-posA=20.020000
+A2 overlay hsdo=3        naive     seek    expA=  799 gotA=  800 errA=+1  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 186ms time-posA=33.367000
+A2 overlay hsdo=3        naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1095 errB=+0  gap=   -0.0ms settle= 167ms time-posA=45.712000
+A2 overlay hsdo=3        naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1249 errB=+0  gap=   -0.0ms settle= 182ms time-posA=52.135000
+A2 overlay hsdo=3        framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 111ms time-posA=2.961000
+A2 overlay hsdo=3        framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 125ms time-posA=7.299000
+A2 overlay hsdo=3        framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 176ms time-posA=20.020000
+A2 overlay hsdo=3        framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 185ms time-posA=33.325000
+A2 overlay hsdo=3        framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 164ms time-posA=45.671000
+A2 overlay hsdo=3        framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 128ms time-posA=52.094000
+A2 overlay hsdo=3        halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   70 errB=-1  gap=   -0.0ms settle= 111ms time-posA=2.961000
+A2 overlay hsdo=3        halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  174 errB=-1  gap=   -0.0ms settle= 172ms time-posA=7.299000
+A2 overlay hsdo=3        halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  479 errB=-1  gap=   -0.0ms settle= 178ms time-posA=20.020000
+A2 overlay hsdo=3        halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  798 errB=-1  gap=   -0.0ms settle= 172ms time-posA=33.325000
+A2 overlay hsdo=3        halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 116ms time-posA=45.671000
+A2 overlay hsdo=3        halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1248 errB=-1  gap=   -0.0ms settle= 185ms time-posA=52.094000
+A2 overlay hsdo=3        -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  239 errB=-1  gap=   -0.0ms settle=  42ms time-posA=10.010000
+A2 overlay hsdo=3        -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  240 errB=-1  gap=   -0.0ms settle=  84ms time-posA=10.052000
+A2 overlay hsdo=3        -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  241 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.093000
+A2 overlay hsdo=3        -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  242 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.135000
+A2 overlay hsdo=3        -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  243 errB=-1  gap=   -0.0ms settle=  93ms time-posA=10.177000
+A2 overlay hsdo=3        -         step+   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.219000
+A2 overlay hsdo=3        -         step+   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  245 errB=-1  gap=   -0.0ms settle=  91ms time-posA=10.260000
+A2 overlay hsdo=3        -         step+   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  246 errB=-1  gap=   -0.0ms settle=  92ms time-posA=10.302000
+A2 overlay hsdo=3        -         step+   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.344000
+A2 overlay hsdo=3        -         step+   expA=  249 gotA=  249 errA=+0  expB=  249 gotB=  248 errB=-1  gap=   -0.0ms settle=  91ms time-posA=10.385000
+A2 overlay hsdo=3        -         step-   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle= 183ms time-posA=10.344000
+A2 overlay hsdo=3        -         step-   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  246 errB=-1  gap=   -0.0ms settle= 167ms time-posA=10.302000
+A2 overlay hsdo=3        -         step-   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  245 errB=-1  gap=   -0.0ms settle= 129ms time-posA=10.260000
+A2 overlay hsdo=3        -         step-   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle= 180ms time-posA=10.219000
+A2 overlay hsdo=3        -         step-   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  243 errB=-1  gap=   -0.0ms settle= 181ms time-posA=10.177000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  394 errB=-1  gap=   -0.0ms settle=   2ms time-posA=16.475000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  514 errB=-1  gap=   -0.0ms settle=   2ms time-posA=21.480000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  635 gotB=  634 errB=-1  gap=   -0.0ms settle=   2ms time-posA=26.485000
+SUMMARY equal-fps+offset (23.976 vs 23.976 off13) | A2 overlay hsdo=3
+  seek/naive         n= 6 A-mismatch=5 (max 1) B-mismatch=3 (max 1)
+  seek/framepts      n= 6 A-mismatch=0 (max 0) B-mismatch=5 (max 1)
+  seek/halfback      n= 6 A-mismatch=0 (max 0) B-mismatch=5 (max 1)
+  step+/-            n=10 A-mismatch=0 (max 0) B-mismatch=8 (max 1)
+  step-/-            n= 5 A-mismatch=0 (max 0) B-mismatch=3 (max 1)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=3 (max 1)
+
+### diff-fps+offset (23.976 vs 25 off37)
+A2 hstack hsdo=0         naive     seek    expA=   71 gotA=   71 errA=+0  expB=   75 gotB=   75 errB=+0  gap=   +0.0ms settle= 159ms time-posA=3.000000
+A2 hstack hsdo=0         naive     seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  183 errB=+1  gap=   +0.0ms settle= 140ms time-posA=7.320000
+A2 hstack hsdo=0         naive     seek    expA=  480 gotA=  515 errA=+35  expB=  500 gotB=  537 errB=+37  gap=   +0.0ms settle= 118ms time-posA=21.480000
+A2 hstack hsdo=0         naive     seek    expA=  799 gotA=  799 errA=+0  expB=  833 gotB=  834 errB=+1  gap=   +0.0ms settle= 109ms time-posA=33.360000
+A2 hstack hsdo=0         naive     seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1142 errB=+1  gap=   +0.0ms settle= 113ms time-posA=45.680000
+A2 hstack hsdo=0         naive     seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1303 errB=+1  gap=   +0.0ms settle= 169ms time-posA=52.120000
+A2 hstack hsdo=0         framepts  seek    expA=   71 gotA=   70 errA=-1  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 158ms time-posA=2.960000
+A2 hstack hsdo=0         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 166ms time-posA=7.299000
+A2 hstack hsdo=0         framepts  seek    expA=  480 gotA=  515 errA=+35  expB=  500 gotB=  537 errB=+37  gap=   +0.0ms settle= 125ms time-posA=21.480000
+A2 hstack hsdo=0         framepts  seek    expA=  799 gotA=  798 errA=-1  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 109ms time-posA=33.320000
+A2 hstack hsdo=0         framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 112ms time-posA=45.671000
+A2 hstack hsdo=0         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 119ms time-posA=52.094000
+A2 hstack hsdo=0         halfback  seek    expA=   71 gotA=   70 errA=-1  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 159ms time-posA=2.960000
+A2 hstack hsdo=0         halfback  seek    expA=  175 gotA=  174 errA=-1  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 167ms time-posA=7.280000
+A2 hstack hsdo=0         halfback  seek    expA=  480 gotA=  515 errA=+35  expB=  500 gotB=  537 errB=+37  gap=   +0.0ms settle= 168ms time-posA=21.480000
+A2 hstack hsdo=0         halfback  seek    expA=  799 gotA=  798 errA=-1  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 113ms time-posA=33.320000
+A2 hstack hsdo=0         halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 113ms time-posA=45.671000
+A2 hstack hsdo=0         halfback  seek    expA= 1249 gotA= 1248 errA=-1  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 117ms time-posA=52.080000
+A2 hstack hsdo=0         -         step+   expA=  240 gotA=  239 errA=-1  expB=  249 gotB=  250 errB=+1  gap=   +0.0ms settle=  34ms time-posA=10.000000
+A2 hstack hsdo=0         -         step+   expA=  240 gotA=  240 errA=+0  expB=  250 gotB=  250 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=0         -         step+   expA=  241 gotA=  240 errA=-1  expB=  250 gotB=  251 errB=+1  gap=   +0.0ms settle=  72ms time-posA=10.040000
+A2 hstack hsdo=0         -         step+   expA=  241 gotA=  241 errA=+0  expB=  251 gotB=  251 errB=+0  gap=   +0.0ms settle=  62ms time-posA=10.052000
+A2 hstack hsdo=0         -         step+   expA=  242 gotA=  241 errA=-1  expB=  251 gotB=  252 errB=+1  gap=   +0.0ms settle=  78ms time-posA=10.080000
+A2 hstack hsdo=0         -         step+   expA=  242 gotA=  242 errA=+0  expB=  252 gotB=  252 errB=+0  gap=   +0.0ms settle=  63ms time-posA=10.093000
+A2 hstack hsdo=0         -         step+   expA=  243 gotA=  242 errA=-1  expB=  252 gotB=  253 errB=+1  gap=   +0.0ms settle=  78ms time-posA=10.120000
+A2 hstack hsdo=0         -         step+   expA=  243 gotA=  243 errA=+0  expB=  253 gotB=  253 errB=+0  gap=   +0.0ms settle=  65ms time-posA=10.135000
+A2 hstack hsdo=0         -         step+   expA=  244 gotA=  243 errA=-1  expB=  253 gotB=  254 errB=+1  gap=   +0.0ms settle=  75ms time-posA=10.160000
+A2 hstack hsdo=0         -         step+   expA=  244 gotA=  244 errA=+0  expB=  254 gotB=  254 errB=+0  gap=   +0.0ms settle=  67ms time-posA=10.177000
+A2 hstack hsdo=0         -         step-   expA=  243 gotA=  243 errA=+0  expB=  253 gotB=  254 errB=+1  gap=   +0.0ms settle= 173ms time-posA=10.160000
+A2 hstack hsdo=0         -         step-   expA=  242 gotA=  243 errA=+1  expB=  253 gotB=  253 errB=+0  gap=   +0.0ms settle= 172ms time-posA=10.135000
+A2 hstack hsdo=0         -         step-   expA=  242 gotA=  242 errA=+0  expB=  252 gotB=  253 errB=+1  gap=   +0.0ms settle= 104ms time-posA=10.120000
+A2 hstack hsdo=0         -         step-   expA=  241 gotA=  242 errA=+1  expB=  252 gotB=  252 errB=+0  gap=   +0.0ms settle= 120ms time-posA=10.093000
+A2 hstack hsdo=0         -         step-   expA=  241 gotA=  241 errA=+0  expB=  251 gotB=  252 errB=+1  gap=   +0.0ms settle= 121ms time-posA=10.080000
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  411 gotB=  412 errB=+1  gap=   +0.0ms settle=   7ms time-posA=16.480000
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  536 gotB=  537 errB=+1  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  662 gotB=  663 errB=+1  gap=   +0.0ms settle=  37ms time-posA=26.520000
+SUMMARY diff-fps+offset (23.976 vs 25 off37) | A2 hstack hsdo=0
+  seek/framepts      n= 6 A-mismatch=3 (max 35) B-mismatch=2 (max 37)
+  seek/halfback      n= 6 A-mismatch=5 (max 35) B-mismatch=2 (max 37)
+  step+/-            n=10 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  step-/-            n= 5 A-mismatch=2 (max 1) B-mismatch=3 (max 1)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=3 (max 1)
+  seek/naive         n= 6 A-mismatch=1 (max 35) B-mismatch=5 (max 37)
+A2 hstack hsdo=3         naive     seek    expA=   71 gotA=   71 errA=+0  expB=   75 gotB=   75 errB=+0  gap=   +0.0ms settle= 159ms time-posA=3.000000
+A2 hstack hsdo=3         naive     seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  183 errB=+1  gap=   +0.0ms settle= 141ms time-posA=7.320000
+A2 hstack hsdo=3         naive     seek    expA=  480 gotA=  480 errA=+0  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 121ms time-posA=20.020000
+A2 hstack hsdo=3         naive     seek    expA=  799 gotA=  799 errA=+0  expB=  833 gotB=  834 errB=+1  gap=   +0.0ms settle= 121ms time-posA=33.360000
+A2 hstack hsdo=3         naive     seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1142 errB=+1  gap=   +0.0ms settle= 164ms time-posA=45.680000
+A2 hstack hsdo=3         naive     seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1303 errB=+1  gap=   +0.0ms settle= 174ms time-posA=52.120000
+A2 hstack hsdo=3         framepts  seek    expA=   71 gotA=   70 errA=-1  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 160ms time-posA=2.960000
+A2 hstack hsdo=3         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 115ms time-posA=7.299000
+A2 hstack hsdo=3         framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 118ms time-posA=20.020000
+A2 hstack hsdo=3         framepts  seek    expA=  799 gotA=  798 errA=-1  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 120ms time-posA=33.320000
+A2 hstack hsdo=3         framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 163ms time-posA=45.671000
+A2 hstack hsdo=3         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 174ms time-posA=52.094000
+A2 hstack hsdo=3         halfback  seek    expA=   71 gotA=   70 errA=-1  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 160ms time-posA=2.960000
+A2 hstack hsdo=3         halfback  seek    expA=  175 gotA=  174 errA=-1  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 115ms time-posA=7.280000
+A2 hstack hsdo=3         halfback  seek    expA=  480 gotA=  479 errA=-1  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 123ms time-posA=20.000000
+A2 hstack hsdo=3         halfback  seek    expA=  799 gotA=  798 errA=-1  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 123ms time-posA=33.320000
+A2 hstack hsdo=3         halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 162ms time-posA=45.671000
+A2 hstack hsdo=3         halfback  seek    expA= 1249 gotA= 1248 errA=-1  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 174ms time-posA=52.080000
+A2 hstack hsdo=3         -         step+   expA=  240 gotA=  239 errA=-1  expB=  249 gotB=  250 errB=+1  gap=   +0.0ms settle=  32ms time-posA=10.000000
+A2 hstack hsdo=3         -         step+   expA=  240 gotA=  240 errA=+0  expB=  250 gotB=  250 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=3         -         step+   expA=  241 gotA=  240 errA=-1  expB=  250 gotB=  251 errB=+1  gap=   +0.0ms settle=  72ms time-posA=10.040000
+A2 hstack hsdo=3         -         step+   expA=  241 gotA=  241 errA=+0  expB=  251 gotB=  251 errB=+0  gap=   +0.0ms settle=  63ms time-posA=10.052000
+A2 hstack hsdo=3         -         step+   expA=  242 gotA=  241 errA=-1  expB=  251 gotB=  252 errB=+1  gap=   +0.0ms settle=  79ms time-posA=10.080000
+A2 hstack hsdo=3         -         step+   expA=  242 gotA=  242 errA=+0  expB=  252 gotB=  252 errB=+0  gap=   +0.0ms settle=  63ms time-posA=10.093000
+A2 hstack hsdo=3         -         step+   expA=  243 gotA=  242 errA=-1  expB=  252 gotB=  253 errB=+1  gap=   +0.0ms settle=  77ms time-posA=10.120000
+A2 hstack hsdo=3         -         step+   expA=  243 gotA=  243 errA=+0  expB=  253 gotB=  253 errB=+0  gap=   +0.0ms settle=  66ms time-posA=10.135000
+A2 hstack hsdo=3         -         step+   expA=  244 gotA=  243 errA=-1  expB=  253 gotB=  254 errB=+1  gap=   +0.0ms settle=  75ms time-posA=10.160000
+A2 hstack hsdo=3         -         step+   expA=  244 gotA=  244 errA=+0  expB=  254 gotB=  254 errB=+0  gap=   +0.0ms settle=  67ms time-posA=10.177000
+A2 hstack hsdo=3         -         step-   expA=  243 gotA=  243 errA=+0  expB=  253 gotB=  254 errB=+1  gap=   +0.0ms settle= 176ms time-posA=10.160000
+A2 hstack hsdo=3         -         step-   expA=  242 gotA=  243 errA=+1  expB=  253 gotB=  253 errB=+0  gap=   +0.0ms settle= 171ms time-posA=10.135000
+A2 hstack hsdo=3         -         step-   expA=  242 gotA=  242 errA=+0  expB=  252 gotB=  253 errB=+1  gap=   +0.0ms settle= 102ms time-posA=10.120000
+A2 hstack hsdo=3         -         step-   expA=  241 gotA=  242 errA=+1  expB=  252 gotB=  252 errB=+0  gap=   +0.0ms settle= 124ms time-posA=10.093000
+A2 hstack hsdo=3         -         step-   expA=  241 gotA=  241 errA=+0  expB=  251 gotB=  252 errB=+1  gap=   +0.0ms settle= 124ms time-posA=10.080000
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  411 gotB=  412 errB=+1  gap=   +0.0ms settle=   7ms time-posA=16.480000
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  536 gotB=  537 errB=+1  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  662 gotB=  663 errB=+1  gap=   +0.0ms settle=  38ms time-posA=26.520000
+SUMMARY diff-fps+offset (23.976 vs 25 off37) | A2 hstack hsdo=3
+  step-/-            n= 5 A-mismatch=2 (max 1) B-mismatch=3 (max 1)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=3 (max 1)
+  seek/naive         n= 6 A-mismatch=0 (max 0) B-mismatch=4 (max 1)
+  seek/framepts      n= 6 A-mismatch=2 (max 1) B-mismatch=1 (max 1)
+  seek/halfback      n= 6 A-mismatch=5 (max 1) B-mismatch=1 (max 1)
+  step+/-            n=10 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+A2 overlay hsdo=3        naive     seek    expA=   71 gotA=   72 errA=+1  expB=   75 gotB=   75 errB=+0  gap=   +0.0ms settle= 163ms time-posA=3.003000
+A2 overlay hsdo=3        naive     seek    expA=  175 gotA=  176 errA=+1  expB=  182 gotB=  183 errB=+1  gap=   +0.0ms settle= 164ms time-posA=7.341000
+A2 overlay hsdo=3        naive     seek    expA=  480 gotA=  480 errA=+0  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 131ms time-posA=20.020000
+A2 overlay hsdo=3        naive     seek    expA=  799 gotA=  800 errA=+1  expB=  833 gotB=  834 errB=+1  gap=   +0.0ms settle= 173ms time-posA=33.367000
+A2 overlay hsdo=3        naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1141 gotB= 1142 errB=+1  gap=   +0.0ms settle= 170ms time-posA=45.712000
+A2 overlay hsdo=3        naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1302 gotB= 1303 errB=+1  gap=   +0.0ms settle= 180ms time-posA=52.135000
+A2 overlay hsdo=3        framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 110ms time-posA=2.961000
+A2 overlay hsdo=3        framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 124ms time-posA=7.299000
+A2 overlay hsdo=3        framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 177ms time-posA=20.020000
+A2 overlay hsdo=3        framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 174ms time-posA=33.325000
+A2 overlay hsdo=3        framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 170ms time-posA=45.671000
+A2 overlay hsdo=3        framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 105ms time-posA=52.094000
+A2 overlay hsdo=3        halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   75 gotB=   74 errB=-1  gap=   +0.0ms settle= 113ms time-posA=2.961000
+A2 overlay hsdo=3        halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  182 gotB=  182 errB=+0  gap=   +0.0ms settle= 125ms time-posA=7.299000
+A2 overlay hsdo=3        halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  500 gotB=  500 errB=+0  gap=   +0.0ms settle= 180ms time-posA=20.020000
+A2 overlay hsdo=3        halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  833 gotB=  833 errB=+0  gap=   +0.0ms settle= 175ms time-posA=33.325000
+A2 overlay hsdo=3        halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1141 gotB= 1141 errB=+0  gap=   +0.0ms settle= 165ms time-posA=45.671000
+A2 overlay hsdo=3        halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1302 gotB= 1302 errB=+0  gap=   +0.0ms settle= 110ms time-posA=52.094000
+A2 overlay hsdo=3        -         step+   expA=  240 gotA=  240 errA=+0  expB=  250 gotB=  250 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010000
+A2 overlay hsdo=3        -         step+   expA=  241 gotA=  241 errA=+0  expB=  251 gotB=  251 errB=+0  gap=   +0.0ms settle=  84ms time-posA=10.052000
+A2 overlay hsdo=3        -         step+   expA=  242 gotA=  242 errA=+0  expB=  252 gotB=  252 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.093000
+A2 overlay hsdo=3        -         step+   expA=  243 gotA=  243 errA=+0  expB=  253 gotB=  253 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.135000
+A2 overlay hsdo=3        -         step+   expA=  244 gotA=  244 errA=+0  expB=  254 gotB=  254 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.177000
+A2 overlay hsdo=3        -         step+   expA=  245 gotA=  245 errA=+0  expB=  255 gotB=  255 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.219000
+A2 overlay hsdo=3        -         step+   expA=  246 gotA=  246 errA=+0  expB=  256 gotB=  256 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.260000
+A2 overlay hsdo=3        -         step+   expA=  247 gotA=  247 errA=+0  expB=  257 gotB=  257 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.302000
+A2 overlay hsdo=3        -         step+   expA=  248 gotA=  248 errA=+0  expB=  258 gotB=  258 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.344000
+A2 overlay hsdo=3        -         step+   expA=  249 gotA=  249 errA=+0  expB=  259 gotB=  259 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.385000
+A2 overlay hsdo=3        -         step-   expA=  248 gotA=  248 errA=+0  expB=  258 gotB=  258 errB=+0  gap=   +0.0ms settle= 182ms time-posA=10.344000
+A2 overlay hsdo=3        -         step-   expA=  247 gotA=  247 errA=+0  expB=  257 gotB=  257 errB=+0  gap=   +0.0ms settle= 168ms time-posA=10.302000
+A2 overlay hsdo=3        -         step-   expA=  246 gotA=  246 errA=+0  expB=  256 gotB=  256 errB=+0  gap=   +0.0ms settle= 128ms time-posA=10.260000
+A2 overlay hsdo=3        -         step-   expA=  245 gotA=  245 errA=+0  expB=  255 gotB=  255 errB=+0  gap=   +0.0ms settle= 191ms time-posA=10.219000
+A2 overlay hsdo=3        -         step-   expA=  244 gotA=  244 errA=+0  expB=  254 gotB=  254 errB=+0  gap=   +0.0ms settle= 186ms time-posA=10.177000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  411 gotB=  411 errB=+0  gap=   +0.0ms settle=   2ms time-posA=16.475000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  536 gotB=  537 errB=+1  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  635 errA=+0  expB=  662 gotB=  662 errB=+0  gap=   +0.0ms settle=   2ms time-posA=26.485000
+SUMMARY diff-fps+offset (23.976 vs 25 off37) | A2 overlay hsdo=3
+  step-/-            n= 5 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  pause/raw          n= 3 A-mismatch=0 (max 0) B-mismatch=1 (max 1)
+  seek/naive         n= 6 A-mismatch=5 (max 1) B-mismatch=4 (max 1)
+  seek/framepts      n= 6 A-mismatch=0 (max 0) B-mismatch=1 (max 1)
+  seek/halfback      n= 6 A-mismatch=0 (max 0) B-mismatch=1 (max 1)
+  step+/-            n=10 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+
+### cut (23.976 vs 23.976 cut 600-647)
+A2 hstack hsdo=0         naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   72 errB=+1  gap=   +0.0ms settle= 159ms time-posA=3.003000
+A2 hstack hsdo=0         naive     seek    expA=  175 gotA=  176 errA=+1  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 164ms time-posA=7.341000
+A2 hstack hsdo=0         naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 107ms time-posA=20.020000
+A2 hstack hsdo=0         naive     seek    expA=  799 gotA=  800 errA=+1  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 107ms time-posA=33.367000
+A2 hstack hsdo=0         naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1096 errB=+1  gap=   +0.0ms settle= 109ms time-posA=45.712000
+A2 hstack hsdo=0         naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1250 errB=+1  gap=   +0.0ms settle= 119ms time-posA=52.135000
+A2 hstack hsdo=0         framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 109ms time-posA=2.961000
+A2 hstack hsdo=0         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 167ms time-posA=7.299000
+A2 hstack hsdo=0         framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 168ms time-posA=20.020000
+A2 hstack hsdo=0         framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 159ms time-posA=33.325000
+A2 hstack hsdo=0         framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 122ms time-posA=45.671000
+A2 hstack hsdo=0         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 118ms time-posA=52.094000
+A2 hstack hsdo=0         halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 109ms time-posA=2.961000
+A2 hstack hsdo=0         halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 116ms time-posA=7.299000
+A2 hstack hsdo=0         halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 171ms time-posA=20.020000
+A2 hstack hsdo=0         halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 157ms time-posA=33.325000
+A2 hstack hsdo=0         halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 160ms time-posA=45.671000
+A2 hstack hsdo=0         halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 134ms time-posA=52.094000
+A2 hstack hsdo=0         -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  240 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=0         -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle=  84ms time-posA=10.052000
+A2 hstack hsdo=0         -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.093000
+A2 hstack hsdo=0         -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.135000
+A2 hstack hsdo=0         -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.177000
+A2 hstack hsdo=0         -         step+   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.219000
+A2 hstack hsdo=0         -         step+   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.260000
+A2 hstack hsdo=0         -         step+   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.302000
+A2 hstack hsdo=0         -         step+   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.344000
+A2 hstack hsdo=0         -         step+   expA=  249 gotA=  249 errA=+0  expB=  249 gotB=  249 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.385000
+A2 hstack hsdo=0         -         step-   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle= 171ms time-posA=10.344000
+A2 hstack hsdo=0         -         step-   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle= 169ms time-posA=10.302000
+A2 hstack hsdo=0         -         step-   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle= 109ms time-posA=10.260000
+A2 hstack hsdo=0         -         step-   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle= 122ms time-posA=10.219000
+A2 hstack hsdo=0         -         step-   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle= 120ms time-posA=10.177000
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  395 errB=+0  gap=   +0.0ms settle=   2ms time-posA=16.475000
+A2 hstack hsdo=0         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  515 errB=+0  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 hstack hsdo=0         raw       pause   A at content 635: B has no matching frame (cut); B shows 599 (hold) - excluded
+SUMMARY cut (23.976 vs 23.976 cut 600-647) | A2 hstack hsdo=0
+  pause/raw          n= 2 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/naive         n= 6 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  seek/framepts      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/halfback      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  step+/-            n=10 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  step-/-            n= 5 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+A2 hstack hsdo=3         naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   72 errB=+1  gap=   +0.0ms settle= 159ms time-posA=3.003000
+A2 hstack hsdo=3         naive     seek    expA=  175 gotA=  176 errA=+1  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 167ms time-posA=7.341000
+A2 hstack hsdo=3         naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 107ms time-posA=20.020000
+A2 hstack hsdo=3         naive     seek    expA=  799 gotA=  800 errA=+1  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 122ms time-posA=33.367000
+A2 hstack hsdo=3         naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1096 errB=+1  gap=   +0.0ms settle= 110ms time-posA=45.712000
+A2 hstack hsdo=3         naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1250 errB=+1  gap=   +0.0ms settle= 169ms time-posA=52.135000
+A2 hstack hsdo=3         framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 161ms time-posA=2.961000
+A2 hstack hsdo=3         framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 165ms time-posA=7.299000
+A2 hstack hsdo=3         framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 123ms time-posA=20.020000
+A2 hstack hsdo=3         framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 124ms time-posA=33.325000
+A2 hstack hsdo=3         framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 113ms time-posA=45.671000
+A2 hstack hsdo=3         framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 170ms time-posA=52.094000
+A2 hstack hsdo=3         halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 158ms time-posA=2.961000
+A2 hstack hsdo=3         halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 164ms time-posA=7.299000
+A2 hstack hsdo=3         halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 127ms time-posA=20.020000
+A2 hstack hsdo=3         halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 122ms time-posA=33.325000
+A2 hstack hsdo=3         halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 110ms time-posA=45.671000
+A2 hstack hsdo=3         halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 169ms time-posA=52.094000
+A2 hstack hsdo=3         -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  240 errB=+0  gap=   +0.0ms settle=  42ms time-posA=10.010000
+A2 hstack hsdo=3         -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle=  85ms time-posA=10.052000
+A2 hstack hsdo=3         -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.093000
+A2 hstack hsdo=3         -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.135000
+A2 hstack hsdo=3         -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.177000
+A2 hstack hsdo=3         -         step+   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.219000
+A2 hstack hsdo=3         -         step+   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.260000
+A2 hstack hsdo=3         -         step+   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle=  93ms time-posA=10.302000
+A2 hstack hsdo=3         -         step+   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.344000
+A2 hstack hsdo=3         -         step+   expA=  249 gotA=  249 errA=+0  expB=  249 gotB=  249 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.385000
+A2 hstack hsdo=3         -         step-   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle= 169ms time-posA=10.344000
+A2 hstack hsdo=3         -         step-   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle= 171ms time-posA=10.302000
+A2 hstack hsdo=3         -         step-   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle= 108ms time-posA=10.260000
+A2 hstack hsdo=3         -         step-   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle= 120ms time-posA=10.219000
+A2 hstack hsdo=3         -         step-   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle= 119ms time-posA=10.177000
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  395 errB=+0  gap=   +0.0ms settle=   2ms time-posA=16.475000
+A2 hstack hsdo=3         raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  515 errB=+0  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 hstack hsdo=3         raw       pause   A at content 635: B has no matching frame (cut); B shows 599 (hold) - excluded
+SUMMARY cut (23.976 vs 23.976 cut 600-647) | A2 hstack hsdo=3
+  seek/naive         n= 6 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  seek/framepts      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/halfback      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  step+/-            n=10 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  step-/-            n= 5 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  pause/raw          n= 2 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+A2 overlay hsdo=3        naive     seek    expA=   71 gotA=   72 errA=+1  expB=   71 gotB=   72 errB=+1  gap=   +0.0ms settle= 166ms time-posA=3.003000
+A2 overlay hsdo=3        naive     seek    expA=  175 gotA=  176 errA=+1  expB=  175 gotB=  176 errB=+1  gap=   +0.0ms settle= 166ms time-posA=7.341000
+A2 overlay hsdo=3        naive     seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 133ms time-posA=20.020000
+A2 overlay hsdo=3        naive     seek    expA=  799 gotA=  800 errA=+1  expB=  799 gotB=  800 errB=+1  gap=   +0.0ms settle= 187ms time-posA=33.367000
+A2 overlay hsdo=3        naive     seek    expA= 1095 gotA= 1096 errA=+1  expB= 1095 gotB= 1096 errB=+1  gap=   +0.0ms settle= 165ms time-posA=45.712000
+A2 overlay hsdo=3        naive     seek    expA= 1249 gotA= 1250 errA=+1  expB= 1249 gotB= 1250 errB=+1  gap=   +0.0ms settle= 181ms time-posA=52.135000
+A2 overlay hsdo=3        framepts  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 104ms time-posA=2.961000
+A2 overlay hsdo=3        framepts  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 122ms time-posA=7.299000
+A2 overlay hsdo=3        framepts  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 178ms time-posA=20.020000
+A2 overlay hsdo=3        framepts  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 181ms time-posA=33.325000
+A2 overlay hsdo=3        framepts  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 163ms time-posA=45.671000
+A2 overlay hsdo=3        framepts  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 105ms time-posA=52.094000
+A2 overlay hsdo=3        halfback  seek    expA=   71 gotA=   71 errA=+0  expB=   71 gotB=   71 errB=+0  gap=   +0.0ms settle= 112ms time-posA=2.961000
+A2 overlay hsdo=3        halfback  seek    expA=  175 gotA=  175 errA=+0  expB=  175 gotB=  175 errB=+0  gap=   +0.0ms settle= 122ms time-posA=7.299000
+A2 overlay hsdo=3        halfback  seek    expA=  480 gotA=  480 errA=+0  expB=  480 gotB=  480 errB=+0  gap=   +0.0ms settle= 179ms time-posA=20.020000
+A2 overlay hsdo=3        halfback  seek    expA=  799 gotA=  799 errA=+0  expB=  799 gotB=  799 errB=+0  gap=   +0.0ms settle= 181ms time-posA=33.325000
+A2 overlay hsdo=3        halfback  seek    expA= 1095 gotA= 1095 errA=+0  expB= 1095 gotB= 1095 errB=+0  gap=   +0.0ms settle= 163ms time-posA=45.671000
+A2 overlay hsdo=3        halfback  seek    expA= 1249 gotA= 1249 errA=+0  expB= 1249 gotB= 1249 errB=+0  gap=   +0.0ms settle= 105ms time-posA=52.094000
+A2 overlay hsdo=3        -         step+   expA=  240 gotA=  240 errA=+0  expB=  240 gotB=  240 errB=+0  gap=   +0.0ms settle=  43ms time-posA=10.010000
+A2 overlay hsdo=3        -         step+   expA=  241 gotA=  241 errA=+0  expB=  241 gotB=  241 errB=+0  gap=   +0.0ms settle=  84ms time-posA=10.052000
+A2 overlay hsdo=3        -         step+   expA=  242 gotA=  242 errA=+0  expB=  242 gotB=  242 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.093000
+A2 overlay hsdo=3        -         step+   expA=  243 gotA=  243 errA=+0  expB=  243 gotB=  243 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.135000
+A2 overlay hsdo=3        -         step+   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.177000
+A2 overlay hsdo=3        -         step+   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.219000
+A2 overlay hsdo=3        -         step+   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.260000
+A2 overlay hsdo=3        -         step+   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.302000
+A2 overlay hsdo=3        -         step+   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle=  92ms time-posA=10.344000
+A2 overlay hsdo=3        -         step+   expA=  249 gotA=  249 errA=+0  expB=  249 gotB=  249 errB=+0  gap=   +0.0ms settle=  91ms time-posA=10.385000
+A2 overlay hsdo=3        -         step-   expA=  248 gotA=  248 errA=+0  expB=  248 gotB=  248 errB=+0  gap=   +0.0ms settle= 180ms time-posA=10.344000
+A2 overlay hsdo=3        -         step-   expA=  247 gotA=  247 errA=+0  expB=  247 gotB=  247 errB=+0  gap=   +0.0ms settle= 171ms time-posA=10.302000
+A2 overlay hsdo=3        -         step-   expA=  246 gotA=  246 errA=+0  expB=  246 gotB=  246 errB=+0  gap=   +0.0ms settle= 134ms time-posA=10.260000
+A2 overlay hsdo=3        -         step-   expA=  245 gotA=  245 errA=+0  expB=  245 gotB=  245 errB=+0  gap=   +0.0ms settle= 178ms time-posA=10.219000
+A2 overlay hsdo=3        -         step-   expA=  244 gotA=  244 errA=+0  expB=  244 gotB=  244 errB=+0  gap=   +0.0ms settle= 182ms time-posA=10.177000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  395 errA=+0  expB=  395 gotB=  395 errB=+0  gap=   +0.0ms settle=   2ms time-posA=16.475000
+A2 overlay hsdo=3        raw       pause   expA=   -1 gotA=  515 errA=+0  expB=  515 gotB=  515 errB=+0  gap=   +0.0ms settle=   2ms time-posA=21.480000
+A2 overlay hsdo=3        raw       pause   A at content 635: B has no matching frame (cut); B shows 599 (hold) - excluded
+SUMMARY cut (23.976 vs 23.976 cut 600-647) | A2 overlay hsdo=3
+  step+/-            n=10 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  step-/-            n= 5 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  pause/raw          n= 2 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/naive         n= 6 A-mismatch=5 (max 1) B-mismatch=5 (max 1)
+  seek/framepts      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)
+  seek/halfback      n= 6 A-mismatch=0 (max 0) B-mismatch=0 (max 0)

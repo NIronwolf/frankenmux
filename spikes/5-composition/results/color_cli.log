@@ -1,0 +1,78 @@
+### defaults
+## References: libmpv render API, single core, defaults (vo_gpu renderer), 640x360 RGBA8 FBO
+  tags_bt709_full   video-params=bt.709/full/bt.709/bt.1886               target=///
+  tags_matrix_only  video-params=bt.709/limited/bt.709/bt.1886            target=///
+  tags_none         video-params=bt.601/limited/bt.709/bt.1886            target=///
+  range_full        video-params=bt.601/full/bt.709/srgb                  target=///
+  tags_bt601        video-params=bt.601/limited/bt.601-525/bt.1886        target=///
+  hdr10             video-params=bt.2020-ncl/limited/bt.2020/pq           target=///
+
+## Render API reference vs standalone `mpv --no-config` screenshots (needs a window; runs on the Wayland session)
+  tags_bt709_full   gpu-next window          vs render-API ref: mean|d|= 0.309 max=  2 >2:  0.0% signedRGB=(+0.02 +0.04 +0.02)
+  tags_bt709_full   gpu-next video-tagged    vs render-API ref: mean|d|= 0.309 max=  2 >2:  0.0% signedRGB=(+0.02 +0.04 +0.02)
+  tags_bt709_full   gpu-next video-untagged  vs render-API ref: mean|d|= 0.598 max=  4 >2:  8.3% signedRGB=(-0.26 +0.01 -0.67)
+  tags_bt709_full   gpu      window          vs render-API ref: mean|d|= 0.061 max=  1 >2:  0.0% signedRGB=(-0.04 +0.03 -0.11)
+  tags_bt709_full   gpu      video-tagged    vs render-API ref: mean|d|= 0.268 max=  1 >2:  0.0% signedRGB=(-0.14 +0.01 -0.20)
+  tags_bt709_full   gpu      video-untagged  vs render-API ref: mean|d|= 0.268 max=  1 >2:  0.0% signedRGB=(-0.14 +0.01 -0.20)
+  tags_matrix_only  gpu-next window          vs render-API ref: mean|d|= 0.107 max=  2 >2:  0.0% signedRGB=(+0.01 +0.04 +0.01)
+  tags_matrix_only  gpu-next video-tagged    vs render-API ref: mean|d|= 0.107 max=  2 >2:  0.0% signedRGB=(+0.01 +0.04 +0.01)
+  tags_matrix_only  gpu-next video-untagged  vs render-API ref: mean|d|= 0.217 max=  3 >2:  0.3% signedRGB=(+0.01 -0.27 +0.00)
+  tags_matrix_only  gpu      window          vs render-API ref: mean|d|= 0.022 max=  1 >2:  0.0% signedRGB=(-0.01 +0.04 -0.02)
+  tags_matrix_only  gpu      video-tagged    vs render-API ref: mean|d|= 0.074 max=  2 >2:  0.0% signedRGB=(-0.01 +0.02 -0.02)
+  tags_matrix_only  gpu      video-untagged  vs render-API ref: mean|d|= 0.074 max=  2 >2:  0.0% signedRGB=(-0.01 +0.02 -0.02)
+  tags_none         gpu-next window          vs render-API ref: mean|d|= 0.184 max=  2 >2:  0.0% signedRGB=(+0.01 +0.01 +0.02)
+  tags_none         gpu-next video-tagged    vs render-API ref: mean|d|= 0.184 max=  2 >2:  0.0% signedRGB=(+0.01 +0.01 +0.02)
+  tags_none         gpu-next video-untagged  vs render-API ref: mean|d|= 0.245 max=  4 >2:  0.7% signedRGB=(-0.10 -0.02 -0.08)
+  tags_none         gpu      window          vs render-API ref: mean|d|= 0.054 max=  1 >2:  0.0% signedRGB=(-0.06 +0.02 -0.08)
+  tags_none         gpu      video-tagged    vs render-API ref: mean|d|= 0.164 max=  2 >2:  0.0% signedRGB=(-0.13 +0.01 -0.03)
+  tags_none         gpu      video-untagged  vs render-API ref: mean|d|= 0.164 max=  2 >2:  0.0% signedRGB=(-0.13 +0.01 -0.03)
+  range_full        gpu-next window          vs render-API ref: mean|d|= 0.339 max=  2 >2:  0.0% signedRGB=(+0.03 +0.04 +0.03)
+  range_full        gpu-next video-tagged    vs render-API ref: mean|d|= 0.339 max=  2 >2:  0.0% signedRGB=(+0.03 +0.04 +0.03)
+  range_full        gpu-next video-untagged  vs render-API ref: mean|d|= 2.862 max= 10 >2: 93.1% signedRGB=(+2.89 +2.95 +2.74)
+  range_full        gpu      window          vs render-API ref: mean|d|= 0.076 max=  1 >2:  0.0% signedRGB=(-0.07 +0.06 -0.10)
+  range_full        gpu      video-tagged    vs render-API ref: mean|d|= 0.268 max=  2 >2:  0.0% signedRGB=(-0.17 +0.01 -0.16)
+  range_full        gpu      video-untagged  vs render-API ref: mean|d|= 0.268 max=  2 >2:  0.0% signedRGB=(-0.17 +0.01 -0.16)
+  tags_bt601        gpu-next window          vs render-API ref: mean|d|= 0.184 max=  2 >2:  0.0% signedRGB=(+0.01 +0.01 +0.02)
+  tags_bt601        gpu-next video-tagged    vs render-API ref: mean|d|= 0.184 max=  2 >2:  0.0% signedRGB=(+0.01 +0.01 +0.02)
+  tags_bt601        gpu-next video-untagged  vs render-API ref: mean|d|=19.605 max= 86 >2: 98.0% signedRGB=(+25.05 +17.27 +4.57)
+  tags_bt601        gpu      window          vs render-API ref: mean|d|= 0.054 max=  1 >2:  0.0% signedRGB=(-0.06 +0.02 -0.08)
+  tags_bt601        gpu      video-tagged    vs render-API ref: mean|d|= 0.164 max=  2 >2:  0.0% signedRGB=(-0.13 +0.01 -0.03)
+  tags_bt601        gpu      video-untagged  vs render-API ref: mean|d|= 0.164 max=  2 >2:  0.0% signedRGB=(-0.13 +0.01 -0.03)
+  hdr10             gpu-next window          vs render-API ref: mean|d|=22.582 max=216 >2: 99.5% signedRGB=(-5.10 +4.94 -31.63)
+  hdr10             gpu-next video-tagged    vs render-API ref: mean|d|=60.929 max=181 >2:100.0% signedRGB=(+6.62 +15.90 -23.56)
+  hdr10             gpu-next video-untagged  vs render-API ref: mean|d|=22.623 max=216 >2: 99.5% signedRGB=(-5.10 +5.01 -31.95)
+  hdr10             gpu      window          vs render-API ref: mean|d|=16.547 max=228 >2: 72.8% signedRGB=(-5.56 -12.43 -22.22)
+  hdr10             gpu      video-tagged    vs render-API ref: mean|d|=16.552 max=228 >2: 72.8% signedRGB=(-5.57 -12.40 -22.19)
+  hdr10             gpu      video-untagged  vs render-API ref: mean|d|=16.552 max=228 >2: 72.8% signedRGB=(-5.57 -12.40 -22.19)
+### -xopt hdr-compute-peak=no (hdr10 only)
+## References: libmpv render API, single core, defaults (vo_gpu renderer), 640x360 RGBA8 FBO
+  tags_bt709_full   video-params=bt.709/full/bt.709/bt.1886               target=///
+  tags_matrix_only  video-params=bt.709/limited/bt.709/bt.1886            target=///
+  tags_none         video-params=bt.601/limited/bt.709/bt.1886            target=///
+  range_full        video-params=bt.601/full/bt.709/srgb                  target=///
+  tags_bt601        video-params=bt.601/limited/bt.601-525/bt.1886        target=///
+  hdr10             video-params=bt.2020-ncl/limited/bt.2020/pq           target=///
+
+## Render API reference vs standalone `mpv --no-config` screenshots (needs a window; runs on the Wayland session)
+  hdr10             gpu-next window          vs render-API ref: mean|d|=20.640 max=218 >2: 86.7% signedRGB=(-2.68 +18.74 -27.15)
+  hdr10             gpu-next video-tagged    vs render-API ref: mean|d|=23.969 max=159 >2: 86.2% signedRGB=(+0.22 -0.96 -29.78)
+  hdr10             gpu-next video-untagged  vs render-API ref: mean|d|=20.693 max=218 >2: 86.7% signedRGB=(-2.67 +18.77 -27.33)
+  hdr10             gpu      window          vs render-API ref: mean|d|= 0.034 max= 21 >2:  0.1% signedRGB=(-0.02 +0.05 -0.01)
+  hdr10             gpu      video-tagged    vs render-API ref: mean|d|= 0.100 max= 21 >2:  0.1% signedRGB=(-0.03 +0.03 +0.04)
+  hdr10             gpu      video-untagged  vs render-API ref: mean|d|= 0.100 max= 21 >2:  0.1% signedRGB=(-0.03 +0.03 +0.04)
+### -xopt hdr-compute-peak=no,target-trc=bt.1886,target-prim=bt.709,target-peak=203,tone-mapping=bt.2390,gamut-mapping-mode=clip (hdr10 only)
+## References: libmpv render API, single core, defaults (vo_gpu renderer), 640x360 RGBA8 FBO
+  tags_bt709_full   video-params=bt.709/full/bt.709/bt.1886               target=///
+  tags_matrix_only  video-params=bt.709/limited/bt.709/bt.1886            target=///
+  tags_none         video-params=bt.601/limited/bt.709/bt.1886            target=///
+  range_full        video-params=bt.601/full/bt.709/srgb                  target=///
+  tags_bt601        video-params=bt.601/limited/bt.601-525/bt.1886        target=///
+  hdr10             video-params=bt.2020-ncl/limited/bt.2020/pq           target=///
+
+## Render API reference vs standalone `mpv --no-config` screenshots (needs a window; runs on the Wayland session)
+  hdr10             gpu-next window          vs render-API ref: mean|d|=11.096 max=255 >2: 25.1% signedRGB=(-2.93 +21.52 -3.32)
+  hdr10             gpu-next video-tagged    vs render-API ref: mean|d|=10.668 max=159 >2: 99.5% signedRGB=(-0.51 -1.99 -2.72)
+  hdr10             gpu-next video-untagged  vs render-API ref: mean|d|=11.106 max=255 >2: 25.1% signedRGB=(-2.92 +21.58 -3.31)
+  hdr10             gpu      window          vs render-API ref: mean|d|= 0.012 max= 26 >2:  0.1% signedRGB=(-0.02 +0.01 -0.01)
+  hdr10             gpu      video-tagged    vs render-API ref: mean|d|= 0.016 max= 26 >2:  0.1% signedRGB=(-0.02 +0.01 -0.01)
+  hdr10             gpu      video-untagged  vs render-API ref: mean|d|= 0.016 max= 26 >2:  0.1% signedRGB=(-0.02 +0.01 -0.01)

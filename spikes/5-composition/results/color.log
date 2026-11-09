@@ -1,0 +1,80 @@
+## References: libmpv render API, single core, defaults (vo_gpu renderer), 640x360 RGBA8 FBO
+  tags_bt709_full   video-params=bt.709/full/bt.709/bt.1886               target=///
+  tags_matrix_only  video-params=bt.709/limited/bt.709/bt.1886            target=///
+  tags_none         video-params=bt.601/limited/bt.709/bt.1886            target=///
+  range_full        video-params=bt.601/full/bt.709/srgb                  target=///
+  tags_bt601        video-params=bt.601/limited/bt.601-525/bt.1886        target=///
+  hdr10             video-params=bt.2020-ncl/limited/bt.2020/pq           target=///
+
+## B: two cores, composited by wipe shader at x=0.5; each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+                                        R: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+  tags_matrix_only  | range_full         L: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+                                        R: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+  tags_bt601        | tags_none          L: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+                                        R: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+  hdr10             | tags_none          L: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+                                        R: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+  tags_none         | hdr10              L: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+                                        R: mean|d|= 0.000 max=  0 >2:  0.0% signedRGB=(+0.00 +0.00 +0.00)
+
+## A2 single core, lavfi-complex stack, conversion: none (lavfi auto-negotiation); each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|= 0.177 max=184 >2:  0.5% signedRGB=(+0.27 -0.06 -0.07)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.330 max= 59 >2: 24.3% signedRGB=(-1.07 -0.31 -0.97)
+  tags_matrix_only  | range_full         L: mean|d|= 0.148 max=170 >2:  0.4% signedRGB=(+0.24 -0.06 -0.09)  (ids 30/30, out=bt.709/limited/bt.709/bt.1886)
+                                        R: mean|d|= 2.078 max= 36 >2: 49.5% signedRGB=(-2.04 -1.32 -1.95)
+  tags_bt601        | tags_none          L: mean|d|= 0.181 max=181 >2:  0.3% signedRGB=(+0.27 -0.11 -0.11)  (ids 30/30, out=bt.601/limited/bt.601-525/bt.1886)
+                                        R: mean|d|= 0.022 max= 31 >2:  0.2% signedRGB=(-0.03 +0.01 -0.01)
+  hdr10             | tags_none          L: mean|d|= 0.273 max=255 >2:  2.9% signedRGB=(+0.34 +0.04 -0.02)  (ids 30/30, out=bt.2020-ncl/limited/bt.2020/pq)
+                                        R: mean|d|=20.440 max=175 >2: 89.1% signedRGB=(-1.15 +10.50 +27.94)
+  tags_none         | hdr10              L: mean|d|= 0.180 max=181 >2:  0.3% signedRGB=(+0.27 -0.11 -0.11)  (ids 30/30, out=bt.601/limited/bt.709/bt.1886)
+                                        R: mean|d|=24.609 max=175 >2: 92.5% signedRGB=(-0.62 -2.16 -30.67)
+
+## A2 single core, lavfi-complex stack, conversion: zscale->sdr709 (declared-or-assumed in); each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|= 2.156 max= 96 >2: 23.7% signedRGB=(-0.10 +0.88 -0.68)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.924 max=105 >2: 19.8% signedRGB=(-0.29 +0.24 -0.18)
+  tags_matrix_only  | range_full         L: mean|d|= 1.823 max=107 >2: 20.0% signedRGB=(+0.02 +0.82 -0.15)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 7.789 max=107 >2:100.0% signedRGB=(+6.15 +7.50 +5.84)
+  tags_bt601        | tags_none          L: mean|d|=19.562 max=159 >2: 86.0% signedRGB=(+27.29 +23.07 -0.32)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.917 max=105 >2: 19.8% signedRGB=(-0.27 +0.24 -0.19)
+  hdr10             | tags_none          L: mean|d|=23.665 max=255 >2: 99.7% signedRGB=(-0.55 +0.16 -29.15)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.926 max=105 >2: 19.8% signedRGB=(-0.29 +0.25 -0.19)
+  tags_none         | hdr10              L: mean|d|= 1.935 max=107 >2: 19.7% signedRGB=(+0.01 +0.17 -0.26)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|=23.651 max=255 >2: 99.7% signedRGB=(-0.85 +0.23 -29.07)
+
+## A2 single core, lavfi-complex stack, conversion: zscale->sdr709+hable for PQ; each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|= 2.156 max= 96 >2: 23.7% signedRGB=(-0.10 +0.88 -0.68)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.924 max=105 >2: 19.8% signedRGB=(-0.29 +0.24 -0.18)
+  tags_matrix_only  | range_full         L: mean|d|= 1.823 max=107 >2: 20.0% signedRGB=(+0.02 +0.82 -0.15)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 7.789 max=107 >2:100.0% signedRGB=(+6.15 +7.50 +5.84)
+  tags_bt601        | tags_none          L: mean|d|=19.562 max=159 >2: 86.0% signedRGB=(+27.29 +23.07 -0.32)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.917 max=105 >2: 19.8% signedRGB=(-0.27 +0.24 -0.19)
+  hdr10             | tags_none          L: mean|d|=21.618 max=251 >2: 93.4% signedRGB=(-3.50 -15.73 -31.76)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|= 1.925 max=105 >2: 19.7% signedRGB=(-0.29 +0.24 -0.19)
+  tags_none         | hdr10              L: mean|d|= 1.935 max=107 >2: 19.7% signedRGB=(+0.01 +0.17 -0.26)  (ids 30/30, out=bt.709/full/bt.709/bt.1886)
+                                        R: mean|d|=21.602 max=251 >2: 93.5% signedRGB=(-3.79 -15.66 -31.68)
+
+## A2 single core, lavfi-complex stack, conversion: zscale->pq2020 (npl=203); each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|=34.708 max=148 >2:100.0% signedRGB=(+1.33 -14.03 -16.96)  (ids 30/30, out=bt.2020-ncl/full/bt.2020/pq)
+                                        R: mean|d|=49.650 max=136 >2:100.0% signedRGB=(+10.01 -12.19 -11.34)
+  tags_matrix_only  | range_full         L: mean|d|=41.640 max=152 >2:100.0% signedRGB=(+8.51 -13.09 -12.82)  (ids 30/30, out=bt.2020-ncl/full/bt.2020/pq)
+                                        R: mean|d|=38.761 max=127 >2:100.0% signedRGB=(+5.72 -12.05 -12.36)
+  tags_bt601        | tags_none          L: mean|d|=53.584 max=169 >2:100.0% signedRGB=(+14.01 -4.29 -14.75)  (ids 30/30, out=bt.2020-ncl/full/bt.2020/pq)
+                                        R: mean|d|=49.649 max=136 >2:100.0% signedRGB=(+10.01 -12.19 -11.34)
+  hdr10             | tags_none          L: mean|d|= 1.725 max=247 >2: 31.0% signedRGB=(+0.00 +0.97 -0.26)  (ids 30/30, out=bt.2020-ncl/full/bt.2020/pq)
+                                        R: mean|d|=26.116 max=255 >2:100.0% signedRGB=(+17.97 +0.06 -1.82)
+  tags_none         | hdr10              L: mean|d|=49.680 max=248 >2:100.0% signedRGB=(+10.11 -12.30 -11.33)  (ids 30/30, out=bt.2020-ncl/full/bt.2020/pq)
+                                        R: mean|d|= 9.759 max=247 >2: 73.0% signedRGB=(+0.34 +1.77 -13.41)
+
+## A2 single core, lavfi-complex stack, conversion: libplacebo filter (C) ->sdr709; each half vs its own reference
+  tags_bt709_full   | tags_none          L: mean|d|=11.206 max=255 >2: 24.4% signedRGB=(-0.40 -0.30 -1.88)  (ids 0/0, out=rgb/full/bt.709/bt.1886)
+                                        R: mean|d|=12.413 max=255 >2: 22.3% signedRGB=(-0.47 -0.12 -2.01)
+  tags_matrix_only  | range_full         L: mean|d|=11.650 max=255 >2: 20.2% signedRGB=(-0.28 -0.32 -1.86)  (ids 0/0, out=rgb/full/bt.709/bt.1886)
+                                        R: mean|d|=11.924 max=255 >2: 27.6% signedRGB=(+0.19 +0.44 -1.04)
+  tags_bt601        | tags_none          L: mean|d|=29.546 max=255 >2: 99.8% signedRGB=(+25.07 +17.25 +3.28)  (ids 0/0, out=rgb/full/bt.709/bt.1886)
+                                        R: mean|d|=12.413 max=255 >2: 22.3% signedRGB=(-0.47 -0.12 -2.01)
+  hdr10             | tags_none          L: mean|d|=31.163 max=255 >2: 99.1% signedRGB=(-4.41 +5.40 -32.39)  (ids 0/0, out=rgb/full/bt.709/bt.1886)
+                                        R: mean|d|=12.413 max=255 >2: 22.3% signedRGB=(-0.47 -0.12 -2.01)
+  tags_none         | hdr10              L: mean|d|=12.413 max=255 >2: 22.3% signedRGB=(-0.47 -0.12 -2.01)  (ids 0/0, out=rgb/full/bt.709/bt.1886)
+                                        R: mean|d|=31.163 max=255 >2: 99.1% signedRGB=(-4.41 +5.40 -32.39)
+

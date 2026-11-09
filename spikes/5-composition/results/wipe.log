@@ -1,0 +1,12 @@
+
+## 640x360 in-graph wipe (vf-command on --vf crop/overlay over a lavfi-complex stack); initial boundary=320
+  paused, vf-command only: new renders in 1s=0 boundary=320 (wanted 160)
+  paused, vf-command + exact re-seek: 1/10 applied, latency mean=1.1ms max=1.1ms
+  paused, lavfi-complex rebuild: 5/5 applied, latency mean=43.2ms max=47.8ms, time-pos after=5.005000
+  playing, vf-command: 10/10 applied, latency mean=125.2ms max=126.7ms (frame period 41.7ms)
+
+## 1920x1080 in-graph wipe (vf-command on --vf crop/overlay over a lavfi-complex stack); initial boundary=960
+  paused, vf-command only: new renders in 1s=1 boundary=480 (wanted 480)
+  paused, vf-command + exact re-seek: 1/10 applied, latency mean=2.7ms max=2.7ms
+  paused, lavfi-complex rebuild: 5/5 applied, latency mean=543.9ms max=571.1ms, time-pos after=5.005000
+  playing, vf-command: 10/10 applied, latency mean=121.4ms max=127.0ms (frame period 41.7ms)

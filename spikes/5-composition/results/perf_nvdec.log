@@ -1,0 +1,18 @@
+B dual-core hwdec=nvdec | 1920x1080 23.976 | 14.0s wall, process CPU 0.06 cores
+  core A: renders=341 (24.0/s) render-call CPU mean=0.42ms p95=0.62ms max=0.83ms | GPU mean=0.01ms p95=0.01ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=nvdec
+  core B: renders=341 (24.0/s) render-call CPU mean=0.48ms p95=0.65ms max=1.12ms | GPU mean=0.01ms p95=0.01ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=nvdec
+  sanity: decoded identities after pause [[359] [359]] (A should equal B-10 offset-aligned)
+  composite GPU mean=0.017ms p95=0.017ms over 840 ticks
+A2 lavfi overlay-stack hwdec=nvdec-copy | 1920x1080 23.976 | 14.0s wall, process CPU 0.29 cores
+  core S: renders=341 (24.0/s) render-call CPU mean=1.43ms p95=1.95ms max=4.86ms | GPU mean=0.97ms p95=1.45ms | advanced 14.01s | drops frame=0 decoder= mistimed= delayed=0 hwdec-current=
+  sanity: decoded identities after pause [[359 359]] (A should equal B-10 offset-aligned)
+  composite GPU mean=0.019ms p95=0.019ms over 840 ticks
+B dual-core hwdec=nvdec | 3840x2160 23.976 | 14.0s wall, process CPU 0.07 cores
+  core A: renders=341 (24.0/s) render-call CPU mean=0.45ms p95=0.68ms max=1.92ms | GPU mean=0.01ms p95=0.01ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=nvdec
+  core B: renders=341 (24.0/s) render-call CPU mean=0.72ms p95=0.88ms max=1.20ms | GPU mean=0.01ms p95=0.01ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=nvdec
+  sanity: decoded identities after pause [[359] [359]] (A should equal B-10 offset-aligned)
+  composite GPU mean=0.047ms p95=0.048ms over 840 ticks
+A2 lavfi overlay-stack hwdec=nvdec-copy | 3840x2160 23.976 | 14.0s wall, process CPU 1.04 cores
+  core S: renders=341 (24.1/s) render-call CPU mean=4.29ms p95=6.11ms max=7.55ms | GPU mean=3.69ms p95=5.44ms | advanced 14.01s | drops frame=0 decoder= mistimed= delayed=0 hwdec-current=
+  sanity: decoded identities after pause [[359 359]] (A should equal B-10 offset-aligned)
+  composite GPU mean=0.056ms p95=0.057ms over 840 ticks

@@ -1,0 +1,14 @@
+B dual-core hwdec=no | 1920x1080 23.976 | 14.0s wall, process CPU 0.14 cores
+  core A: renders=341 (24.0/s) render-call CPU mean=0.91ms p95=1.20ms max=2.08ms | GPU mean=0.64ms p95=0.90ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=no
+  core B: renders=341 (24.0/s) render-call CPU mean=0.82ms p95=1.10ms max=1.85ms | GPU mean=0.59ms p95=0.85ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=no
+  composite GPU mean=0.017ms p95=0.017ms over 840 ticks
+A2 lavfi overlay-stack hwdec=no | 1920x1080 23.976 | 14.0s wall, process CPU 0.27 cores
+  core S: renders=341 (24.0/s) render-call CPU mean=1.57ms p95=2.11ms max=2.72ms | GPU mean=0.99ms p95=1.45ms | advanced 14.01s | drops frame=0 decoder= mistimed= delayed=0 hwdec-current=
+  composite GPU mean=0.018ms p95=0.019ms over 840 ticks
+B dual-core hwdec=no | 3840x2160 23.976 | 14.0s wall, process CPU 0.41 cores
+  core A: renders=341 (24.0/s) render-call CPU mean=2.24ms p95=3.04ms max=4.85ms | GPU mean=2.04ms p95=2.81ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=no
+  core B: renders=341 (24.0/s) render-call CPU mean=1.63ms p95=2.55ms max=3.65ms | GPU mean=1.26ms p95=2.19ms | advanced 14.01s | drops frame=0 decoder=0 mistimed= delayed=0 hwdec-current=no
+  composite GPU mean=0.047ms p95=0.047ms over 840 ticks
+A2 lavfi overlay-stack hwdec=no | 3840x2160 23.976 | 14.0s wall, process CPU 1.26 cores
+  core S: renders=341 (24.0/s) render-call CPU mean=5.56ms p95=8.60ms max=12.36ms | GPU mean=5.29ms p95=8.37ms | advanced 14.01s | drops frame=0 decoder= mistimed= delayed=0 hwdec-current=
+  composite GPU mean=0.056ms p95=0.057ms over 840 ticks
