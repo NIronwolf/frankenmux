@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build cgo && mpvgl
+
+#define _GNU_SOURCE
+#define GL_GLEXT_PROTOTYPES
+#define GLFW_INCLUDE_NONE
+#include <GL/glcorearb.h>
+#include <GLFW/glfw3.h>
+#include <stdlib.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#ifndef _WIN32
+#include <dlfcn.h>
+#else
+#include <windows.h>
+#include <psapi.h>
+#endif
+#include "native.h"
+#ifdef _WIN32
+#define glActiveTexture                                                        \
+  ((PFNGLACTIVETEXTUREPROC)glfwGetProcAddress("glActiveTexture"))
+#define glAttachShader                                                         \
+  ((PFNGLATTACHSHADERPROC)glfwGetProcAddress("glAttachShader"))
+#define glBeginQuery ((PFNGLBEGINQUERYPROC)glfwGetProcAddress("glBeginQuery"))
+#define glBindFramebuffer                                                      \
+  ((PFNGLBINDFRAMEBUFFERPROC)glfwGetProcAddress("glBindFramebuffer"))
+#define glBindTexture                                                          \
+  ((PFNGLBINDTEXTUREPROC)glfwGetProcAddress("glBindTexture"))
+#define glBindVertexArray                                                      \
+  ((PFNGLBINDVERTEXARRAYPROC)glfwGetProcAddress("glBindVertexArray"))
+#define glCheckFramebufferStatus                                               \
+  ((PFNGLCHECKFRAMEBUFFERSTATUSPROC)glfwGetProcAddress(                        \
+      "glCheckFramebufferStatus"))
+#define glCompileShader                                                        \
+  ((PFNGLCOMPILESHADERPROC)glfwGetProcAddress("glCompileShader"))
+#define glCreateProgram                                                        \
+  ((PFNGLCREATEPROGRAMPROC)glfwGetProcAddress("glCreateProgram"))
+#define glCreateShader                                                         \
+  ((PFNGLCREATESHADERPROC)glfwGetProcAddress("glCreateShader"))
+#define glDeleteFramebuffers                                                   \
+  ((PFNGLDELETEFRAMEBUFFERSPROC)glfwGetProcAddress("glDeleteFramebuffers"))
+#define glDeleteProgram                                                        \
+  ((PFNGLDELETEPROGRAMPROC)glfwGetProcAddress("glDeleteProgram"))
+#define glDeleteQueries                                                        \
+  ((PFNGLDELETEQUERIESPROC)glfwGetProcAddress("glDeleteQueries"))
+#define glDeleteShader                                                         \
+  ((PFNGLDELETESHADERPROC)glfwGetProcAddress("glDeleteShader"))
+#define glDeleteTextures                                                       \
+  ((PFNGLDELETETEXTURESPROC)glfwGetProcAddress("glDeleteTextures"))
+#define glDeleteVertexArrays                                                   \
+  ((PFNGLDELETEVERTEXARRAYSPROC)glfwGetProcAddress("glDeleteVertexArrays"))
+#define glDrawArrays ((PFNGLDRAWARRAYSPROC)glfwGetProcAddress("glDrawArrays"))
+#define glEndQuery ((PFNGLENDQUERYPROC)glfwGetProcAddress("glEndQuery"))
+#define glFramebufferTexture2D                                                 \
+  ((PFNGLFRAMEBUFFERTEXTURE2DPROC)glfwGetProcAddress("glFramebufferTexture2"   \
+                                                     "D"))
+#define glGenFramebuffers                                                      \
+  ((PFNGLGENFRAMEBUFFERSPROC)glfwGetProcAddress("glGenFramebuffers"))
+#define glGenQueries ((PFNGLGENQUERIESPROC)glfwGetProcAddress("glGenQueries"))
+#define glGenTextures                                                          \
+  ((PFNGLGENTEXTURESPROC)glfwGetProcAddress("glGenTextures"))
+#define glGenVertexArrays                                                      \
+  ((PFNGLGENVERTEXARRAYSPROC)glfwGetProcAddress("glGenVertexArrays"))
+#define glGetProgramiv                                                         \
+  ((PFNGLGETPROGRAMIVPROC)glfwGetProcAddress("glGetProgramiv"))
+#define glGetProgramInfoLog                                                    \
+  ((PFNGLGETPROGRAMINFOLOGPROC)glfwGetProcAddress("glGetProgramInfoLog"))
+#define glGetShaderInfoLog                                                     \
+  ((PFNGLGETSHADERINFOLOGPROC)glfwGetProcAddress("glGetShaderInfoLog"))
+#define glGetQueryObjectui64v                                                  \
+  ((PFNGLGETQUERYOBJECTUI64VPROC)glfwGetProcAddress("glGetQueryObjectui64v"))
+#define glGetShaderiv                                                          \
+  ((PFNGLGETSHADERIVPROC)glfwGetProcAddress("glGetShaderiv"))
+#define glGetUniformLocation                                                   \
+  ((PFNGLGETUNIFORMLOCATIONPROC)glfwGetProcAddress("glGetUniformLocation"))
+#define glLinkProgram                                                          \
+  ((PFNGLLINKPROGRAMPROC)glfwGetProcAddress("glLinkProgram"))
+#define glReadPixels ((PFNGLREADPIXELSPROC)glfwGetProcAddress("glReadPixels"))
+#define glShaderSource                                                         \
+  ((PFNGLSHADERSOURCEPROC)glfwGetProcAddress("glShaderSource"))
+#define glTexImage2D ((PFNGLTEXIMAGE2DPROC)glfwGetProcAddress("glTexImage2D"))
+#define glTexParameteri                                                        \
+  ((PFNGLTEXPARAMETERIPROC)glfwGetProcAddress("glTexParameteri"))
+#define glUniform1f ((PFNGLUNIFORM1FPROC)glfwGetProcAddress("glUniform1f"))
+#define glUniform1i ((PFNGLUNIFORM1IPROC)glfwGetProcAddress("glUniform1i"))
+#define glUniform2f ((PFNGLUNIFORM2FPROC)glfwGetProcAddress("glUniform2f"))
+#define glUseProgram ((PFNGLUSEPROGRAMPROC)glfwGetProcAddress("glUseProgram"))
+#define glViewport ((PFNGLVIEWPORTPROC)glfwGetProcAddress("glViewport"))
+#endif
+
+static _Thread_local int startup_thread;
+void bind_startup_thread(void) {startup_thread=1;}
+int on_startup_thread(void) {return startup_thread;}
+static GLFWwindow *window;
+static unsigned program, vao;
+static int measuring, injecting_key, test_input;
+void set_test_input(int enabled) {test_input=enabled;}
+void set_measurement(int enabled) { measuring = enabled; }
+static _Atomic float wipe = .5;
+static _Atomic int redraw = 1;
+static _Atomic int framebuffer_w, framebuffer_h;
+static int composed_ids[2] = {-1, -1};
+
+// In-window diagnostics use a fixed bitmap strip outside the media viewport.
+// No font library, synchronous mpv query, callback work or media-texture writes.
+static char status_text[256];
+void status_readout(const char *text) {
+  if (strncmp(status_text, text, sizeof(status_text)-1) == 0) return;
+  snprintf(status_text, sizeof(status_text), "%s", text);
+  redraw = 1;
+}
+static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHx";
+static const unsigned char status_glyphs[][7] = {
+  {14,17,19,21,25,17,14}, // 0
+  {4,12,4,4,4,4,14}, // 1
+  {14,17,1,2,4,8,31}, // 2
+  {30,1,1,14,1,1,30}, // 3
+  {2,6,10,18,31,2,2}, // 4
+  {31,16,16,30,1,1,30}, // 5
+  {14,16,16,30,17,17,14}, // 6
+  {31,1,2,4,8,8,8}, // 7
+  {14,17,17,14,17,17,14}, // 8
+  {14,17,17,15,1,1,14}, // 9
+  {14,17,17,31,17,17,17}, // A
+  {30,17,17,30,17,17,30}, // B
+  {15,16,16,16,16,16,15}, // C
+  {30,17,17,17,17,17,30}, // D
+  {31,16,16,30,16,16,31}, // E
+  {31,16,16,30,16,16,16}, // F
+  {14,4,4,4,4,4,14}, // I
+  {16,16,16,16,16,16,31}, // L
+  {17,27,21,21,17,17,17}, // M
+  {17,25,21,19,17,17,17}, // N
+  {14,17,17,17,17,17,14}, // O
+  {30,17,17,30,16,16,16}, // P
+  {30,17,17,30,20,18,17}, // R
+  {15,16,16,14,1,1,30}, // S
+  {31,4,4,4,4,4,4}, // T
+  {17,17,10,4,10,17,17}, // X
+  {14,17,1,2,4,0,4}, // ?
+  {0,0,0,0,0,4,4}, // .
+  {0,0,0,31,0,0,0}, // -
+  {0,0,0,0,0,0,0}, // space
+  {17,18,20,24,20,18,17}, // K
+  {17,17,17,21,21,21,10}, // W
+  {17,17,17,31,17,17,17}, // H
+  {0,0,17,10,4,10,17}, // x
+};
+static void draw_status(int w) {
+  const int pixel = 2;
+  int x = 8, y = 24;
+  glEnable(GL_SCISSOR_TEST);
+  glClearColor(.85f,.85f,.85f,1);
+  for (const char *c = status_text; *c; c++) {
+    if (*c == '\n') { x = 8; y = 6; continue; }
+    const char *found = strchr(status_chars, *c);
+    if (!found) found = strchr(status_chars, '?');
+    const unsigned char *rows = status_glyphs[found-status_chars];
+    if (x+5*pixel <= w) {
+      for (int row = 0; row < 7; row++) {
+        for (int col = 0; col < 5; col++) {
+          if (!(rows[row] & (1 << (4-col)))) continue;
+          int start = col;
+          while (col+1 < 5 && (rows[row] & (1 << (3-col)))) col++;
+          glScissor(x+start*pixel, y+(6-row)*pixel, (col-start+1)*pixel, pixel);
+          glClear(GL_COLOR_BUFFER_BIT);
+        }
+      }
+    }
+    x += 6*pixel;
+  }
+  glDisable(GL_SCISSOR_TEST);
+}
+
+static int uniform_a, uniform_b, uniform_wipe, uniform_size, uniform_origin, uniform_view;
+static _Atomic int perf_enabled;
+static _Atomic int canvas_w, canvas_h;
+static double profile_draw, profile_swap, profile_swap_max, profile_panel, profile_panel_max;
+static unsigned long profile_presents, profile_renders;
+static double profile_poll_last, profile_poll_max, profile_resize_max;
+static _Atomic double profile_resize_at;
+static unsigned long profile_polls, profile_poll_over16, profile_resizes;
+// Bounded asynchronous GPU timers: never wait for a query result.
+typedef struct { unsigned id; int pending, kind; } gpu_query;
+static gpu_query queries[32];
+static double gpu_ms[2], gpu_max[2], commit_submit;
+static unsigned long gpu_samples[2], gpu_skipped, commit_count;
+static unsigned long long commit_bytes;
+static void gpu_resolve(void) {
+  for (int i=0; i<32; i++) if (queries[i].pending) {
+    GLuint64 available=0, ns=0;
+    glGetQueryObjectui64v(queries[i].id, GL_QUERY_RESULT_AVAILABLE, &available);
+    if (!available) continue;
+    glGetQueryObjectui64v(queries[i].id, GL_QUERY_RESULT, &ns);
+    int k=queries[i].kind;
+    double ms=ns/1e6;
+    gpu_ms[k]+=ms; if (ms>gpu_max[k]) gpu_max[k]=ms;
+    gpu_samples[k]++; queries[i].pending=0;
+  }
+}
+static int gpu_begin(int kind) {
+  if (!perf_enabled && !measuring) return -1;
+  gpu_resolve();
+  for (int i=0; i<32; i++) if (!queries[i].pending) {
+    queries[i].kind=kind;
+    glBeginQuery(GL_TIME_ELAPSED,queries[i].id);
+    return i;
+  }
+  gpu_skipped++; return -1;
+}
+static void gpu_end(int i) {
+  if (i<0) return;
+  glEndQuery(GL_TIME_ELAPSED); queries[i].pending=1;
+}
+static void profile_dispatch(void) {
+  if (!perf_enabled) return;
+  double now = glfwGetTime();
+  if (profile_poll_last) {
+    double gap = now - profile_poll_last;
+    if (gap > profile_poll_max) profile_poll_max = gap;
+    if (gap > .016) profile_poll_over16++;
+  }
+  profile_poll_last = now;
+  profile_polls++;
+}
+void profile_reset(void) {
+  perf_enabled = 1;
+  gpu_resolve();
+  memset(gpu_ms,0,sizeof(gpu_ms)); memset(gpu_max,0,sizeof(gpu_max));
+  memset(gpu_samples,0,sizeof(gpu_samples));
+  gpu_skipped=commit_count=commit_bytes=0; commit_submit=0;
+  profile_draw = profile_swap = profile_swap_max = profile_panel = 0;
+  profile_presents = profile_renders = 0; profile_panel_max=0;
+  profile_resize_at = profile_resize_max = 0;
+  profile_resizes = 0;
+}
+void profile_report(void) {
+  gpu_resolve();
+  unsigned pending=0;
+  for (int i=0; i<32; i++) pending+=queries[i].pending;
+  printf("profile commit_count=%lu commit_bytes=%llu commit_submit_ms=%.3f copy_gpu_ms=%.3f copy_gpu_max_ms=%.3f copy_gpu_samples=%lu compose_gpu_ms=%.3f compose_gpu_max_ms=%.3f compose_gpu_samples=%lu query_pending=%u query_skipped=%lu texture_bytes=%llu\n",
+   commit_count,commit_bytes,commit_submit*1000,gpu_ms[0],gpu_max[0],gpu_samples[0],
+   gpu_ms[1],gpu_max[1],gpu_samples[1],pending,gpu_skipped,
+   (unsigned long long)canvas_w*canvas_h*16);
+
+  printf("profile presents=%lu native_renders=%lu panel_ms=%.3f panel_max_ms=%.3f compose_submit_ms=%.3f swap_ms=%.3f swap_max_ms=%.3f\n",
+         profile_presents, profile_renders, profile_panel * 1000, profile_panel_max*1000,
+         profile_draw * 1000, profile_swap * 1000, profile_swap_max * 1000);
+  fflush(stdout);
+}
+#include "input_queue.h"
+#include "hold_intent.h"
+static mpv_handle *held_client;
+static int forward_error;
+int forward_take_error(void) {int e=forward_error;if(!e && forward_overflow) e=MPV_ERROR_EVENT_QUEUE_FULL;forward_error=forward_overflow=0;return e;}
+// Only explicitly render-safe asynchronous submission occurs in callbacks.
+// Main serializes this gate with RELEASE, so no queued/stale play can cross it.
+static void forward_pause(void) {
+ if (held_client) {int e=mpv_set_property_async(held_client,1001,"pause",MPV_FORMAT_FLAG,&(int){1});if(e<0 && !forward_error) forward_error=e;}
+ held_client=NULL; forward_clear();forward_hold.released=glfwGetTime();
+}
+int forward_play(mpv_handle *client,unsigned long generation) {
+ if (!forward_hold.down || forward_hold.generation!=generation || forward_dispatched!=generation) return 1;
+ int e=mpv_set_property_async(client,1001,"pause",MPV_FORMAT_FLAG,&(int){0});
+ if(e>=0) held_client=client;return e;
+}
+void forward_detach(void) {forward_pause();}
+forward_state forward_read(void) {return (forward_state){forward_hold.generation,forward_hold.down,forward_hold.side,glfwGetTime()-forward_hold.pressed,glfwGetTime()-forward_hold.released,forward_dispatched};}
+static void on_focus(GLFWwindow *w,int focused) {(void)w;if (!focused) forward_pause();}
+void measurement_focus(int focused) {if(measuring || test_input) on_focus(window,focused);}
+static int last_key, last_action, last_mods, last_injected;
+const char *measurement_input_state(void) {
+  static char state[256];
+  snprintf(state, sizeof(state), "queue_head=%d tail=%d count=%d next=%d last_callback={key=%d action=%d mods=%d injected=%d} close=%d", key_head, key_tail, (key_tail-key_head+256)%256, key_head == key_tail ? 0 : key_queue[key_head], last_key, last_action, last_mods, last_injected, glfwWindowShouldClose(window));
+  return state;
+}
+static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
+  last_key = key; last_action = action; last_mods = mods; last_injected = injecting_key;
+  if (measuring && !injecting_key) fprintf(stderr, "measurement ignores physical callback: key=%d scancode=%d action=%d mods=%d queue=%d/%d\n", key, scancode, action, mods, key_head, key_tail);
+  (void)scancode;
+  // Automated measurements own their inputs. Physical events still poll for
+  // window/configure responsiveness but cannot alter the scripted queue.
+  if (measuring && !injecting_key) return;
+  if (key==GLFW_KEY_PERIOD) {forward_event(action,mods,glfwGetTime());if(action==GLFW_RELEASE) {int head=forward_head,tail=forward_tail;forward_pause();forward_head=head;forward_tail=tail;}return;}
+  if (action != GLFW_PRESS &&
+      !(action == GLFW_REPEAT && repeatable_key(key))) return;
+  if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_Q) {
+    forward_pause();
+    glfwSetWindowShouldClose(w, GLFW_TRUE);
+    return;
+  }
+  enqueue_key(key, mods);
+}
+// Measurement harness drives the same GLFW callback as physical key events.
+void measurement_key(int key, int action, int mods) {
+  if (!measuring && !test_input) return;
+  injecting_key = 1;
+  if ((key_tail-key_head+256)%256 < 12) fprintf(stderr, "measurement inject: key=%d action=%d mods=%d queue=%d/%d\n", key, action, mods, key_head, key_tail);
+  on_key(window, key, -1, action, mods);
+  injecting_key = 0;
+}
+void measurement_physical_key(int key, int action, int mods) {
+  if (measuring) on_key(window, key, 0, action, mods);
+}
+int poll_events(void) {
+  profile_dispatch();
+  glfwPollEvents();
+  if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
+  return glfwWindowShouldClose(window);
+}
+
+void dispatch_report(void) {
+ printf("profile event_polls=%lu dispatch_gap_max_ms=%.3f dispatch_gaps_over16ms=%lu\n",profile_polls,profile_poll_max*1000,profile_poll_over16);
+ profile_poll_last=profile_poll_max=0; profile_polls=profile_poll_over16=0;
+ fflush(stdout);
+}
+static int saved_x, saved_y, saved_w, saved_h, saved_maximized;
+static unsigned compile(unsigned type, const char *src) {
+  unsigned s = glCreateShader(type);
+  glShaderSource(s, 1, &src, 0);
+  glCompileShader(s);
+  int ok;
+  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[4096]; glGetShaderInfoLog(s,sizeof(log),NULL,log);
+    fprintf(stderr,"shader compile: %s\n",log);
+    glDeleteShader(s);
+    return 0;
+  }
+  return s;
+}
+static void glfw_error(int code, const char *description) {
+ fprintf(stderr,"GLFW error %d: %s\n",code,description);
+}
+extern void refresh_frame(void);
+#include "refresh_policy.h"
+static refresh_policy refresh_state;
+static void on_refresh(GLFWwindow *w) {
+ (void)w;
+ // Main only marks dirty. The independent renderer composites the latest
+ // geometry, including while Win32 remains inside modal dispatch.
+ atomic_store(&redraw, 1);
+}
+static void on_size(GLFWwindow *w, int width, int height) {
+ atomic_store(&framebuffer_w, width); atomic_store(&framebuffer_h, height);
+ if (perf_enabled && !profile_resize_at) profile_resize_at = glfwGetTime();
+ on_refresh(w);
+}
+void enable_refresh(void) {
+ refresh_state = (refresh_policy){0};
+ glfwSetWindowRefreshCallback(window,on_refresh);
+ glfwSetFramebufferSizeCallback(window,on_size);
+}
+void resize_window(int w,int h) { glfwSetWindowSize(window,w,h); }
+int window_open(int w, int h, int visible) {
+  if (!on_startup_thread()) return -4;
+  redraw = 1;
+  perf_enabled = 0;
+ glfwSetErrorCallback(glfw_error);
+#if defined(__linux__) && defined(GLFW_WAYLAND_LIBDECOR)
+  // libdecor's synchronous decoration commits block dispatch during resize on
+  // some Wayland desktops, even with paused video (see issue6-resize-followup).
+  // Use GLFW's lightweight fallback decorations on Wayland instead. This keeps
+  // border resizing and the full-resolution EGL surface; X11/Win32 are unchanged.
+  // GLFW before 3.4 has no libdecor integration or corresponding init hint.
+  glfwInitHint(GLFW_WAYLAND_LIBDECOR, GLFW_WAYLAND_DISABLE_LIBDECOR);
+#endif
+  if (!glfwInit())
+    return -1;
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  // A hidden Wayland window still needs a valid initial xdg configure.
+  // Keep its surface modest; source-sized FBOs are independent.
+  glfwWindowHint(GLFW_VISIBLE, visible);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+  canvas_w = w; canvas_h = h;
+  window = glfwCreateWindow(w, h, "frankenmux wipe", 0, 0);
+  if (!window) {
+    glfwTerminate();
+    return -2;
+  }
+  key_head = key_tail = 0;
+  forward_hold=(hold_intent){0};forward_head=forward_tail=forward_overflow=forward_error=0;forward_dispatched=0;
+  glfwSetWindowFocusCallback(window,on_focus);
+  redraw = 1;
+  composed_ids[0] = composed_ids[1] = -1;
+  glfwSetKeyCallback(window, on_key);
+  glfwGetFramebufferSize(window, &w, &h);
+  framebuffer_w = w; framebuffer_h = h;
+  glfwMakeContextCurrent(window);
+  fprintf(stderr, "GL renderer: %s\n", glGetString(GL_RENDERER));
+  glfwSwapInterval(0);
+  unsigned v =
+      compile(GL_VERTEX_SHADER, "#version 330\nvoid main(){vec2 "
+                                "p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_"
+                                "Position=vec4(p*2.-1.,0,1);}");
+  unsigned f =
+      compile(GL_FRAGMENT_SHADER,
+              "#version 330\nuniform sampler2D a,b;uniform float wipe;uniform "
+              "vec2 size,origin,view;out vec4 color;void main(){ivec2 "
+              "p=clamp(ivec2((gl_FragCoord.xy-origin)/view*size),ivec2(0),ivec2(size)-1);p.y=int(size.y)-1-p.y;color=p.x<int("
+              "size.x*wipe)?texelFetch(a,p,0):texelFetch(b,p,0);}");
+  program = glCreateProgram();
+  glAttachShader(program, v);
+  glAttachShader(program, f);
+  glLinkProgram(program);
+  glDeleteShader(v);
+  glDeleteShader(f);
+  int ok;
+  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[4096]; glGetProgramInfoLog(program,sizeof(log),NULL,log);
+    fprintf(stderr,"shader link: %s\n",log);
+    glDeleteProgram(program); program = 0;
+    glfwDestroyWindow(window); window = NULL;
+    glfwTerminate(); return -3;
+  }
+  uniform_a = glGetUniformLocation(program, "a");
+  uniform_b = glGetUniformLocation(program, "b");
+  uniform_wipe = glGetUniformLocation(program, "wipe");
+  uniform_size = glGetUniformLocation(program, "size");
+  uniform_origin = glGetUniformLocation(program, "origin");
+  uniform_view = glGetUniformLocation(program, "view");
+  glGenVertexArrays(1, &vao);
+  for (int i=0; i<32; i++) { queries[i]=(gpu_query){0}; glGenQueries(1,&queries[i].id); }
+  return 0;
+}
+void context_attach(void) { glfwMakeContextCurrent(window); }
+void context_detach(void) { glfwMakeContextCurrent(NULL); }
+void graphics_close(void) {
+  for (int i=0; i<32; i++) glDeleteQueries(1,&queries[i].id);
+  glDeleteVertexArrays(1, &vao);
+  glDeleteProgram(program);
+}
+void window_close(void) {
+  glfwDestroyWindow(window); window = NULL;
+  glfwTerminate();
+}
+int input(void) {
+  if (poll_events()) return GLFW_KEY_ESCAPE;
+  int result = 0;
+  result=forward_dequeue();if (!result) result=dequeue_key();
+  if (measuring && result) fprintf(stderr, "key_dequeue encoded=%d queue=%d/%d\n", result, key_head, key_tail);
+  if (!measuring && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
+    double x, y;
+    int w, h;
+    glfwGetCursorPos(window, &x, &y);
+    glfwGetWindowSize(window, &w, &h);
+    double scale = (double)w / canvas_w;
+    if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
+    wipe = scale > 0 ? (x - (w-canvas_w*scale)/2) / (canvas_w*scale) : .5;
+    if (wipe < 0)
+      wipe = 0;
+    if (wipe > 1)
+      wipe = 1;
+  }
+  return result;
+}
+float split(void) { return wipe; }
+void title(const char *s) { glfwSetWindowTitle(window, s); }
+void fullscreen(void) {
+  if (glfwGetWindowMonitor(window)) {
+    glfwSetWindowMonitor(window, NULL, saved_x, saved_y, saved_w, saved_h, 0);
+    if (saved_maximized) glfwMaximizeWindow(window);
+  } else {
+    saved_x = saved_y = 0;
+#if GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+#endif
+      glfwGetWindowPos(window, &saved_x, &saved_y);
+    glfwGetWindowSize(window, &saved_w, &saved_h);
+    saved_maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED);
+    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+    glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+  }
+}
+void dump_options(mpv_handle *mpv, int core) {
+  mpv_node names;
+  if (mpv_get_property(mpv, "options", MPV_FORMAT_NODE, &names) < 0) return;
+  printf("effective mpv options core=%d\n", core);
+  if (names.format == MPV_FORMAT_NODE_ARRAY) {
+    for (int i=0; i<names.u.list->num; i++) {
+      const char *name = names.u.list->values[i].u.string;
+      char key[512]; snprintf(key, sizeof(key), "options/%s", name);
+      char *value = NULL;
+      int e = mpv_get_property(mpv, key, MPV_FORMAT_OSD_STRING, &value);
+      printf("%s=%s\n", name, e < 0 ? mpv_error_string(e) : value);
+      mpv_free(value);
+    }
+  }
+  mpv_free_node_contents(&names);
+  fflush(stdout);
+}
+const char *platform(void) {
+#if GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4
+  return glfwGetPlatform() == GLFW_PLATFORM_WAYLAND ? "Wayland" : "X11/Win32";
+#else
+  return "GLFW platform unqueried";
+#endif
+}
+const char *library_path(void) {
+#ifndef _WIN32
+  Dl_info info;
+  if (dladdr((void *)mpv_client_api_version, &info))
+    return info.dli_fname;
+#else
+  static char path[4096];
+  HMODULE h;
+  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         (const char *)mpv_client_api_version, &h) &&
+      GetModuleFileNameA(h, path, sizeof(path)))
+    return path;
+#endif
+  return "unknown";
+}
+static void *resolve(void *ctx, const char *n) {
+  (void)ctx;
+  return (void *)glfwGetProcAddress(n);
+}
+int panel_open(panel *p, int w, int h) {
+  canvas_w = w; canvas_h = h;
+  p->w = w;
+  p->h = h;
+  glGenTextures(1, &p->tex);
+  glBindTexture(GL_TEXTURE_2D, p->tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+               0);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glGenTextures(1, &p->front_tex);
+  glBindTexture(GL_TEXTURE_2D, p->front_tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glGenFramebuffers(1, &p->fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         p->tex, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    return -1;
+  mpv_opengl_init_params init = {.get_proc_address = resolve};
+  mpv_render_param args[] = {
+      {MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_OPENGL},
+      {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &init},
+      {0}};
+  return mpv_render_context_create(&p->render, p->mpv, args);
+}
+void panel_close(panel *p) {
+  if (p->render)
+    mpv_render_context_free(p->render);
+  p->render = NULL;
+  glDeleteFramebuffers(1, &p->fbo);
+  glDeleteTextures(1, &p->tex);
+  glDeleteTextures(1, &p->front_tex);
+}
+int panel_ready(panel *p) {
+  p->pending |= !!(mpv_render_context_update(p->render) & MPV_RENDER_UPDATE_FRAME);
+  if (!p->pending) return 0;
+  return 1;
+}
+int panel_draw(panel *p) {
+  if (!panel_ready(p)) return 0;
+  mpv_render_frame_info info = {0};
+  mpv_render_param query = {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info};
+  mpv_render_context_get_info(p->render, query);
+#ifdef _WIN32
+  // One render owner services both panels and every control task. On Windows,
+  // parking it in mpv's target-time wait (up to video-timing-offset per panel)
+  // starved those tasks. Keep the update pending until the target is near; the
+  // blocking render below then waits at most about one owner tick.
+  // Only steady playback defers (Go sets defer_paced): a frame still queued
+  // when a pause/control/repair starts must render promptly, as before, or it
+  // surfaces later as a new picture after that control has settled. Go's
+  // settle also waits while `deferred` reports such a held frame.
+  // libmpv 2.6 reports target_time on the mpv_get_time_ns clock (observed
+  // despite the header's microsecond wording). Values outside the expected
+  // headroom take the unchanged blocking path.
+  if (p->defer_paced && !p->unpaced &&
+      (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) && info.target_time > 0) {
+    int64_t ahead = info.target_time - mpv_get_time_ns(p->mpv);
+    if (ahead > 1000000 && ahead <= 250000000) { p->deferred = 1; return 0; }
+  }
+  p->deferred = 0;
+#endif
+  p->new_frame = (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) &&
+    !(info.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT));
+  p->pending = 0;
+  mpv_opengl_fbo f = {(int)p->fbo, p->w, p->h, 0};
+  // A repair owns paused clocks; do not wait for an obsolete target time.
+  int flip = 0, block = !p->unpaced;
+  mpv_render_param a[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &f},
+                          {MPV_RENDER_PARAM_FLIP_Y, &flip},
+                          {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block},
+                          {0}};
+  double t = perf_enabled ? glfwGetTime() : 0;
+  int e = mpv_render_context_render(p->render, a);
+  if (perf_enabled) {
+    double elapsed=glfwGetTime()-t;
+    profile_panel += elapsed;
+    if (elapsed>profile_panel_max) profile_panel_max=elapsed;
+    profile_renders++;
+  }
+  if (e >= 0) p->revision++;
+  return e < 0 ? e : 1;
+}
+void panel_read(panel *p, unsigned char *b) {
+  glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
+  // Only the two code-row centers are needed by DecodeFrameIndex. Retain the
+  // full image coordinates/stride so the same decoder validates both rows.
+  for (int row = 0; row < 2; row++) {
+    int y = row * p->h / 8 + p->h / 16;
+    glReadPixels(0, y, p->w, 1, GL_RGBA, GL_UNSIGNED_BYTE, b + y * p->w * 4);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+// Publish pixels only after the application validates the pair. Keeping a
+// separate display texture also lets resize/expose redraw the last valid pair
+// while either decoder progresses or a control/repair is in flight.
+void panel_commit(panel *p) {
+  if (p->front_revision == p->revision) return;
+  double started=perf_enabled ? glfwGetTime() : 0;
+  int q=gpu_begin(0);
+  glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
+  glBindTexture(GL_TEXTURE_2D, p->front_tex);
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, p->w, p->h);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  gpu_end(q);
+  if (perf_enabled) { commit_count++; commit_bytes+=(unsigned long long)p->w*p->h*4; commit_submit+=glfwGetTime()-started; }
+  p->front_revision = p->revision;
+}
+int composed_identity(int i) { return composed_ids[i]; }
+void composite(panel *a, panel *b) {
+  int w, h;
+  w = atomic_load(&framebuffer_w); h = atomic_load(&framebuffer_h);
+  if (w <= 0 || h <= 0) return;
+  static int last_w, last_h;
+  static unsigned long last_a, last_b;
+  static float last_wipe;
+  // Retain the front buffer until video, split, geometry or an expose changes.
+  if (!redraw && w == last_w && h == last_h && a->front_revision == last_a &&
+      b->front_revision == last_b && wipe == last_wipe) return;
+  redraw = 0;
+  last_a = a->front_revision;
+  last_b = b->front_revision;
+  last_wipe = wipe;
+  if (w != last_w || h != last_h) {
+    fprintf(stderr,"framebuffer=%dx%d canvas=%dx%d\n",w,h,a->w,a->h);
+    last_w = w; last_h = h;
+  }
+  double started = perf_enabled ? glfwGetTime() : 0;
+  const int strip = status_text[0] ? 40 : 0;
+  int media_h = h > strip ? h-strip : 1;
+  double scale = (double)w / a->w;
+  if ((double)media_h / a->h < scale) scale = (double)media_h / a->h;
+  int vw = a->w*scale, vh = a->h*scale;
+  int x = (w-vw)/2, y = strip+(media_h-vh)/2;
+  int q=gpu_begin(1);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  // libmpv already encodes the display values stored in our RGBA8 textures.
+  // Composite those values verbatim; an sRGB framebuffer conversion would
+  // encode them a second time. Establish this state on every composite.
+  glDisable(GL_FRAMEBUFFER_SRGB);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  glDisable(GL_DEPTH_TEST);
+  glViewport(0, 0, w, h);
+  glClearColor(0,0,0,1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glViewport(x, y, vw, vh);
+  glUseProgram(program);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, a->front_tex);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, b->front_tex);
+  glUniform1i(uniform_a, 0);
+  glUniform1i(uniform_b, 1);
+  glUniform1f(uniform_wipe, wipe);
+  glUniform2f(uniform_size, a->w, a->h);
+  glUniform2f(uniform_origin, x, y);
+  glUniform2f(uniform_view, vw, vh);
+  glBindVertexArray(vao);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glUseProgram(0);
+  glActiveTexture(GL_TEXTURE0);
+  gpu_end(q);
+  if (perf_enabled) profile_draw += glfwGetTime() - started;
+  if (measuring) {
+    // Read the actual composed backbuffer, before submitting it. Each half of
+    // the fixture carries the complete sixteen-bit identity in two code rows.
+    // This verifies shader input selection as well as publication bookkeeping.
+    for (int side = 0; side < 2; side++) {
+      int id = 0, valid = wipe == 0.5f;
+      for (int row = 0; row < 2; row++) {
+        for (int cell = 0; cell < 10; cell++) {
+          int source_cell = side ? cell + 10 : cell;
+          int sx = source_cell * (a->w / 20) + (a->w / 20) / 2;
+          int sy = row * a->h / 8 + a->h / 16;
+          unsigned char rgba[4];
+          glReadPixels(x + (int)((double)sx * vw / a->w),
+                       y + (int)((double)(a->h - 1 - sy) * vh / a->h),
+                       1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+          int bit = rgba[0] + rgba[1] + rgba[2] >= 384;
+          if ((!side && cell < 2) || (side && cell >= 8)) {
+            if (bit != (cell % 2 == 0)) valid = 0;
+          } else {
+            int n = side ? cell : cell - 2;
+            id |= bit << (row * 8 + n);
+          }
+        }
+      }
+      composed_ids[side] = valid ? id : -1;
+    }
+  }
+  if (strip) draw_status(w);
+  double swap_start = perf_enabled ? glfwGetTime() : 0;
+  glfwSwapBuffers(window);
+  if (perf_enabled) {
+    double elapsed = glfwGetTime() - swap_start;
+    profile_swap += elapsed;
+    if (elapsed > profile_swap_max) profile_swap_max = elapsed;
+    profile_presents++;
+    if (profile_resize_at) {
+      double latency = glfwGetTime() - profile_resize_at;
+      if (latency > profile_resize_max) profile_resize_max = latency;
+      profile_resizes++;
+      profile_resize_at = 0;
+    }
+  }
+  // GPU results are reported later, never synchronously returned.
+}
+#include <time.h>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+double process_cpu(void) {
+#ifdef _WIN32
+  FILETIME created, exited, kernel, user;
+  if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+    ULARGE_INTEGER k, u;
+    k.LowPart = kernel.dwLowDateTime; k.HighPart = kernel.dwHighDateTime;
+    u.LowPart = user.dwLowDateTime; u.HighPart = user.dwHighDateTime;
+    return (k.QuadPart + u.QuadPart) / 1e7;
+  }
+  return -1;
+#else
+  return (double)clock() / CLOCKS_PER_SEC;
+#endif
+}
+long peak_memory_kib(void) {
+#ifdef _WIN32
+  PROCESS_MEMORY_COUNTERS counters;
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+    return (long)(counters.PeakWorkingSetSize / 1024);
+#endif
+#ifndef _WIN32
+  struct rusage r;
+  if (!getrusage(RUSAGE_SELF, &r))
+    return r.ru_maxrss;
+#endif
+  return -1;
+}

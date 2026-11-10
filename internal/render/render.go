@@ -1,0 +1,1872 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build cgo && mpvgl
+
+package render
+
+/*
+#cgo linux pkg-config: mpv glfw3 opengl
+#cgo linux LDFLAGS: -ldl
+#cgo windows pkg-config: mpv glfw3
+#cgo windows LDFLAGS: -lopengl32
+#include <stdlib.h>
+#include "native.h"
+*/
+import "C"
+import (
+	"context"
+	"fmt"
+	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"math"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+)
+
+var propertyCalls int
+var propertyWall time.Duration
+var profiling bool
+var commandBuildWall time.Duration
+var commandBuilds int
+
+// Keep SDR peak automatic: a numeric peak is not a harmless display label.
+// On mpv 0.41, 100 inserts a brightness/tone transform even for SDR inputs.
+// See docs/issue6-color-followup.md for the controlled ramp evidence.
+var profile = [][2]string{{"config", "no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"pause", "yes"}, {"keep-open", "always"}, {"terminal", "no"}, {"osd-level", "0"}, {"sub", "no"}, {"hr-seek", "yes"}, {"target-prim", "bt.709"}, {"target-trc", "bt.1886"}, {"target-peak", "auto"}, {"hdr-compute-peak", "no"}, {"tone-mapping", "clip"}, {"scale", "bilinear"}, {"cscale", "bilinear"}, {"dscale", "bilinear"}, {"interpolation", "no"}, {"deband", "no"}, {"dither-depth", "no"}, {"audio-display", "no"}, {"mute", "yes"}, {"audio-pitch-correction", "yes"}}
+
+type core struct {
+	p                                   *C.panel
+	src                                 source
+	selectionFrames                     timeline.Timeline // Available packet bounds, even while playback index installation is deferred.
+	loaded                              bool
+	seeking                             bool
+	renders                             int
+	id                                  int
+	owner                               *renderOwner
+	presentedPTS                        float64
+	serial                              int
+	cursor                              timeline.Cursor
+	currentPTS, fps                     float64
+	dropCount                           int
+	isHDR                               bool
+	coreIndex                           int
+	decoder                             [4]string
+	hwRequested                         string
+	decoderPoll                         time.Time
+	commandPending                      bool
+	restarts                            int
+	completionPending                   bool
+	completionRestart, completionSerial int
+	completionNeedsRestart              bool
+	offset, duration                    float64
+	noMatch                             bool
+	eof                                 bool
+	startPTS                            float64
+	alignedFPS                          float64
+	speed                               float64
+	speedKnown                          bool
+	playing                             bool // last pause request was "no" (or a forward hold)
+}
+
+func result(e C.int) error {
+	if e < 0 {
+		return fmt.Errorf("libmpv: %s", C.GoString(C.mpv_error_string(e)))
+	}
+	return nil
+}
+func (c *core) set(k, v string, option bool) error {
+	a, b := C.CString(k), C.CString(v)
+	defer C.free(unsafe.Pointer(a))
+	defer C.free(unsafe.Pointer(b))
+	if option {
+		return result(C.mpv_set_option_string(c.p.mpv, a, b))
+	}
+	if k == "pause" {
+		c.playing = v == "no"
+	}
+	return result(C.mpv_set_property_string(c.p.mpv, a, b))
+}
+func (c *core) get(k string) string {
+	if profiling {
+		t := time.Now()
+		defer func() { propertyCalls++; propertyWall += time.Since(t) }()
+	}
+	a := C.CString(k)
+	defer C.free(unsafe.Pointer(a))
+	b := C.mpv_get_property_string(c.p.mpv, a)
+	if b == nil {
+		return "unavailable"
+	}
+	defer C.mpv_free(unsafe.Pointer(b))
+	return C.GoString(b)
+}
+func (c *core) drops() int { return c.dropCount }
+func (c *core) rebase(p float64) {
+	c.cursor = timeline.Landing(p, c.serial, c.drops())
+}
+func (c *core) mapping() timeline.Source {
+	fps := c.fps
+	if c.alignedFPS > 0 {
+		fps = c.alignedFPS
+	}
+	return timeline.Source{Frames: c.src.Timeline, IncompleteTiming: c.src.IncompleteTiming, Offset: c.offset, Start: c.startPTS, End: c.duration, FPS: fps}
+}
+func (c *core) framePTS() float64 {
+	if p, ok := c.cursor.AtSource(c.mapping(), c.serial, c.drops()); ok {
+		return p
+	}
+	return c.presentedPTS
+}
+
+// Observations keep status and sync off mpv's synchronous command queue.
+func (c *core) observe() error {
+	for _, p := range []struct {
+		id     uint64
+		name   string
+		format C.mpv_format
+	}{
+		{10, "speed", C.MPV_FORMAT_DOUBLE},
+		{5, "eof-reached", C.MPV_FORMAT_FLAG},
+		{6, "hwdec-current", C.MPV_FORMAT_STRING}, {7, "video-codec", C.MPV_FORMAT_STRING},
+		{8, "video-params/pixelformat", C.MPV_FORMAT_STRING},
+		{9, "current-tracks/video/decoder-desc", C.MPV_FORMAT_STRING},
+		{1, "time-pos", C.MPV_FORMAT_DOUBLE}, {2, "frame-drop-count", C.MPV_FORMAT_INT64},
+		{3, "container-fps", C.MPV_FORMAT_DOUBLE}, {4, "video-params/gamma", C.MPV_FORMAT_STRING},
+	} {
+		key := C.CString(p.name)
+		e := C.mpv_observe_property(c.p.mpv, C.uint64_t(p.id), key, p.format)
+		C.free(unsafe.Pointer(key))
+		if e < 0 {
+			return result(e)
+		}
+	}
+	return nil
+}
+func (c *core) property(e *C.mpv_event) {
+	p := (*C.mpv_event_property)(e.data)
+	if uint64(e.reply_userdata) == 10 {
+		c.speedKnown = false
+		if p.data != nil && p.format == C.MPV_FORMAT_DOUBLE {
+			c.speed = float64(*(*C.double)(p.data))
+			c.speedKnown = timeline.Finite(c.speed) && c.speed > 0
+		}
+		return
+	}
+	if id := uint64(e.reply_userdata); id >= 6 && id <= 9 {
+		value := "unavailable"
+		if p.data != nil && p.format == C.MPV_FORMAT_STRING {
+			value = C.GoString(*(**C.char)(p.data))
+		}
+		if c.decoder[id-6] != value {
+			c.decoder[id-6] = value
+			fmt.Printf("decoder core=%d requested=%s hwdec-current=%q video-codec=%q pixelformat=%q decoder=%q\n", c.coreIndex, c.hwRequested, c.decoder[0], c.decoder[1], c.decoder[2], c.decoder[3])
+		}
+		return
+	}
+	if p.data == nil {
+		switch uint64(e.reply_userdata) {
+		case 1:
+			c.currentPTS = math.NaN()
+		case 2:
+			c.dropCount = 0
+		case 3:
+			c.fps = 0
+		case 4:
+			c.isHDR = false
+		}
+		return
+	}
+	switch uint64(e.reply_userdata) {
+	case 5:
+		c.eof = *(*C.int)(p.data) != 0
+	case 1:
+		if p.format == C.MPV_FORMAT_DOUBLE {
+			c.currentPTS = float64(*(*C.double)(p.data))
+		}
+	case 2:
+		if p.format == C.MPV_FORMAT_INT64 {
+			c.dropCount = int(*(*C.int64_t)(p.data))
+		}
+	case 3:
+		if p.format == C.MPV_FORMAT_DOUBLE {
+			c.fps = float64(*(*C.double)(p.data))
+		}
+	case 4:
+		if p.format == C.MPV_FORMAT_STRING {
+			switch C.GoString(*(**C.char)(p.data)) {
+			case "pq", "st2084", "smpte2084", "hlg", "arib-std-b67":
+				c.isHDR = true
+			default:
+				c.isHDR = false
+			}
+		}
+	}
+}
+func (c *core) pts() float64 {
+	if profiling {
+		t := time.Now()
+		defer func() { propertyCalls++; propertyWall += time.Since(t) }()
+	}
+	key := C.CString("time-pos")
+	defer C.free(unsafe.Pointer(key))
+	var p C.double
+	if C.mpv_get_property(c.p.mpv, key, C.MPV_FORMAT_DOUBLE, unsafe.Pointer(&p)) < 0 {
+		return math.NaN()
+	}
+	return float64(p)
+}
+func (c *core) cmd(args ...string) error     { return c.command(false, args...) }
+func (c *core) request(args ...string) error { return c.command(true, args...) }
+func (c *core) command(async bool, args ...string) error {
+	// mpv backstep uses playback time as a strict upper bound. After an exact
+	// seek, time-pos can retain the requested rational time just ABOVE the
+	// displayed packet's millisecond PTS. At EOF mpv then skips that last
+	// picture and restores it, reporting a new frame/restart without moving.
+	// Select a normalized presentation predecessor, clamped to video coverage. This
+	// also works before the optional packet index arrives (CFR estimate).
+	// At the end boundary use a bounded forward seek: frame-step can hang at
+	// video EOF while paused audio keeps eof-reached false. Seeking beyond
+	// video coverage lands on its actual last image and still requires a fresh
+	// render and restart. Never count a redraw or a timeout as completion.
+	s := c.mapping()
+	if len(c.selectionFrames) > 0 {
+		s.Frames = c.selectionFrames
+	}
+	normalized := false
+	if len(args) > 0 && args[0] == "seek-picture" {
+		args[0] = "seek"
+		normalized = true
+	}
+	last, _ := s.Target(math.MaxFloat64)
+	nearEnd := s.FPS > 0 && c.framePTS() >= last-1.1/s.FPS
+	if len(args) == 1 && (args[0] == "frame-back-step" || args[0] == "frame-step" && nearEnd) {
+		shown := math.Min(last, s.ObservedStart(c.pts()))
+		target, ok := adjacentPicture(s, shown, args[0] == "frame-back-step")
+		if !ok {
+			return fmt.Errorf("step: displayed adjacent picture unavailable")
+		}
+		args = []string{"seek", strconv.FormatFloat(target, 'f', 9, 64), "absolute+exact"}
+		normalized = true
+	}
+	if len(args) > 0 && (args[0] == "seek" || args[0] == "frame-step" || args[0] == "frame-back-step") {
+		// Snapshot before command acceptance; restart alone does not prove pixels changed.
+		c.completionPending = true
+		c.completionNeedsRestart = args[0] != "frame-step"
+		c.completionRestart, c.completionSerial = c.restarts, c.serial
+	}
+	if !normalized && len(args) > 2 && args[0] == "seek" && strings.Contains(args[2], "absolute") {
+		target, e := strconv.ParseFloat(args[1], 64)
+		if e == nil {
+			target, _ = c.mapping().Target(target + c.offset)
+			args[1] = strconv.FormatFloat(target, 'f', 9, 64)
+		}
+	}
+	buildStart := time.Now()
+	a := make([]*C.char, len(args)+1)
+	for i, v := range args {
+		a[i] = C.CString(v)
+		defer C.free(unsafe.Pointer(a[i]))
+	}
+	if profiling {
+		commandBuildWall += time.Since(buildStart)
+		commandBuilds++
+	}
+	if async {
+		e := C.mpv_command_async(c.p.mpv, 1, (**C.char)(unsafe.Pointer(&a[0])))
+		if e >= 0 {
+			c.commandPending = true
+		} else {
+			c.completionPending = false
+		}
+		return result(e)
+	}
+	e := C.mpv_command(c.p.mpv, (**C.char)(unsafe.Pointer(&a[0])))
+	if e < 0 {
+		c.completionPending = false
+	}
+	return result(e)
+}
+func (c *core) pump(measure, draw bool) error {
+	// Observations can coalesce or omit changes for some mpv properties. Refresh
+	// decoder status asynchronously as well; never query synchronously here.
+	if c.loaded && time.Since(c.decoderPoll) >= time.Second {
+		c.decoderPoll = time.Now()
+		for i, name := range []string{"hwdec-current", "video-codec", "video-params/pixelformat", "current-tracks/video/decoder-desc"} {
+			key := C.CString(name)
+			e := C.mpv_get_property_async(c.p.mpv, C.uint64_t(6+i), key, C.MPV_FORMAT_STRING)
+			C.free(unsafe.Pointer(key))
+			if e < 0 {
+				return result(e)
+			}
+		}
+	}
+
+	for {
+		e := C.mpv_wait_event(c.p.mpv, 0)
+		if e.event_id == C.MPV_EVENT_NONE {
+			break
+		}
+		if e.event_id == C.MPV_EVENT_SET_PROPERTY_REPLY && e.error < 0 {
+			return result(e.error)
+		}
+		if e.event_id == C.MPV_EVENT_COMMAND_REPLY {
+			c.commandPending = false
+			if e.error < 0 {
+				c.seeking, c.completionPending = false, false
+				return result(e.error)
+			}
+		}
+		if e.event_id == C.MPV_EVENT_PROPERTY_CHANGE || e.event_id == C.MPV_EVENT_GET_PROPERTY_REPLY {
+			c.property(e)
+		}
+		if e.event_id == C.MPV_EVENT_SEEK {
+			c.seeking = true
+		}
+		if e.event_id == C.MPV_EVENT_PLAYBACK_RESTART {
+			c.seeking = false
+			c.restarts++
+		}
+		if e.event_id == C.MPV_EVENT_FILE_LOADED {
+			c.loaded = true
+		}
+		if e.event_id == C.MPV_EVENT_END_FILE {
+			v := (*C.mpv_event_end_file)(e.data)
+			if v.error < 0 {
+				return result(v.error)
+			}
+		}
+	}
+	if !draw {
+		return nil
+	}
+	if err := c.owner.snapshot(c); err != nil {
+		return err
+	}
+	c.complete()
+	return nil
+}
+
+// complete is also serviced for asynchronous repair/coverage commands; those
+// do not enter the synchronous control settlement loop.
+func (c *core) complete() {
+	if c.completionPending && !c.commandPending && !c.seeking && (!c.completionNeedsRestart || c.restarts > c.completionRestart) && c.serial > c.completionSerial {
+		c.completionPending = false
+		c.rebase(c.pts())
+	}
+}
+func (c *core) landingDiagnostic() string {
+	return fmt.Sprintf("{pts=%.9f observed=%.9f presented=%.9f mapped=%.9f start=%.9f fps=%.9f id=%d renders=%d serial=%d newframe=%d restart=%d seeking=%t command=%t completion=%t anchor=%.9f/%d drops=%d anchorDrops=%d}", c.pts(), c.currentPTS, c.presentedPTS, c.framePTS(), c.startPTS, c.fps, c.id, c.renders, c.serial, int(c.p.new_frame), c.restarts, c.seeking, c.commandPending, c.completionPending, c.cursor.PTS, c.cursor.Serial, c.dropCount, c.cursor.Drops)
+}
+func Run(o Options) error { return run(o, false) }
+
+// startupOnly exercises initialization repeatedly without playback/control phases.
+func run(o Options, startupOnly bool) error {
+	if o.HWDec == "" {
+		o.HWDec = "no"
+	}
+	if o.HWDec != "no" && o.HWDec != "auto" {
+		return fmt.Errorf("hwdec must be no or auto")
+	}
+
+	profiling = o.Profile
+	startup := time.Now()
+	stamp := func(phase string) {
+		fmt.Printf("startup phase=%s elapsed_ms=%.3f\n", phase, time.Since(startup).Seconds()*1000)
+	}
+	if o.Diag {
+		v := uint64(C.mpv_client_api_version())
+		fmt.Printf("libmpv API %d.%d path=%s\n", v>>16, v&65535, C.GoString(C.library_path()))
+		p, e := exec.LookPath("ffmpeg")
+		if e != nil {
+			return e
+		}
+		b, e := exec.Command(p, "-version").Output()
+		if e != nil {
+			return e
+		}
+		fmt.Printf("ffmpeg path=%s %s\n", p, strings.SplitN(string(b), "\n", 2)[0])
+		if o.Paths[0] == "" {
+			return nil
+		}
+	}
+	for i := range o.Paths {
+		p, err := filepath.Abs(o.Paths[i])
+		if err != nil {
+			return err
+		}
+		o.Paths[i] = p
+	}
+	var cs [2]core
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type indexed struct {
+		sources [2]source
+		err     error
+		elapsed time.Duration
+	}
+	index := make(chan indexed, 1)
+	buildIndex := func() {
+		t := time.Now()
+		var r indexed
+		for i := range r.sources {
+			if i == 1 && o.Paths[0] == o.Paths[1] {
+				r.sources[1] = r.sources[0]
+				break
+			}
+			r.sources[i], r.err = probe(ctx, o.Paths[i])
+			if r.err != nil {
+				break
+			}
+		}
+		r.elapsed = time.Since(t)
+		index <- r
+	}
+
+	if !o.Measure {
+		sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+		best := 0
+		for _, p := range o.Paths {
+			w, h := displaySize(sizeCtx, p)
+			if w*h > best {
+				best = w * h
+				o.CanvasWidth, o.CanvasHeight = w, h
+			}
+		}
+		done()
+	}
+	visible := 1
+	if o.Measure && !o.Visible {
+		visible = 0
+	}
+	onMain(func() { C.set_measurement(0) })
+	if o.Measure {
+		onMain(func() { C.set_measurement(1) })
+	}
+	onMain(func() {
+		if holdInject {
+			C.set_test_input(1)
+		}
+	})
+	defer onMain(func() { C.set_measurement(0); C.set_test_input(0) })
+	if e := mainInt(func() C.int { return C.window_open(C.int(o.Width), C.int(o.Height), C.int(visible)) }); e != 0 {
+		return fmt.Errorf("GLFW/GL initialization: %d", e)
+	}
+	onMain(func() { mainWindow = true; C.context_detach(); C.enable_refresh() })
+	defer onMain(func() { mainWindow = false; C.window_close() })
+	renderer := startRenderer(o.Measure)
+	defer func() {
+		onMain(func() { C.forward_detach() })
+		renderer.close()
+		for i := range cs {
+			if cs[i].p != nil && cs[i].p.mpv != nil {
+				C.mpv_terminate_destroy(cs[i].p.mpv)
+			}
+		}
+	}()
+	stamp("window-open")
+	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
+	for i := range cs {
+		c := &cs[i]
+		c.coreIndex, c.hwRequested = i, o.HWDec
+		c.owner = renderer
+		c.p = new(C.panel)
+		c.decoder = [4]string{"unavailable", "unavailable", "unavailable", "unavailable"}
+		fmt.Printf("decoder core=%d requested=%s hwdec-current=unavailable video-codec=unavailable pixelformat=unavailable decoder=unavailable\n", i, o.HWDec)
+		c.currentPTS = math.NaN()
+		c.offset = o.ContentOffsets[i]
+
+		c.p.mpv = C.mpv_create()
+		if c.p.mpv == nil {
+			return fmt.Errorf("mpv_create")
+		}
+
+		for _, p := range profile {
+			if e := c.set(p[0], p[1], true); e != nil {
+				return fmt.Errorf("%s: %w", p[0], e)
+			}
+		}
+		if e := c.set("hwdec", o.HWDec, true); e != nil {
+			return e
+		}
+		// Preserve the validated Linux target-time policy after owner separation.
+		// Queue frames at their target time rather than spending render headroom in
+		// libmpv's presentation wait. Keep blocking presentation enabled: this
+		// changes scheduling, not the frame's presentation deadline. See
+		// docs/issue6-resize-followup.md for the latency/headroom tradeoff.
+		if runtime.GOOS == "linux" {
+			if e := c.set("video-timing-offset", "0", true); e != nil {
+				return e
+			}
+		}
+		// Independent dropping can break the pair on every platform.
+		if e := c.set("framedrop", "no", true); e != nil {
+			return e
+		}
+		if e := result(C.mpv_initialize(c.p.mpv)); e != nil {
+			return e
+		}
+		if ownerFailure == fmt.Sprintf("initialized-%d", i) {
+			return fmt.Errorf("injected %s", ownerFailure)
+		}
+		if e := c.observe(); e != nil {
+			return e
+		}
+	}
+	// Configure/initialize BOTH cores before either render context exists.
+	for i := range cs {
+		if e := renderer.open(&cs[i], o.CanvasWidth, o.CanvasHeight); e != nil {
+			return e
+		}
+		if ownerFailure == fmt.Sprintf("render-%d", i) {
+			return fmt.Errorf("injected %s", ownerFailure)
+		}
+	}
+	for i := range cs {
+		if e := cs[i].cmd("loadfile", o.Paths[i]); e != nil {
+			return e
+		}
+		stamp(fmt.Sprintf("core-%d-init-load-request", i))
+	}
+	controlling := false
+	paused := true
+	aligning := false
+	followerHeld := false
+	var holdGeneration C.ulong
+	holdSide := -1
+	holdSeen := false
+	var holdService func() error
+	holdService = func() error {
+		var intent C.forward_state
+		var intentError C.int
+		onMain(func() { intent = C.forward_read(); intentError = C.forward_take_error() })
+		if intentError < 0 {
+			return result(intentError)
+		}
+		if holdSide >= 0 && (intent.down == 0 || intent.generation != holdGeneration || cs[holdSide].eof) {
+			side := holdSide
+			if cs[side].eof && intent.generation == holdGeneration {
+				onMain(func() { C.forward_detach() })
+			}
+			holdSide = -1
+			start := time.Now()
+			if e := cs[side].set("pause", "yes", false); e != nil {
+				return e
+			}
+			if cs[side].get("pause") != "yes" {
+				return fmt.Errorf("hold release pause unconfirmed")
+			}
+			if intent.down == 0 {
+				latency := float64(intent.release_age)*1000 + time.Since(start).Seconds()*1000
+				fmt.Printf("hold_pause readbacks=%t control_to_ack_ms=%.3f release_to_ack_ms=%.3f press_elapsed_ms=%.3f\n", o.Measure, time.Since(start).Seconds()*1000, latency, float64(intent.elapsed)*1000)
+			} else {
+				fmt.Printf("hold_cancel readbacks=%t eof=%t superseded=%t control_to_ack_ms=%.3f\n", o.Measure, cs[side].eof, intent.generation != holdGeneration, time.Since(start).Seconds()*1000)
+			}
+		}
+		if intent.generation != holdGeneration {
+			holdGeneration = intent.generation
+			holdSeen = false
+		}
+		side := int(intent.side)
+		if !controlling && !holdSeen && intent.down != 0 && intent.dispatched == intent.generation && intent.elapsed >= .180 && !cs[side].completionPending && !cs[side].seeking {
+			holdSeen = true
+			// Never resume the other side: manual alignment remains deliberately open.
+			var accepted C.int
+			onMain(func() { accepted = C.forward_play(cs[side].p.mpv, intent.generation) })
+			if accepted < 0 {
+				return result(accepted)
+			}
+			if accepted == 0 {
+				holdSide = side
+				cs[side].playing = true
+			}
+		}
+		return nil
+	}
+	defer func() {
+		if holdSide >= 0 {
+			_ = cs[holdSide].set("pause", "yes", false)
+		}
+	}()
+	if ownerFailure == "load-requested" {
+		return fmt.Errorf("injected %s", ownerFailure)
+	}
+	pump := func() error {
+		if e := holdService(); e != nil {
+			return e
+		}
+		draw := true
+		// Published with each snapshot; only Windows' native draw reads it.
+		steady := !paused && !controlling && !aligning && !followerHeld
+		for i := range cs {
+			cs[i].p.defer_paced = 0
+			if steady && holdSide < 0 {
+				cs[i].p.defer_paced = 1
+			}
+			if e := cs[i].pump(o.Measure, draw); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	settle := func() (err error) {
+		defer func() {
+			if err != nil {
+				// Abandon this completion requirement, not the underlying mpv
+				// command/seek state. The error must never certify alignment.
+				for i := range cs {
+					cs[i].completionPending = false
+				}
+			}
+		}()
+		timeout := time.Now().Add(20 * time.Second)
+		for {
+			if mainInt(func() C.int { return C.poll_events() }) != 0 {
+				return fmt.Errorf("control interrupted by quit")
+			}
+			if e := pump(); e != nil {
+				return e
+			}
+			ready := true
+			for i := range cs {
+				c := &cs[i]
+				c.complete()
+				// A frame deferred during playback (Windows only) must land before
+				// a control proceeds; settle's pump has already cleared defer_paced.
+				ready = ready && !c.completionPending && !c.commandPending && !c.seeking && c.p.deferred == 0
+			}
+			if ready {
+				return nil
+			}
+			if time.Now().After(timeout) {
+				return fmt.Errorf("control completion timeout: frame/restart unconfirmed")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	// quiesce (Windows only): after pausing a playing core, mpv can still hand
+	// the separate render owner one already-queued picture, which then lands
+	// after settle. Wait until neither serial has changed for a short window so
+	// a control never anchors or measures before that picture. Bounded at 1 s.
+	quiesce := func() error {
+		start, last := time.Now(), time.Now()
+		serials := [2]int{cs[0].serial, cs[1].serial}
+		for {
+			if mainInt(func() C.int { return C.poll_events() }) != 0 {
+				return fmt.Errorf("control interrupted by quit")
+			}
+			if e := pump(); e != nil {
+				return e
+			}
+			if now := [2]int{cs[0].serial, cs[1].serial}; now != serials {
+				serials, last = now, time.Now()
+			}
+			if time.Since(last) >= pauseQuiesceWindow || time.Since(start) >= time.Second {
+				return nil
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	deadline := time.Now().Add(20 * time.Second)
+	var loggedLoad, loggedFrame [2]bool
+	for !cs[0].loaded || !cs[1].loaded || cs[0].renders == 0 || cs[1].renders == 0 {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("load timeout")
+		}
+		if e := pump(); e != nil {
+			return e
+		}
+		for i := range cs {
+			if cs[i].loaded && !loggedLoad[i] {
+				stamp(fmt.Sprintf("core-%d-file-loaded", i))
+				loggedLoad[i] = true
+			}
+			if cs[i].renders > 0 && !loggedFrame[i] {
+				stamp(fmt.Sprintf("core-%d-first-frame", i))
+				loggedFrame[i] = true
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for i := range cs {
+		cs[i].duration, _ = strconv.ParseFloat(cs[i].get("duration"), 64)
+		cs[i].startPTS = cs[i].pts()
+	}
+	for i := range cs {
+		cs[i].rebase(cs[i].pts())
+	}
+	go buildIndex()
+	dumpOptions := func() {
+		for i := range cs {
+			C.dump_options(cs[i].p.mpv, C.int(i))
+			fmt.Printf("core=%d audio-pitch-correction=%s speed=%s\n", i, cs[i].get("options/audio-pitch-correction"), cs[i].get("speed"))
+		}
+	}
+	if o.Debug {
+		dumpOptions()
+	}
+	stamp("interactive")
+	if o.Fullscreen {
+		onMain(func() { C.fullscreen() })
+	}
+	sources := func() [2]timeline.Source { return [2]timeline.Source{cs[0].mapping(), cs[1].mapping()} }
+	pairTarget := func(ref float64) (float64, bool) {
+		if o.FrameAlignment != nil {
+			return o.FrameAlignment.Target(sources(), ref)
+		}
+		return cs[1].mapping().Target(ref + cs[0].offset)
+	}
+	pairMatches := func(ref, shown float64) (bool, bool) {
+		if o.FrameAlignment != nil {
+			return o.FrameAlignment.Matches(sources(), ref, shown)
+		}
+		return cs[1].mapping().Matches(ref+cs[0].offset, shown)
+	}
+	if o.FrameAlignment != nil {
+		if e := o.FrameAlignment.Validate(sources()); e != nil {
+			return e
+		}
+		for i := range cs {
+			cs[i].alignedFPS = o.FrameAlignment.LocalFPS(i)
+		}
+		if e := cs[1].set("speed", fmt.Sprint(o.FrameAlignment.Speed()), false); e != nil {
+			return e
+		}
+		fmt.Println("explicit anchored ordered-picture alignment enabled; content correspondence asserted by caller")
+	}
+	// Optional packet metadata never gates ordinary controls.
+	indexReceived := false
+	indexInstalled := false
+	var alignmentError error
+	statusNote := ""
+	var truth [2]source
+	var pendingIndex *indexed
+	installIndex := func() {
+		if pendingIndex == nil || time.Since(startup).Seconds() < o.IndexDelay {
+			return
+		}
+		for i := range cs {
+			before := cs[i].framePTS()
+			cs[i].src = pendingIndex.sources[i]
+			if o.Measure {
+				fmt.Printf("index_transition core=%d ID=%d serial=%d anchorPTS=%.9f anchorSerial=%d before=%.9f after=%.9f\n", i, cs[i].id, cs[i].serial, cs[i].cursor.PTS, cs[i].cursor.Serial, before, cs[i].framePTS())
+			}
+		}
+		if o.FrameAlignment != nil {
+			alignmentError = o.FrameAlignment.Validate(sources())
+		}
+		pendingIndex = nil
+		indexInstalled = true
+		fmt.Println("packet-index installed")
+	}
+	consumeIndex := func(r indexed) {
+		indexReceived = true
+		if r.err != nil {
+			fmt.Printf("packet-index warning: %v\n", r.err)
+			if o.FrameAlignment != nil && o.FrameAlignment.LocalFPS(0) != o.FrameAlignment.LocalFPS(1) {
+				// Keep playing on the declared-cadence mapping rather than ending a
+				// comparison already in progress, but say so on screen.
+				statusNote = " PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED"
+				fmt.Printf("packet-index warning: unequal cadence now unvalidated, keeping declared-cadence mapping\n")
+			}
+			return
+		}
+		truth = r.sources
+		for i := range cs {
+			cs[i].selectionFrames = r.sources[i].Timeline
+		}
+		pendingIndex = &r
+		installIndex()
+		fmt.Printf("packet-index work_ms=%.3f\n", r.elapsed.Seconds()*1000)
+	}
+	select {
+	case r := <-index:
+		consumeIndex(r)
+	default:
+	}
+	for i := range cs {
+		fmt.Printf("core=%d video-sync=%s display-fps=%s interpolation=%s hwdec-current=%s framedrop=%s video-timing-offset=%s\n", i, cs[i].get("options/video-sync"), cs[i].get("display-fps"), cs[i].get("options/interpolation"), cs[i].get("hwdec-current"), cs[i].get("options/framedrop"), cs[i].get("options/video-timing-offset"))
+	}
+	if alignmentError != nil {
+		return alignmentError
+	}
+	var repair timeline.Repair
+	followerTarget := math.NaN()
+	follow := func() error {
+		ref := cs[0].pts()
+		cs[0].rebase(ref)
+		reference := cs[0].mapping().ObservedStart(ref)
+		target, covered := pairTarget(reference)
+		followerTarget = target
+		cs[1].noMatch = !covered
+		if e := cs[1].cmd("seek", strconv.FormatFloat(target, 'f', 9, 64), "absolute+exact"); e != nil {
+			fmt.Printf("follower seek warning: %v\n", e)
+			return nil
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		// A is paused throughout follow. Late startup drop-count/restart events
+		// describe no new decoded picture; anchor its unchanged serial to the
+		// exact landing after draining those events, including the drop baseline.
+		cs[0].rebase(cs[0].pts())
+		actual := cs[1].pts()
+		matched, valid := pairMatches(reference, actual)
+		cs[1].noMatch = !valid
+		if valid && !matched {
+			fmt.Printf("follower landing warning: target %.9f actual %.9f\n", target, actual)
+		}
+		cs[1].rebase(actual)
+		return nil
+	}
+	if o.Measure {
+		fmt.Printf("initial_before A=%s B=%s\n", cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
+	}
+	if e := follow(); e != nil {
+		return e
+	}
+	if o.Measure {
+		fmt.Printf("initial_after target=%.9f A=%s B=%s\n", followerTarget, cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
+	}
+	if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); valid && !matched {
+		return fmt.Errorf("initial matching frame landing unconfirmed: A=%s B=%s", cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
+	}
+	renderer.call(func() {
+		for i := range cs {
+			C.panel_commit(cs[i].p)
+		}
+		C.composite(cs[0].p, cs[1].p)
+	})
+	stamp("first-frames-presented")
+	if startupOnly {
+		if o.Measure && (cs[0].id != 0 || cs[1].id != 0 || int(composedIdentity(0)) != 0 || int(composedIdentity(1)) != 0) {
+			return fmt.Errorf("initial content mismatch A=%s B=%s composed=%d/%d", cs[0].landingDiagnostic(), cs[1].landingDiagnostic(), int(composedIdentity(0)), int(composedIdentity(1)))
+		}
+		return nil
+	}
+	pause := func(v bool) error {
+		wasControlling := controlling
+		controlling = true
+		defer func() { controlling = wasControlling }()
+		repair = timeline.Repair{}
+		for i := range cs {
+			cs[i].p.unpaced = 0
+		}
+		// Finish asynchronous back-step/seek and align before releasing clocks.
+		if !v {
+			if aligning {
+				actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+				if o.FrameAlignment != nil {
+					o.FrameAlignment.Anchors = actual
+					if e := o.FrameAlignment.Validate(sources()); e != nil {
+						return e
+					}
+				} else {
+					cs[1].offset = cs[0].offset + actual[0] - actual[1]
+				}
+				aligning = false
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+			if e := follow(); e != nil {
+				return e
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+		}
+		s := "no"
+		if v {
+			s = "yes"
+		}
+		wasPlaying := false
+		for i := range cs {
+			wasPlaying = wasPlaying || cs[i].playing
+			if e := cs[i].set("pause", s, false); e != nil {
+				return e
+			}
+		}
+		if v {
+			if e := settle(); e != nil {
+				return e
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+			if pauseQuiesce && wasPlaying {
+				if e := quiesce(); e != nil {
+					return e
+				}
+				// Late queued pictures land per core, so a paused pair can end
+				// one picture apart. Restore it the same way paused controls do.
+				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && valid && !matched {
+					if e := follow(); e != nil {
+						return e
+					}
+					return settle()
+				}
+			}
+		}
+		return nil
+	}
+	seek := func(p float64) error {
+		controlling = true
+		defer func() { controlling = false }()
+		started := time.Now()
+		defer func() {
+			if profiling {
+				fmt.Printf("seek_control_ms=%.3f\n", time.Since(started).Seconds()*1000)
+			}
+		}()
+		wasPaused := paused
+		if aligning {
+			actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+			if o.FrameAlignment != nil {
+				o.FrameAlignment.Anchors = actual
+			} else {
+				cs[1].offset = cs[0].offset + actual[0] - actual[1]
+			}
+			aligning = false
+		}
+		if e := pause(true); e != nil {
+			return e
+		}
+		if e := cs[0].cmd("seek", fmt.Sprint(p), "absolute+exact"); e != nil {
+			return e
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		if !wasPaused {
+			return pause(false)
+		}
+		return nil
+	}
+	step := func(back bool) error {
+		controlling = true
+		defer func() { controlling = false }()
+		if e := pause(true); e != nil {
+			return e
+		}
+		p := cs[0].mapping().ObservedStart(cs[0].pts())
+		last, _ := cs[0].mapping().Target(math.MaxFloat64)
+		if (!back && timeline.Finite(p) && p >= last-1e-6) || (back && p <= 1e-6) {
+			return follow()
+		}
+		cmd := "frame-step"
+		if back {
+			cmd = "frame-back-step"
+		}
+		if e := cs[0].cmd(cmd); e != nil {
+			return e
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		return settle()
+	}
+	// Manual controls deliberately publish a pair outside the current relation.
+	manual := func(side int, back, stepping bool) error {
+		controlling = true
+		defer func() { controlling = false }()
+		aligning = true
+		paused = true
+		if e := pause(true); e != nil {
+			return e
+		}
+		c := &cs[side]
+		// Manual selection owns paused clocks. Render the requested picture as
+		// soon as it is ready instead of waiting for a playback target time.
+		c.p.unpaced = 1
+		defer func() { c.p.unpaced = 0 }()
+		selection := c.mapping()
+		if len(c.selectionFrames) > 0 {
+			selection.Frames = c.selectionFrames
+		}
+		p := selection.ObservedStart(c.pts())
+		last, _ := selection.Target(math.MaxFloat64)
+		p = math.Min(p, last)
+		if stepping {
+			if (!back && (c.eof || p >= last-1e-6)) || (back && p <= c.startPTS+1e-6) {
+				c.rebase(p)
+				return nil
+			}
+			command := "frame-step"
+			if back {
+				command = "frame-back-step"
+			}
+			if e := c.cmd(command); e != nil {
+				return e
+			}
+		} else {
+			delta := 5.0
+			if back {
+				delta = -5
+			}
+			target, _ := selection.Target(math.Max(c.startPTS, p+delta) + c.offset)
+			if e := c.cmd("seek-picture", fmt.Sprint(target), "absolute+exact"); e != nil {
+				return e
+			}
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		c.rebase(math.Min(last, selection.ObservedStart(c.pts())))
+		return nil
+	}
+	wantRef := -1
+	var samples, invalid, mismatch, positiveGap, missing int
+	measurementFailures := 0
+	var clock, gap, wall float64
+	var phaseStart time.Time
+	lastMismatch := 0.0
+	var mismatchStart time.Time
+	maxMismatchDuration := 0.0
+	repairs := 0
+	episodeRepairs := 0
+	var episodeDurations []float64
+	sample := func() {
+		samples++
+		if cs[0].id < 0 || cs[1].id < 0 {
+			invalid++
+			return
+		}
+		refID := cs[0].id - o.IdentityOrigins[0]
+		followerID := cs[1].id - o.IdentityOrigins[1]
+		if refID < 0 || refID >= len(truth[0].Timeline) {
+			invalid++
+			return
+		}
+		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + cs[0].offset - cs[1].offset)
+		if o.IdentityCorrespondence {
+			// Encoded IDs survive transcode and trim; no timestamp rule participates.
+			n = cs[0].id - o.IdentityOrigins[1]
+			ok = n >= 0 && n < len(truth[1].Timeline)
+		}
+		if !ok {
+			if wantRef >= 0 && cs[0].id != wantRef {
+				mismatch++
+			}
+			missing++
+			return
+		}
+		if followerID != n || (wantRef >= 0 && cs[0].id != wantRef) {
+			mismatch++
+			if o.IdentityCorrespondence && mismatch <= 3 {
+				fmt.Printf("identity_mismatch_detail A=%d B=%d want=%d refPTS=%g bPTS=%g\n", cs[0].id, cs[1].id, wantRef, cs[0].framePTS(), cs[1].framePTS())
+			}
+			if mismatchStart.IsZero() {
+				mismatchStart = time.Now()
+				episodeRepairs = repairs
+			}
+			if !phaseStart.IsZero() {
+				lastMismatch = time.Since(phaseStart).Seconds()
+			}
+		} else if !mismatchStart.IsZero() {
+			d := time.Since(mismatchStart).Seconds()
+			maxMismatchDuration = math.Max(maxMismatchDuration, d)
+			episodeDurations = append(episodeDurations, d)
+			if !phaseStart.IsZero() {
+				fmt.Printf("mismatch_episode_end_s=%.3f duration_s=%.3f repairs=%d\n", time.Since(phaseStart).Seconds(), d, repairs-episodeRepairs)
+			}
+			mismatchStart = time.Time{}
+		}
+		if d := math.Abs(cs[0].currentPTS - cs[1].currentPTS); timeline.Finite(d) {
+			clock = math.Max(clock, d)
+		}
+		if refID < len(truth[0].Timeline) && followerID >= 0 && followerID < len(truth[1].Timeline) {
+			g := timeline.Gap(timeline.Frame{Start: truth[0].Timeline[refID].Start + cs[0].offset, End: truth[0].Timeline[refID].End + cs[0].offset}, timeline.Frame{Start: truth[1].Timeline[followerID].Start + cs[1].offset, End: truth[1].Timeline[followerID].End + cs[1].offset})
+			if g > 0 {
+				positiveGap++
+			}
+			gap = math.Max(gap, g)
+		}
+	}
+	report := func(phase string) {
+		measurementFailures += invalid + mismatch
+		if !mismatchStart.IsZero() {
+			maxMismatchDuration = math.Max(maxMismatchDuration, time.Since(mismatchStart).Seconds())
+		}
+		if len(episodeDurations) > 0 {
+			sort.Float64s(episodeDurations)
+			n := len(episodeDurations)
+			median := episodeDurations[n/2]
+			if n%2 == 0 {
+				median = (episodeDurations[n/2-1] + median) / 2
+			}
+			fmt.Printf("phase=%s completed_episodes=%d median_episode_s=%.3f p95_episode_s=%.3f\n", phase, n, median, episodeDurations[int(math.Ceil(.95*float64(n)))-1])
+		}
+		episodeDurations = nil
+		fmt.Printf("phase=%s max_mismatch_episode_s=%.3f mismatch_unresolved=%t\n", phase, maxMismatchDuration, !mismatchStart.IsZero())
+		mismatchStart = time.Time{}
+		maxMismatchDuration = 0
+		fmt.Printf("phase=%s samples=%d invalid_ID=%d identity_mismatch=%d max_clock_offset_ms=%.3f max_interval_gap_ms=%.3f positive_gap_samples=%d last_mismatch_s=%.3f\n", phase, samples, invalid, mismatch, clock*1000, gap*1000, positiveGap, lastMismatch)
+		fmt.Printf("phase=%s no_matching_frame_samples=%d\n", phase, missing)
+		missing = 0
+		positiveGap = 0
+		lastMismatch = 0
+		samples = 0
+		invalid = 0
+		mismatch = 0
+		clock = 0
+		gap = 0
+	}
+	if o.Measure {
+		// Measurement identities use optional packet metadata; ordinary playback does not.
+		if !indexReceived {
+			consumeIndex(<-index)
+		}
+		if len(truth[0].Timeline) == 0 {
+			return fmt.Errorf("measurement requires packet timestamps")
+		}
+		for _, p := range []float64{0, .125, 1.73, math.Min(4.01, cs[0].duration/2), math.Min(11.094416365, cs[0].duration/2), math.Min(12.387374663, cs[0].duration/2)} {
+			wantRef = -1
+			if e := seek(p); e != nil {
+				return e
+			}
+			sample()
+		}
+		report("seek")
+		for _, b := range []bool{false, false, true, true, false, true, false, true} {
+			wantRef = cs[0].id + 1
+			if b {
+				wantRef = cs[0].id - 1
+			}
+			if e := step(b); e != nil {
+				return e
+			}
+			sample()
+		}
+		report("step")
+		wantRef = -1
+		if e := pause(false); e != nil {
+			return e
+		}
+		paused = false
+		for _, p := range []float64{.5, 2.001} {
+			if e := seek(p); e != nil {
+				return e
+			}
+			if e := pause(true); e != nil {
+				return e
+			}
+			sample()
+			if e := pause(false); e != nil {
+				return e
+			}
+		}
+		if e := pause(true); e != nil {
+			return e
+		}
+		paused = true
+		report("playing-seek")
+		wantRef = -1
+		for _, p := range []float64{cs[0].duration, cs[0].duration + 5} {
+			if e := seek(p); e != nil {
+				return e
+			}
+			sample()
+			if e := step(false); e != nil {
+				return e
+			}
+			sample()
+			if e := step(true); e != nil {
+				return e
+			}
+			sample()
+		}
+		report("EOF-controls")
+		if e := seek(0); e != nil {
+			return e
+		}
+		wantRef = -1
+		if e := pause(false); e != nil {
+			return e
+		}
+		paused = false
+	}
+	if !o.Measure && o.Duration > 0 && !o.StartPaused {
+		if e := pause(false); e != nil {
+			return e
+		}
+		paused = false
+	}
+	cpuStart := float64(C.process_cpu())
+	start := time.Now()
+	phaseStart = start
+	if o.Profile {
+		propertyCalls = 0
+		propertyWall = 0
+		renderer.call(func() { C.profile_reset() })
+	}
+	var memStart runtime.MemStats
+	if o.Profile {
+		runtime.ReadMemStats(&memStart)
+		commandBuildWall = 0
+		commandBuilds = 0
+	}
+	var statusWall time.Duration
+	loopCount, titleCount, fullscreenCount := 0, 0, 0
+	healthStart := start
+	var pairPresented [2]int
+	frontSerial := [2]int{cs[0].serial, cs[1].serial}
+	lastRenders := pairPresented
+	var health timeline.PlaybackHealth
+	dropCounts := func() [2]int {
+		var d [2]int
+		for i := range cs {
+			d[i] = cs[i].drops()
+		}
+		return d
+	}
+	lastDrops := dropCounts()
+	warned := false
+	frontPTS := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+	repairRestart, repairSerial := [2]int{-1, -1}, [2]int{-1, -1}
+	service := func() error {
+		if e := pump(); e != nil {
+			return e
+		}
+		if !paused && !controlling && cs[0].eof {
+			if e := pause(true); e != nil {
+				return e
+			}
+			paused = true
+			fmt.Println("reference_EOF=held_and_aligned")
+		}
+		if !paused && !controlling {
+			a, b := cs[0].framePTS(), cs[1].framePTS()
+			now := time.Since(start).Seconds()
+			busy := cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
+			settled := true
+			for i := range cs {
+				settled = settled && repairRestart[i] >= 0 && cs[i].restarts > repairRestart[i] && cs[i].serial > repairSerial[i]
+			}
+			matched, valid := pairMatches(a, b)
+			if oldMatched, _ := pairMatches(a, frontPTS[1]); oldMatched {
+				matched = true
+			}
+			cs[1].noMatch = !valid
+			if !valid && timeline.Finite(a) && !followerHeld {
+				target, _ := pairTarget(a)
+				if e := cs[1].set("pause", "yes", false); e != nil {
+					return e
+				}
+				if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
+					return e
+				}
+				followerHeld = true
+			} else if valid && followerHeld {
+				target, _ := pairTarget(a)
+				if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
+					return e
+				}
+				if e := cs[1].set("pause", "no", false); e != nil {
+					return e
+				}
+				followerHeld = false
+			}
+			switch repair.UpdateMatch(now, matched, valid, busy, settled, false) {
+			case timeline.RepairHold:
+				for i := range cs {
+					cs[i].p.unpaced = 1
+					if e := cs[i].set("pause", "yes", false); e != nil {
+						return e
+					}
+				}
+				fmt.Printf("repair_hold_s=%.6f reference=%.6f follower=%.6f\n", now, a, b)
+			case timeline.RepairSeek:
+				// Both clocks have stopped and their last queued frames were pumped.
+				targets := repairTargets(sources(), o.FrameAlignment, cs[0].pts())
+				target := targets[0]
+				for i := range cs {
+					repairRestart[i], repairSerial[i] = cs[i].restarts, cs[i].serial
+				}
+				repairs++
+				fmt.Printf("repair reference=%.6f follower=%.6f target=%.6f time_s=%.6f\n", a, b, target, now)
+				// Reset both audio clocks to the same frame origin as well as pixels.
+				for i := range cs {
+					if e := cs[i].request("seek", strconv.FormatFloat(targets[i], 'f', 9, 64), "absolute+exact"); e != nil {
+						return e
+					}
+				}
+			case timeline.RepairRelease:
+				for i := range cs {
+					cs[i].p.unpaced = 0
+					if settled {
+						cs[i].rebase(cs[i].pts())
+					}
+					if e := cs[i].set("pause", "no", false); e != nil {
+						return e
+					}
+				}
+				fmt.Printf("repair_release_s=%.6f settled=%t\n", now, settled)
+				if o.Measure {
+					for i := range cs {
+						fmt.Printf("repair_landing core=%d ID=%d serial=%d PTS=%.9f mapped=%.9f completion=%t\n", i, cs[i].id, cs[i].serial, cs[i].cursor.PTS, cs[i].framePTS(), cs[i].completionPending)
+					}
+				}
+				repairRestart, repairSerial = [2]int{-1, -1}, [2]int{-1, -1}
+			}
+		}
+		return nil
+	}
+
+	pairWaiting := false
+	lastStatus := ""
+	present := func() {
+		renderer.present(&cs, func() {
+			a, b := cs[0].framePTS(), cs[1].framePTS()
+			matched, valid := pairMatches(a, b)
+			useFrontB := false
+			if !matched {
+				useFrontB, _ = pairMatches(a, frontPTS[1])
+			}
+			matched = matched || useFrontB
+			busy := controlling || cs[0].completionPending || cs[1].completionPending || cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
+			// Missing coverage must progress with its explicit no-match status. A
+			// covered but mismatched pair stays private while pumps/repair continue.
+			pairWaiting = busy || (!aligning && valid && !matched)
+			if aligning {
+				useFrontB = false
+			}
+			if !busy && (aligning || matched || !valid) {
+				if cs[0].serial != frontSerial[0] {
+					pairPresented[0]++
+					frontSerial[0] = cs[0].serial
+				}
+				C.panel_commit(cs[0].p)
+				frontPTS[0] = a
+				if !useFrontB {
+					if cs[1].serial != frontSerial[1] {
+						pairPresented[1]++
+						frontSerial[1] = cs[1].serial
+					}
+					C.panel_commit(cs[1].p)
+					frontPTS[1] = b
+				}
+			}
+			statusStart := time.Now()
+			status := displayStatus("A", cs[0].mapping(), frontPTS[0], cs[0].speed, cs[0].speedKnown) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], cs[1].speed, cs[1].speedKnown)
+			if aligning {
+				status += " ALIGNING (UNVALIDATED)"
+			} else if pairWaiting {
+				status += " PAIR WAIT"
+			} else if !valid {
+				status += " NO MATCH"
+			}
+			status += statusNote
+			if status != lastStatus {
+				text := C.CString(status)
+				C.status_readout(text)
+				C.free(unsafe.Pointer(text))
+				lastStatus = status
+			}
+			if o.Profile {
+				statusWall += time.Since(statusStart)
+			}
+			C.composite(cs[0].p, cs[1].p)
+		})
+	}
+	sampleComposed := func() {
+		for i := range cs {
+			want := 1.0
+			if i == 1 && o.FrameAlignment != nil {
+				want = o.FrameAlignment.Speed()
+			}
+			if !cs[i].speedKnown || math.Abs(cs[i].speed-want) > 1e-9 {
+				measurementFailures++
+				fmt.Printf("rate_observation_failure core=%d known=%t actual=%.9f want=%.9f\n", i, cs[i].speedKnown, cs[i].speed, want)
+			}
+		}
+		latest := [2]int{cs[0].id, cs[1].id}
+		cs[0].id, cs[1].id = int(composedIdentity(0)), int(composedIdentity(1))
+		sample()
+		cs[0].id, cs[1].id = latest[0], latest[1]
+	}
+	dispatchControl := func(key, side int) error {
+		var e error
+		switch key {
+		case 32:
+			paused = !paused
+			e = pause(paused)
+		case 48, 49, 50, 51, 52, 53, 54, 55, 56, 57:
+			target, ok := jumpTarget(key-48, cs[0].duration)
+			if ok {
+				e = seek(target)
+			} else {
+				fmt.Println("control warning: reference duration unavailable")
+			}
+		case 262, 263, 46, 44:
+			e = manual(side, key == 263 || key == 44, key == 46 || key == 44)
+		case 68:
+			dumpOptions()
+		case 70:
+			onMain(func() { C.fullscreen() })
+		}
+		return e
+	}
+	if controlExercise != nil {
+		if e := pause(true); e != nil {
+			return e
+		}
+		paused = true
+		return controlExercise(&cs, dispatchControl, service, present)
+	}
+	if o.Measure {
+		if e := seek(2); e != nil {
+			return e
+		}
+		// Independent controls have their own oracle: intentional mismatches are
+		// never fed into the normal synchronized-content passing counts.
+		if e := pause(true); e != nil {
+			return e
+		}
+		paused = true
+
+		// Physical events must not perturb a scripted measurement, even while a
+		// control polls them. Exercise the real callback boundary explicitly.
+		onMain(func() { C.measurement_physical_key(32, 1, 0) })
+		onMain(func() { C.measurement_physical_key(46, 2, 1) })
+		onMain(func() { C.measurement_physical_key(81, 1, 0) })
+		if got := int(mainInt(func() C.int { return C.input() })); got != 0 {
+			return fmt.Errorf("physical event contaminated measurement: encoded=%d", got)
+		}
+		// Drive real callback -> queued modifiers -> input -> production dispatch.
+		for n, event := range []struct{ key, mods, action, side, delta int }{
+			{46, 0, 1, 0, 1}, {44, 0, 1, 0, -1}, {46, 1, 1, 1, 1}, {44, 1, 1, 1, -1},
+			{46, 0, 1, 0, 1}, {44, 1, 2, 1, -1},
+		} {
+			before, fixed := cs[event.side].id, cs[1-event.side].id
+			onMain(func() {
+				C.measurement_key(C.int(event.key), 0, 0)
+				C.measurement_key(C.int(event.key), C.int(event.action), C.int(event.mods))
+			})
+			key, side := decodeInput(int(mainInt(func() C.int { return C.input() })))
+			onMain(func() { C.measurement_key(C.int(event.key), 0, 0) })
+			if key != event.key || side != event.side {
+				return fmt.Errorf("hotkey modifier dispatch mismatch: event=%d expected key=%d side=%d action=%d mods=%d actual key=%d side=%d %s", n, event.key, event.side, event.action, event.mods, key, side, mainString(func() *C.char { return C.measurement_input_state() }))
+			}
+			if e := dispatchControl(key, side); e != nil {
+				return e
+			}
+			present()
+			if cs[event.side].id != before+event.delta || cs[1-event.side].id != fixed || int(composedIdentity(C.int(event.side))) != before+event.delta || int(composedIdentity(C.int(1-event.side))) != fixed {
+				return fmt.Errorf("hotkey image dispatch mismatch: event=%d key=%d side=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d %s", n, key, side, before+event.delta, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), mainString(func() *C.char { return C.measurement_input_state() }))
+			}
+		}
+		for _, event := range []struct{ key, mods, side int }{{262, 0, 0}, {263, 0, 0}, {262, 1, 1}, {263, 1, 1}} {
+			fixed := cs[1-event.side].id
+			selection := cs[event.side].mapping()
+			selection.Frames = truth[event.side].Timeline
+			delta := 5.0
+			if event.key == 263 {
+				delta = -5
+			}
+			target, _ := selection.Target(math.Max(cs[event.side].startPTS, selection.ObservedStart(cs[event.side].pts())+delta) + cs[event.side].offset)
+			n, ok := truth[event.side].Timeline.At(target)
+			if !ok {
+				return fmt.Errorf("hotkey seek oracle outside coverage")
+			}
+			onMain(func() { C.measurement_key(C.int(event.key), 1, C.int(event.mods)) })
+			key, side := decodeInput(int(mainInt(func() C.int { return C.input() })))
+			onMain(func() { C.measurement_key(C.int(event.key), 0, 0) })
+			if key != event.key || side != event.side {
+				return fmt.Errorf("arrow modifier dispatch mismatch: expected key=%d side=%d mods=%d actual key=%d side=%d %s", event.key, event.side, event.mods, key, side, mainString(func() *C.char { return C.measurement_input_state() }))
+			}
+			if e := dispatchControl(key, side); e != nil {
+				return e
+			}
+			present()
+			want := n + o.IdentityOrigins[event.side]
+			if cs[event.side].id != want || int(composedIdentity(C.int(event.side))) != want || cs[1-event.side].id != fixed || int(composedIdentity(C.int(1-event.side))) != fixed {
+				return fmt.Errorf("arrow hotkey image dispatch mismatch: key=%d side=%d target=%.9f expected=%d fixed=%d decoded=%d/%d composed=%d/%d %s", key, side, target, want, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), mainString(func() *C.char { return C.measurement_input_state() }))
+			}
+		}
+		for _, side := range []int{0, 1} {
+			for _, back := range []bool{false, true} {
+				other := cs[1-side].id
+				before := cs[side].id
+				want := before + 1
+				if back {
+					want = before - 1
+				}
+				if e := manual(side, back, true); e != nil {
+					return e
+				}
+				present()
+				if cs[side].id != want || cs[1-side].id != other || int(composedIdentity(C.int(1-side))) != other || int(composedIdentity(C.int(side))) != cs[side].id {
+					return fmt.Errorf("manual control changed fixed side or failed actual pair publication")
+				}
+			}
+			for _, back := range []bool{false, true} {
+				fixed := cs[1-side].id
+				selection := cs[side].mapping()
+				selection.Frames = truth[side].Timeline
+				p := selection.ObservedStart(cs[side].pts())
+				delta := 5.0
+				if back {
+					delta = -5
+				}
+				target, _ := selection.Target(math.Max(cs[side].startPTS, p+delta) + cs[side].offset)
+				// The decoded-ID oracle comes from independently probed packets.
+				oracle := timeline.Source{Frames: truth[side].Timeline}
+				n, ok := truth[side].Timeline.At(oracle.ObservedStart(target))
+				if !ok {
+					return fmt.Errorf("manual seek oracle outside coverage")
+				}
+				if e := manual(side, back, false); e != nil {
+					return e
+				}
+				present()
+				if cs[side].id != n+o.IdentityOrigins[side] || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != cs[side].id || int(composedIdentity(C.int(1-side))) != fixed {
+					return fmt.Errorf("manual five-second seek/publication failed side=%d back=%t got=%d want=%d", side, back, cs[side].id, n+o.IdentityOrigins[side])
+				}
+			}
+		}
+		// Resume a deliberately changed pair, then restore the fixture relation.
+		savedOffset := cs[1].offset
+		var savedAnchors [2]float64
+		if o.FrameAlignment != nil {
+			savedAnchors = o.FrameAlignment.Anchors
+		}
+		if e := manual(1, false, true); e != nil {
+			return e
+		}
+		selected := [2]int{cs[0].id, cs[1].id}
+		if e := pause(false); e != nil {
+			return e
+		}
+		if cs[0].id != selected[0] || cs[1].id != selected[1] {
+			return fmt.Errorf("resume replaced selected pictures")
+		}
+		if e := pause(true); e != nil {
+			return e
+		}
+		for side := range cs {
+			last, _ := cs[side].mapping().Target(math.MaxFloat64)
+			if e := cs[side].cmd("seek", fmt.Sprint(last), "absolute+exact"); e != nil {
+				return e
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+			cs[side].rebase(cs[side].pts())
+			endID, fixed := cs[side].id, cs[1-side].id
+			if e := manual(side, false, true); e != nil {
+				return e
+			}
+			if cs[side].id != endID {
+				return fmt.Errorf("manual forward escaped EOF")
+			}
+			if e := manual(side, true, true); e != nil {
+				return e
+			}
+			present()
+			if cs[side].id != endID-1 || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != cs[side].id || int(composedIdentity(C.int(1-side))) != fixed {
+				return fmt.Errorf("manual EOF backstep/publication failed side=%d end=%d actual=%d fixed=%d/%d composed=%d/%d", side, endID, cs[side].id, fixed, cs[1-side].id, int(composedIdentity(C.int(side))), int(composedIdentity(C.int(1-side))))
+			}
+			if e := manual(side, false, true); e != nil {
+				return e
+			}
+			present()
+			if cs[side].id != endID || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != endID {
+				return fmt.Errorf("manual EOF forward return failed side=%d", side)
+			}
+			if e := manual(side, false, true); e != nil {
+				return e
+			}
+			if cs[side].id != endID {
+				return fmt.Errorf("manual repeated forward escaped EOF")
+			}
+			if e := cs[side].cmd("seek", fmt.Sprint(cs[side].startPTS), "absolute+exact"); e != nil {
+				return e
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+			first := cs[side].id
+			if e := manual(side, true, true); e != nil {
+				return e
+			}
+			present()
+			if cs[side].id != first || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != first {
+				return fmt.Errorf("manual back escaped first frame")
+			}
+			if e := manual(side, false, true); e != nil {
+				return e
+			}
+			present()
+			if cs[side].id != first+1 || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != first+1 {
+				return fmt.Errorf("manual first forward failed")
+			}
+			fmt.Printf("manual_boundary side=%d end=%d back=%d forward=%d first=%d next=%d fixed=%d passed=true\n", side, endID, endID-1, endID, first, first+1, fixed)
+		}
+		aligning = false // Restore the fixture oracle, not the deliberate EOF pair.
+		cs[1].offset = savedOffset
+		if o.FrameAlignment != nil {
+			o.FrameAlignment.Anchors = savedAnchors
+		}
+		if e := seek(2); e != nil {
+			return e
+		}
+		// Both directions restore the original selected pictures here, so the
+		// independent fixture content oracle remains valid after resume.
+		if e := pause(false); e != nil {
+			return e
+		}
+		paused = false
+		if e := pause(true); e != nil {
+			return e
+		}
+		paused = true
+		if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); valid && !matched {
+			return fmt.Errorf("manual resume lost selected relation: A=%s B=%s", cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
+		}
+		if e := pause(false); e != nil {
+			return e
+		}
+		paused = false
+	}
+	// Control checks are outside the requested playback measurement duration.
+	start = time.Now()
+	resizeTick := 0
+	nextTitle := time.Time{}
+	injected := false
+	for o.Duration == 0 || time.Since(start).Seconds() < o.Duration {
+		t := time.Now()
+		loopCount++
+		key, side := decodeInput(int(mainInt(func() C.int { return C.input() })))
+		if key == 256 {
+			break
+		}
+		if o.FullscreenStress {
+			key = 0
+		} // Keep automated controls reproducible; Escape still closes.
+		e := dispatchControl(key, side)
+		if e != nil {
+			fmt.Printf("control warning: %v\n", e)
+		}
+		select {
+		case r := <-index:
+			consumeIndex(r)
+		default:
+		}
+		installIndex()
+		if alignmentError != nil {
+			return alignmentError
+		}
+		if o.FullscreenStress && int(time.Since(start).Seconds()/3) > fullscreenCount {
+			fullscreenCount++
+			before := time.Now()
+			onMain(func() { C.fullscreen() })
+			fmt.Printf("fullscreen_transition=%d call_ms=%.3f\n", fullscreenCount, time.Since(before).Seconds()*1000)
+		}
+		if o.ResizeStress && int(time.Since(start).Seconds()/2) > resizeTick {
+			resizeTick++
+			onMain(func() { C.resize_window(C.int(960+(resizeTick%3)*320), C.int(540+(resizeTick%3)*180)) })
+		}
+		if o.RepairStress && !injected && time.Since(start).Seconds() >= 3 {
+			injected = true
+			if e := cs[1].set("pause", "yes", false); e != nil {
+				return e
+			}
+			if e := cs[1].cmd("seek", fmt.Sprint(math.Max(0, cs[0].pts()-.25)), "absolute+exact"); e != nil {
+				return e
+			}
+			if e := settle(); e != nil {
+				return e
+			}
+			if e := cs[1].set("pause", "no", false); e != nil {
+				return e
+			}
+			fmt.Println("repair_stress=injected_follower_offset_250ms")
+		}
+		if e = service(); e != nil {
+			return e
+		}
+		present()
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || paused || cs[1].noMatch {
+			health = timeline.PlaybackHealth{}
+			healthStart = time.Now()
+			lastRenders = pairPresented
+			lastDrops = dropCounts()
+		}
+		if elapsed := time.Since(healthStart).Seconds(); !paused && elapsed >= 2 {
+			d := dropCounts()
+			fps := cs[0].fps
+			health.Observe(pairPresented[0]-lastRenders[0], pairPresented[1]-lastRenders[1], elapsed*fps, d[0]-lastDrops[0]+d[1]-lastDrops[1])
+			lastDrops = d
+			lastRenders = pairPresented
+			healthStart = time.Now()
+		}
+		if time.Now().After(nextTitle) || key != 0 {
+			nextTitle = time.Now().Add(250 * time.Millisecond)
+			state := "playing"
+			if paused {
+				state = "paused"
+			}
+			s := fmt.Sprintf("%s | A PTS %.3f | B PTS %.3f | decoder requested %s A %s/%s B %s/%s", state, cs[0].framePTS(), cs[1].framePTS(), o.HWDec, cs[0].decoder[0], cs[0].decoder[2], cs[1].decoder[0], cs[1].decoder[2])
+			if o.FrameAlignment != nil {
+				s += fmt.Sprintf(" | anchored %.6g/%.6g fps B speed %.6g", o.FrameAlignment.LocalFPS(0), o.FrameAlignment.LocalFPS(1), o.FrameAlignment.Speed())
+			}
+			if cs[0].src.HDR || cs[1].src.HDR || cs[0].isHDR || cs[1].isHDR {
+				s += " | SDR comparison only — brightness not trustworthy"
+			}
+			if pairWaiting {
+				s += " | waiting for matching pair"
+			}
+			if cs[1].noMatch {
+				s += " | B: no matching frame"
+			}
+			if !indexInstalled {
+				if indexReceived && pendingIndex == nil {
+					s += " | packet index unavailable — approximate frame mapping"
+				} else {
+					s += " | indexing — approximate frame mapping"
+				}
+			}
+			if health.Warning {
+				s += " | playback cannot keep up — comparison not frame-accurate"
+				if !warned {
+					fmt.Println("playback_warning=playback cannot keep up — comparison not frame-accurate")
+					warned = true
+				}
+			}
+			ct := C.CString(s)
+			onMain(func() { C.title(ct) })
+			titleCount++
+			C.free(unsafe.Pointer(ct))
+		}
+		if o.Measure {
+			// Measure the identities actually bound by composition, rather
+			// than transient decoder FBOs that have not been published.
+			sampleComposed()
+		}
+		wall += time.Since(t).Seconds() * 1000
+		// Target-time readiness supplies pacing; poll without consuming a frame budget.
+		delay := time.Millisecond
+		if paused && key == 0 {
+			delay = 8 * time.Millisecond
+		}
+		time.Sleep(delay)
+	}
+	if o.Measure {
+		a, b := int(composedIdentity(0)), int(composedIdentity(1))
+		fmt.Printf("composed_final_ID_A=%d composed_final_ID_B=%d decoder_ID_A=%d decoder_ID_B=%d\n", a, b, cs[0].id, cs[1].id)
+		if !cs[1].noMatch && cs[0].id-a > 1 {
+			measurementFailures++
+			fmt.Println("measurement_warning=composed_pair_stalled")
+			for i := range cs {
+				fmt.Printf("stall core=%d frontPTS=%.9f framePTS=%.9f anchorPTS=%.9f serial=%d anchorSerial=%d seeking=%t command=%t completion=%t\n", i, frontPTS[i], cs[i].framePTS(), cs[i].cursor.PTS, cs[i].serial, cs[i].cursor.Serial, cs[i].seeking, cs[i].commandPending, cs[i].completionPending)
+			}
+		}
+	}
+	if o.Profile {
+		var memEnd runtime.MemStats
+		runtime.ReadMemStats(&memEnd)
+		var maxPause uint64
+		for n := memStart.NumGC; n < memEnd.NumGC && n < memStart.NumGC+256; n++ {
+			if v := memEnd.PauseNs[n%256]; v > maxPause {
+				maxPause = v
+			}
+		}
+		fmt.Printf("profile readbacks=%t elapsed_s=%.3f go_allocs=%d go_bytes=%d go_gc=%d go_pause_ms=%.3f go_pause_max_ms=%.3f status_ms=%.3f command_builds=%d command_build_ms=%.3f peak_RSS_KiB=%d\n", o.Measure, time.Since(start).Seconds(), memEnd.Mallocs-memStart.Mallocs, memEnd.TotalAlloc-memStart.TotalAlloc, memEnd.NumGC-memStart.NumGC, float64(memEnd.PauseTotalNs-memStart.PauseTotalNs)/1e6, float64(maxPause)/1e6, statusWall.Seconds()*1000, commandBuilds, commandBuildWall.Seconds()*1000, int64(C.peak_memory_kib()))
+		renderer.call(func() { C.profile_report() })
+		onMain(func() { C.dispatch_report() })
+		fmt.Printf("profile loops=%d titles=%d property_calls=%d property_ms=%.3f CPU_s=%.3f renders_A=%d renders_B=%d repairs=%d PTS_A=%.3f PTS_B=%.3f\n", loopCount, titleCount, propertyCalls, propertyWall.Seconds()*1000, float64(C.process_cpu())-cpuStart, cs[0].renders, cs[1].renders, repairs, cs[0].currentPTS, cs[1].currentPTS)
+	}
+	// Clients are destroyed at teardown; keep the declared rate through final controls.
+	if o.Measure {
+		report("play")
+		fmt.Printf("repair_count=%d resize_count=%d\n", repairs, resizeTick)
+		playDrops := dropCounts()
+		if e := pause(true); e != nil {
+			return e
+		}
+		paused = true
+		wantRef = cs[0].id // A retained, internally correct pair must not pass final pause.
+		present()
+		sampleComposed()
+		report("pause")
+		for _, p := range []float64{.125, math.Min(11.094416365, cs[0].duration/2), math.Min(12.387374663, cs[0].duration/2)} {
+			if e := seek(p); e != nil {
+				return e
+			}
+			wantRef = cs[0].id
+			sample()
+			present()
+			sampleComposed()
+			for _, back := range []bool{false, true} {
+				if e := step(back); e != nil {
+					return e
+				}
+				wantRef = cs[0].id
+				sample()
+				present()
+				sampleComposed()
+			}
+		}
+		report("post-index-controls")
+		for side := range cs {
+			first, fixed := cs[side].id, cs[1-side].id
+			started := time.Now()
+			for n := 1; n <= 48; n++ {
+				if e := manual(side, false, true); e != nil {
+					return e
+				}
+				present()
+				if cs[side].id != first+n || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != first+n || int(composedIdentity(C.int(1-side))) != fixed {
+					return fmt.Errorf("rapid forward selection failed side=%d step=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d A=%s B=%s", side, n, first+n, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
+				}
+			}
+			fmt.Printf("manual_forward_burst side=%d frames=48 elapsed_ms=%.3f fps=%.1f fixed=%d\n", side, time.Since(started).Seconds()*1000, 48/time.Since(started).Seconds(), fixed)
+			for _, back := range []bool{true, false} {
+				want := cs[side].id + 1
+				if back {
+					want = cs[side].id - 1
+				}
+				if e := manual(side, back, true); e != nil {
+					return e
+				}
+				present()
+				if cs[side].id != want || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != want || int(composedIdentity(C.int(1-side))) != fixed {
+					return fmt.Errorf("post-index independent direction failed side=%d back=%t", side, back)
+				}
+			}
+
+		}
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		fmt.Printf("process_CPU_s=%.3f peak_RSS_KiB=%d\n", float64(C.process_cpu())-cpuStart, int64(C.peak_memory_kib()))
+		fmt.Printf("rendered_frames_A=%d rendered_frames_B=%d final_ID_A=%d final_ID_B=%d\n", cs[0].renders, cs[1].renders, cs[0].id, cs[1].id)
+		fmt.Printf("render_loop_wall_ms=%.3f Go_heap_bytes=%d drops_A=%d drops_B=%d cannot_keep_up=%t\n", wall, m.HeapInuse, playDrops[0], playDrops[1], warned)
+	}
+	if o.Measure {
+		// Quit bypasses a saturated repeat queue and is observed before dequeue.
+		for i := 0; i < 1024; i++ {
+			onMain(func() { C.measurement_key(44, 2, C.int(i%2)) })
+		}
+		onMain(func() { C.measurement_key(81, 1, 0) })
+		if mainInt(func() C.int { return C.poll_events() }) == 0 || mainInt(func() C.int { return C.input() }) != 256 {
+			return fmt.Errorf("quit blocked by flooded input queue")
+		}
+	}
+	if o.Measure && measurementFailures > 0 {
+		return fmt.Errorf("measurement failed: %d invalid, mismatched, or stale samples", measurementFailures)
+	}
+	return nil
+}

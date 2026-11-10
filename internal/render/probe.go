@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package render
+
+import (
+	"context"
+	"encoding/json"
+	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"math"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type source struct {
+	Timeline         timeline.Timeline
+	HDR              bool
+	IncompleteTiming bool
+}
+
+func probe(ctx context.Context, path string) (source, error) {
+	path, e := filepath.Abs(path)
+	if e != nil {
+		return source{}, e
+	}
+	b, e := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_streams", "-show_entries", "packet=pts_time,duration_time:stream=color_transfer:format=start_time", "-of", "json", path).Output()
+	if e != nil {
+		return source{}, e
+	}
+	return packetSource(b)
+}
+
+func packetSource(b []byte) (source, error) {
+	var data struct {
+		Format struct {
+			Start string `json:"start_time"`
+		} `json:"format"`
+		Packets []struct {
+			PTS      string `json:"pts_time"`
+			Duration string `json:"duration_time"`
+		}
+		Streams []struct {
+			Transfer string `json:"color_transfer"`
+		}
+	}
+	if e := json.Unmarshal(b, &data); e != nil {
+		return source{}, e
+	}
+	origin, _ := strconv.ParseFloat(data.Format.Start, 64)
+	if !timeline.Finite(origin) {
+		origin = 0
+	}
+	var pts []float64
+	var end float64
+	incomplete := false
+	for _, f := range data.Packets {
+		p, e := strconv.ParseFloat(f.PTS, 64)
+		if e != nil || math.IsNaN(p) || math.IsInf(p, 0) {
+			incomplete = true
+			continue // Timestamp-less packets cannot contribute presentation intervals.
+		}
+		p -= origin // mpv defaults to rebase-start-time=yes.
+		d, _ := strconv.ParseFloat(f.Duration, 64)
+		pts = append(pts, p)
+		end = max(end, p+d)
+	}
+	sort.Float64s(pts)
+	count := len(pts)
+	pts = slices.Compact(pts)
+	incomplete = incomplete || len(pts) != count
+	if len(pts) > 1 && end <= pts[len(pts)-1] {
+		end = pts[len(pts)-1] + pts[len(pts)-1] - pts[len(pts)-2]
+	}
+	t, e := timeline.New(pts, end)
+	s := source{Timeline: t, IncompleteTiming: incomplete}
+	for _, v := range data.Streams {
+		s.HDR = s.HDR || v.Transfer == "smpte2084" || v.Transfer == "arib-std-b67"
+	}
+	return s, e
+}
+
+type Options struct {
+	FrameAlignment                                  *timeline.FrameAlignment // Explicit content correspondence; nil preserves timestamp mapping.
+	IdentityCorrespondence                          bool                     // Measurement oracle: equal encoded content IDs, independent of PTS mapping.
+	HWDec                                           string                   // Empty/no: software baseline; auto: opt-in with mpv fallback.
+	Paths                                           [2]string
+	ContentOffsets                                  [2]float64
+	IdentityOrigins                                 [2]int
+	Measure, Diag, Debug                            bool
+	Duration                                        float64
+	IndexDelay                                      float64 // Diagnostic delay before installing optional packet metadata.
+	Width, Height                                   int
+	CanvasWidth, CanvasHeight                       int
+	Visible, Fullscreen, ResizeStress, RepairStress bool
+	Profile, FullscreenStress, StartPaused          bool
+}
+
+// displaySize reads only stream headers; it does not wait for the packet index.
+func displaySize(ctx context.Context, path string) (int, int) {
+	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio", "-of", "json", path).Output()
+	if err != nil {
+		return 0, 0
+	}
+	var data struct {
+		Streams []struct {
+			Width, Height int
+			SAR           string `json:"sample_aspect_ratio"`
+		}
+	}
+	if json.Unmarshal(b, &data) != nil || len(data.Streams) == 0 {
+		return 0, 0
+	}
+	v := data.Streams[0]
+	w := float64(v.Width)
+	parts := strings.Split(v.SAR, ":")
+	if len(parts) == 2 {
+		a, _ := strconv.ParseFloat(parts[0], 64)
+		b, _ := strconv.ParseFloat(parts[1], 64)
+		if a > 0 && b > 0 {
+			w *= a / b
+		}
+	}
+	scale := math.Min(1, math.Min(3840/w, 2160/float64(v.Height)))
+	return int(math.Round(w * scale)), int(math.Round(float64(v.Height) * scale))
+}

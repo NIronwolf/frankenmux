@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/render"
+	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
+	"math"
+	"os"
+)
+
+func main() {
+	if e := render.Main(run); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var o render.Options
+	var fixture, scratch string
+	var alignment timeline.FrameAlignment
+	alignment.Anchors = [2]float64{math.NaN(), math.NaN()}
+	flag.StringVar(&o.HWDec, "hwdec", "no", "decoder selection: no (software baseline) or auto (opt-in hardware with software fallback)")
+	flag.BoolVar(&o.Diag, "diag", false, "print dependency diagnostics")
+	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
+	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
+	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
+	flag.StringVar(&fixture, "fixture", "1080", "1080 or 4k10 synthetic pair")
+	flag.StringVar(&scratch, "scratch", "", "retain generated measurement fixtures in this scratch directory")
+	flag.IntVar(&o.Width, "width", 1280, "window width")
+	flag.IntVar(&o.Height, "height", 720, "window height")
+	flag.BoolVar(&o.Visible, "visible", false, "show measurement window")
+	flag.BoolVar(&o.Fullscreen, "fullscreen", false, "start fullscreen")
+	flag.BoolVar(&o.ResizeStress, "resize-stress", false, "resize periodically during playback")
+	flag.BoolVar(&o.RepairStress, "repair-stress", false, "measurement: inject one follower offset to exercise repair")
+	flag.BoolVar(&o.Profile, "profile", false, "print aggregate render-loop timings on exit")
+	flag.BoolVar(&o.FullscreenStress, "fullscreen-stress", false, "toggle fullscreen every three playback seconds")
+	flag.BoolVar(&o.StartPaused, "start-paused", false, "keep paused with --auto-exit")
+	flag.Float64Var(&o.ContentOffsets[0], "offset-a", 0, "content time at A local PTS zero")
+	flag.Float64Var(&o.ContentOffsets[1], "offset-b", 0, "content time at B local PTS zero")
+	flag.IntVar(&o.IdentityOrigins[0], "identity-a", 0, "measurement: first encoded source frame ID in A")
+	flag.IntVar(&o.IdentityOrigins[1], "identity-b", 0, "measurement: first encoded source frame ID in B")
+	flag.Float64Var(&o.IndexDelay, "index-delay", 0, "diagnostic: delay packet-index installation in seconds")
+	flag.Var(timeline.RateFlag(&alignment.Cadences[0]), "aligned-fps-a", "explicit A cadence: same unedited ordered pictures; requires B cadence and both anchors; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
+	flag.Var(timeline.RateFlag(&alignment.Cadences[1]), "aligned-fps-b", "explicit B cadence; mutually exclusive with aligned-fps; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
+	flag.Var(timeline.RateFlag(&alignment.FPS), "aligned-fps", "explicit assertion: constant content cadence with no edits (requires both frame anchors); decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
+	flag.Float64Var(&alignment.Anchors[0], "aligned-frame-a", math.NaN(), "local PTS of an explicitly identified corresponding picture in A")
+	flag.Float64Var(&alignment.Anchors[1], "aligned-frame-b", math.NaN(), "local PTS of that corresponding picture in B")
+	flag.Parse()
+	alignmentRequested := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "aligned-fps-a" || f.Name == "aligned-fps-b" || f.Name == "aligned-fps" || f.Name == "aligned-frame-a" || f.Name == "aligned-frame-b" {
+			alignmentRequested = true
+		}
+	})
+	if alignmentRequested {
+		if err := alignment.Validate([2]timeline.Source{}); err != nil {
+			return err
+		}
+		o.FrameAlignment = &alignment
+	}
+	for _, offset := range o.ContentOffsets {
+		if math.IsNaN(offset) || math.IsInf(offset, 0) {
+			return fmt.Errorf("content offset must be finite")
+		}
+	}
+	if o.Width < 80 || o.Height < 40 {
+		return fmt.Errorf("window too small")
+	}
+	o.CanvasWidth, o.CanvasHeight = 1280, 720
+	if o.IndexDelay < 0 || math.IsNaN(o.IndexDelay) || math.IsInf(o.IndexDelay, 0) {
+		return fmt.Errorf("index delay must be finite and nonnegative")
+	}
+	if o.Duration < 0 {
+		return fmt.Errorf("auto-exit must be nonnegative")
+	}
+	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" {
+		return fmt.Errorf("unknown fixture %q", fixture)
+	}
+	if o.RepairStress && !o.Measure {
+		return fmt.Errorf("--repair-stress requires --measure")
+	}
+	if scratch != "" && !o.Measure {
+		return fmt.Errorf("--scratch requires --measure")
+	}
+	if o.Measure && flag.NArg() == 0 {
+		dir, e := os.MkdirTemp("", "frankenmux-measure-")
+		if e != nil {
+			return e
+		}
+		if scratch != "" {
+			os.RemoveAll(dir)
+			dir = scratch
+		} else {
+			defer os.RemoveAll(dir)
+		}
+		s := testmedia.Spec{Width: 1920, Height: 1080, FPSNum: 24, FPSDen: 1, Frames: 1680, AudioTracks: 1}
+		if fixture == "4k10" {
+			s.Width = 3840
+			s.Height = 2160
+			s.HDR10 = true
+			s.RealPQ = true
+			s.Matrix = "bt2020nc"
+			s.Primaries = "bt2020"
+			s.Transfer = "smpte2084"
+			s.Range = "tv"
+		}
+		if fixture == "visual_sync" {
+			s.VisualSync = true
+		}
+		o.CanvasWidth = s.Width
+		o.CanvasHeight = s.Height
+		fmt.Println("generating scratch fixture", fixture)
+		p, e := testmedia.Generate(context.Background(), s, dir)
+		if e != nil {
+			return e
+		}
+		o.Paths = [2]string{p, p}
+		if o.Duration == 0 {
+			o.Duration = 60
+		}
+	} else if flag.NArg() == 2 {
+		o.Paths = [2]string{flag.Arg(0), flag.Arg(1)}
+		if o.Measure && o.Duration == 0 {
+			o.Duration = 60
+		}
+	} else if !o.Diag {
+		return fmt.Errorf("provide two paths, or --measure / --diag")
+	}
+	return render.Run(o)
+}

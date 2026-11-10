@@ -32,3 +32,10 @@ installed fonts, encoder build configuration without changing that line, or the
 generator implementation requires clearing the disposable cache. Tests use fresh
 temporary directories. Concurrent identical requests can do redundant encoding;
 only finished files are renamed into the cache.
+
+`CadenceVariant` derives 25fps fixtures from one already coded input: wall-time
+resampling duplicates/drops pictures; retiming preserves their ordered IDs and
+changes their timestamps. `TestCadenceContentRelation` independently decodes both
+cases and explicitly reports the current unit-slope retiming limitation. See
+[the sync evidence](../../docs/issue6-retimed-cadence-evidence.md) for the opt-in
+GUI diagnostic that must fail under current policy.

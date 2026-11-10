@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package sync
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// FrameAlignment is an explicit assertion that two identified pictures correspond
+// and that the entire compared span has the supplied constant cadence, without
+// inserted/deleted/repeated content. FPS equality alone cannot establish this.
+// Anchors are local presentation timestamps, not absolute packet ordinals.
+// Offsets still govern the ordinary timestamp mapping when this is nil.
+type FrameAlignment struct {
+	Anchors  [2]float64
+	FPS      float64    // Same-cadence shorthand, mutually exclusive with Cadences.
+	Cadences [2]float64 // Explicit local picture rates; never inferred from metadata.
+}
+
+// LocalFPS returns the explicitly declared cadence for one source.
+func (a FrameAlignment) LocalFPS(side int) float64 {
+	if a.FPS != 0 {
+		return a.FPS
+	}
+	return a.Cadences[side]
+}
+
+// Speed is the follower clock rate with A running at speed one.
+func (a FrameAlignment) Speed() float64 { return a.LocalFPS(0) / a.LocalFPS(1) }
+
+// Validate rejects grids inconsistent with the declaration. Millisecond mux
+// quantization is allowed, but a missing timestamp, VFR excursion or accumulated
+// drift is not. This checks timing only; it cannot detect a same-duration edit.
+func (a FrameAlignment) Validate(s [2]Source) error {
+	if a.FPS != 0 && a.Cadences != [2]float64{} {
+		return fmt.Errorf("aligned-fps and per-source cadences are mutually exclusive")
+	}
+	for i := range s {
+		fps := a.LocalFPS(i)
+		if !Finite(fps) || fps <= 0 || 1/fps <= .0044 {
+			return fmt.Errorf("invalid aligned cadence")
+		}
+	}
+	if !Finite(a.Speed()) || a.Speed() < .01 || a.Speed() > 100 {
+		return fmt.Errorf("aligned clock ratio must be between 0.01 and 100")
+	}
+	for i, src := range s {
+		fps := a.LocalFPS(i)
+		if src.IncompleteTiming {
+			return fmt.Errorf("source %d packet timing is incomplete or duplicated", i)
+		}
+		if !Finite(a.Anchors[i]) {
+			return fmt.Errorf("invalid alignment anchor")
+		}
+		// Unknown container FPS is not an error here: before the packet index
+		// arrives the declared cadence drives the mapping, and once a complete
+		// grid exists the per-frame check below confirms it.
+		if src.FPS > 0 && math.Abs(src.FPS-fps)/fps > .00001 {
+			return fmt.Errorf("source %d cadence differs from declared alignment", i)
+		}
+		if len(src.Frames) == 0 {
+			continue
+		}
+		origin := src.Frames[0].Start
+		for n, f := range src.Frames {
+			if !Finite(f.Start) || !Finite(f.End) {
+				return fmt.Errorf("source %d has invalid frame interval at %d", i, n)
+			}
+			if math.Abs(f.Start-origin-float64(n)/fps) > .0011 {
+				return fmt.Errorf("source %d has nonuniform cadence at frame %d: start %.6f, expected %.6f at declared %.6f fps (grid error over 1.1 ms; a rounded rate such as 23.976 drifts, use 24000/1001)", i, n, f.Start, origin+float64(n)/fps, fps)
+			}
+		}
+		n := int(math.Round((a.Anchors[i] - origin) * fps))
+		if n < 0 || n >= len(src.Frames) || math.Abs(src.Frames[n].Start-a.Anchors[i]) > .0011 {
+			return fmt.Errorf("source %d anchor is not a covered frame start", i)
+		}
+	}
+	return nil
+}
+
+func (a FrameAlignment) ordinal(s Source, p float64, side int) int {
+	fps := a.LocalFPS(side)
+	origin := s.Start
+	if len(s.Frames) > 0 {
+		origin = s.Frames[0].Start
+	}
+	return int(math.Round((p - origin) * fps))
+}
+
+// Target advances relative to the two explicit anchors. It never assumes that
+// the first pictures in the files depict the same content. Validate must succeed
+// before use and again when optional packet metadata becomes available.
+func (a FrameAlignment) Target(s [2]Source, reference float64) (float64, bool) {
+	if !Finite(reference) {
+		return s[1].Start, false
+	}
+	n := a.ordinal(s[0], reference, 0) - a.ordinal(s[0], a.Anchors[0], 0) + a.ordinal(s[1], a.Anchors[1], 1)
+	if len(s[1].Frames) > 0 {
+		return s[1].Frames[max(0, min(n, len(s[1].Frames)-1))].Start, n >= 0 && n < len(s[1].Frames)
+	}
+	fps := a.LocalFPS(1)
+	p := s[1].Start + float64(n)/fps
+	last := s[1].Start + math.Max(0, math.Ceil((s[1].End-s[1].Start)*fps-1e-7)-1)/fps
+	return math.Max(s[1].Start, math.Min(last, p)), n >= 0 && p < s[1].End
+}
+
+func (a FrameAlignment) Matches(s [2]Source, reference, shown float64) (bool, bool) {
+	target, valid := a.Target(s, reference)
+	return Finite(shown) && a.ordinal(s[1], target, 1) == a.ordinal(s[1], shown, 1), valid
+}
+
+// ParseRate parses a picture rate as a decimal or N/D. Common rounded NTSC
+// decimals are mapped to their exact rational rates, since the rounded values
+// drift by milliseconds over a feature-length grid.
+func ParseRate(text string) (float64, error) {
+	if text == "" {
+		return 0, nil
+	}
+	var v float64
+	if n, d, ok := strings.Cut(text, "/"); ok {
+		num, e1 := strconv.ParseFloat(n, 64)
+		den, e2 := strconv.ParseFloat(d, 64)
+		if e1 != nil || e2 != nil || den == 0 {
+			return 0, fmt.Errorf("invalid rate %q: want a decimal or N/D", text)
+		}
+		v = num / den
+	} else {
+		var err error
+		if v, err = strconv.ParseFloat(text, 64); err != nil {
+			return 0, fmt.Errorf("invalid rate %q: want a decimal or N/D", text)
+		}
+		for _, alias := range [][2]float64{{23.976, 24000. / 1001}, {29.97, 30000. / 1001}, {59.94, 60000. / 1001}, {47.952, 48000. / 1001}, {119.88, 120000. / 1001}} {
+			if v == alias[0] {
+				v = alias[1]
+			}
+		}
+	}
+	if !Finite(v) || v <= 0 {
+		return 0, fmt.Errorf("invalid rate %q: must be positive and finite", text)
+	}
+	return v, nil
+}
+
+// rateFlag adapts ParseRate to flag.Value.
+type rateFlag struct{ v *float64 }
+
+// RateFlag returns a flag.Value that stores a parsed rate in v.
+func RateFlag(v *float64) *rateFlag { return &rateFlag{v} }
+func (r *rateFlag) String() string {
+	if r == nil || r.v == nil || *r.v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(*r.v, 'g', -1, 64)
+}
+func (r *rateFlag) Set(text string) error {
+	v, err := ParseRate(text)
+	if err != nil {
+		return err
+	}
+	*r.v = v
+	return nil
+}

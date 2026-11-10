@@ -1,0 +1,215 @@
+# Building the wipe prototype
+
+The native renderer is opt-in (`mpvgl` plus cgo). The ordinary CLI and the
+wipe command's diagnostic stub build without native libraries; `make check`
+checks these portable paths, including a Windows stub. A stub executable is
+**not** a Windows rendering build. `make wipe` builds the real Linux renderer.
+No new Go modules are used. System mpv, GLFW and OpenGL remain runtime dependencies;
+redistribution must include applicable GPL notices and sources.
+
+## Linux
+
+Install Go matching go.mod, a C compiler, pkg-config, FFmpeg (ffmpeg and ffprobe),
+libmpv development headers, GLFW development headers and OpenGL development headers.
+For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
+libgl-dev pkg-config ffmpeg build-essential`.
+
+```sh
+make check
+make wipe
+bin/frankenmux-wipe --diag
+bin/frankenmux-wipe 'source A.mkv' 'source B.mkv'
+```
+
+GLFW selects its installed platform backend. The app prints the selected backend.
+It requires OpenGL 3.3. Both cores render into equal-sized RGBA8 FBOs in one GL
+context. mpv preserves aspect ratio with letterboxing. The compositor copies
+nearest texels without adding color conversion. This is an SDR comparison target;
+HDR sources carry a persistent brightness warning. No native HDR output is claimed.
+The window is resizable and maximizable. F toggles fullscreen and restores the
+previous window placement. The compositor fits its fixed-resolution comparison
+canvas into the framebuffer with black letterboxing; resize never stretches it.
+
+Space pauses/resumes; left/right seek A five seconds, and Shift-left/right seek B.
+0 returns home and 1–9 jump to 10–90% of reference A duration (unavailable
+duration leaves position unchanged); q or Escape quits. Comma/period step A
+backward/forward; Shift-comma/period step B. A forward tap steps once; holding
+past 180 ms plays the selected side until release. The side is captured at press;
+release or focus loss stops the hold. Backward holds retain repeated stepping.
+Independent controls pause normal comparison and show ALIGNING (UNVALIDATED).
+Space resumes comparison using the selected pair as the new alignment.
+Drag with the left mouse button to move the vertical split. D prints all effective
+mpv options for both cores to stdout; `--debug` also prints them at startup.
+The title shows playing/paused, both PTS, HDR and playback-health warnings.
+Status properties arrive through typed mpv observations; the title updates at
+most four times per second. The compositor retains unchanged frames, redrawing
+for video, split, geometry and expose changes.
+Both cores are muted and retain their audio clocks. Paused seek/step reads the
+reference's reported double-precision PTS after playback restart, exact-seeks B,
+and verifies its reported PTS, retrying up to three times. Timeline mapping is
+currently identity time (no edit/cut offsets). Playback renders each core's update
+with mpv target-time blocking; it does not wait at a boolean paired-update barrier.
+A persistent PTS mismatch triggers a bounded clock-hold transaction. After a
+25 ms filter, both cores pause, pump their queued frames, then exact-seek to the
+stationary reference PTS. Target-time render blocking is disabled only during
+this paused hold, so queued frames cannot consume another playback interval.
+Seeking both cores resets their audio clocks to the
+same origin. Both playback-restart events and new rendered frames are required
+before releasing the clocks. Command replies alone do not establish settlement.
+Each transaction has a 500 ms deadline, two-second backoff, and an unresolved
+episode is capped at one paired transaction (two seeks); 500 ms of matching frames rearms the cap.
+User pause/seek/step cancels the policy and suppresses callback-driven repairs
+throughout the control operation. Paused controls retain their existing landing
+verification. Repair briefly holds the reference as well as the follower.
+The loop polls every 1 ms; mpv target-time blocking
+provides presentation pacing. Independent frame dropping is disabled on every platform.
+GLFW dispatch stays on the process startup thread. A separate pinned render owner
+services both render contexts, including during a modal resize loop, while a
+control owner handles synchronous mpv commands and properties. Size and refresh
+callbacks request redraw without taking ownership of the GL context.
+On Windows, steady playback (not paused, controlling, aligning or held) keeps a
+panel update pending until its mpv target time is within 1 ms, so the shared
+owner is not parked in target-time waits; controls and repairs render queued
+frames immediately as before, and settle waits for any deferred frame. Windows
+`present` also re-snapshots a core whose render serial advanced after its
+snapshot instead of skipping that present. A Windows pause from playback waits
+for 100 ms without new frames, then exact-follows B if the covered pair differs.
+Linux keeps the original blocking draw, strict skip and pause settlement.
+
+Playback, seek and step are available when both first frames show. An optional
+packet PTS worker (`ffprobe -show_packets`, no full-file decode) starts after the
+first presentation and never gates ordinary controls. Packet timestamps are
+sorted into presentation order. A cursor anchored to verified paused PTS tracks
+new render frames (excluding redraw/repeat requests) and reported VO drops;
+seek restart rebases it. Until metadata is ready, repair uses sampled mpv PTS.
+The cursor avoids mistaking asynchronously advanced clock properties for FBO
+identity. Measurement still verifies actual embedded frame codes independently.
+Source color signaling comes from mpv at runtime.
+Startup milestones include `interactive`, measured from entry to render.Run.
+Two consecutive two-second windows below 80% of expected presentation rate (or
+with at least two drops) latch a playback headroom warning until pause/seek.
+User mpv configuration is disabled.
+There is no edit/cut alignment UI in this prototype. Timeline coverage errors are
+reported as missing matches. Paths pass as individual arguments without shell parsing.
+
+## Windows (MSYS2 UCRT64)
+
+Use **MSYS2 UCRT64**, not the MSYS or MINGW64 shell. Install Go matching go.mod
+and make sure the UCRT64 compiler and DLL directory precede other toolchains in PATH.
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-ffmpeg
+CGO_ENABLED=1 go build -tags mpvgl -o bin/frankenmux-wipe.exe ./cmd/frankenmux-wipe
+bin/frankenmux-wipe.exe --diag
+bin/frankenmux-wipe.exe 'C:\Media\source A.mkv' '\\server\share\source B.mkv'
+```
+
+Keep the UCRT64 DLLs discoverable through PATH. The Windows GL entry points are
+resolved through GLFW. See [Windows runtime evidence](runtime-windows.md) for
+native build results and remaining owner checks.
+
+For an Optimus high-performance driver hint, build a separate executable:
+`go build -tags "mpvgl optimus" -o bin/frankenmux-wipe-nvidia.exe ./cmd/frankenmux-wipe`.
+The optional `optimus` tag exports `NvOptimusEnablement` and
+`AmdPowerXpressRequestHighPerformance` on Windows. Omit it for the default adapter.
+This is a startup driver hint, not a runtime flag; Windows per-app preferences
+can override it. Check the printed GL renderer rather than assuming selection.
+On Windows, CPU uses GetProcessTimes and peak RSS uses peak working set;
+neither includes GPU allocations. Set TEMP, TMP, GOCACHE, GOPATH and GOMODCACHE
+to a scratch drive before building/testing when system-drive space is limited.
+
+Laptop checklist: record GPU, driver, mpv/FFmpeg versions and selected backend;
+open paths containing spaces and Unicode and a drive-letter/UNC pair; run visibly
+for at least 60 seconds, pause/resume, seek, step both directions, drag the split;
+confirm aspect ratios and the HDR warning. Run both measurement variants below,
+record drops, CPU/GPU time and memory. Compare color against standalone mpv with
+the same options and obtain owner verification of color and wipe.
+
+## Measurement
+
+```sh
+bin/frankenmux-wipe --measure --fixture 1080 --auto-exit 60
+bin/frankenmux-wipe --measure --fixture 4k10 --auto-exit 60
+```
+
+Use `--scratch DIR` to retain and reuse the generated fixtures in an explicit
+scratch directory; omit it for automatic cleanup. Never point it at an owner
+media directory. The report includes rendered-frame counts and final identities
+so matching samples cannot conceal a stalled pair.
+
+Each run generates disposable `internal/testmedia` fixtures in an OS scratch
+directory and removes them on exit. No owner media is used. Each pair opens the
+same fixture twice: 24 fps, 70 seconds, with PCM audio. The `visual_sync` variant is 1080p with alternating colors from internal/testmedia.
+The second variant is
+3840×2160 HEVC 10-bit with HDR10 metadata. The first is 1920×1080 H.264. The 4K fixture uses real PQ conversion.
+Window dimensions default to 1280×720 independently of source-sized measurement
+FBOs. Use `--visible --width 2560 --height 1440`, `--fullscreen`, or
+`--resize-stress` (a window resize every two seconds). Reports include repair
+transaction and resize counts, per-episode repair counts, and completed-episode
+median/p95/max durations (p95 uses nearest rank). `--repair-stress` explicitly injects a single 250 ms follower
+offset after three seconds to exercise recovery independently of resize timing.
+Ordinary launch FBOs remain a fixed 1280×720 comparison canvas.
+
+The harness reads the two frame-code row centers from both FBOs and decodes the embedded frame identities. Seek,
+reference forward/back step, playback and final pause are reported separately.
+Identity expectations use the **rendered reference identity's sorted packet PTS**, not
+an assumed FPS or a possibly newer mpv clock property. Clock offset (time-pos),
+interval gap and invalid IDs are separate metrics; touching half-open intervals
+have zero numeric gap and can still have different identities. Invalid IDs must
+never be treated as successful matches.
+
+GPU time covers the compositor only, synchronously queried. Render-loop wall time
+includes readback and presentation; process CPU excludes fixture generation/probing.
+Peak RSS covers the application including probing. Go heap is not native/GPU memory.
+Row readback and synchronous timer queries perturb performance. This is a correctness
+harness, not a throughput benchmark or measurement of physical scanout. Native
+mpv rendering GPU time and GPU allocation are not measured. Frame-drop-count is
+reported per core. The spike's 60-second sync budget must be evaluated from exact
+counts; adjacent-frame zero gaps alone do not prove sync. Differing-rate, offset,
+cut, VFR, and long-duration drift coverage remain additional validation work.
+
+## Fullscreen profiling
+
+`--profile` prints aggregate presentation counts, native render/swap wall times,
+synchronous property-read counts and process CPU on exit. It adds no per-frame
+logging or readback; native timers are off without this flag. Use ordinary
+synthetic paths to measure the normal rendering path:
+
+```sh
+bin/frankenmux-wipe --profile --fullscreen-stress --auto-exit 12 'fixture.mkv' 'fixture.mkv'
+bin/frankenmux-wipe --profile --fullscreen-stress --start-paused --auto-exit 12 'fixture.mkv' 'fixture.mkv'
+```
+
+`--fullscreen-stress` toggles every three seconds and ignores keyboard input
+except Escape. `--start-paused` preserves the initial paused state with
+`--auto-exit`; ordinary launches without an exit duration already start paused.
+For an independent frame-code correctness check, combine `--measure --visible
+--fixture visual_sync --fullscreen-stress --auto-exit 60`. Measurement readback
+and GPU queries perturb timing, so those CPU figures are not normal-path profiles.
+
+The wipe prototype accepts `--offset-a` / `--offset-b`: seconds of shared content
+at each file's local PTS zero (e.g. `--offset-a=.5` for a 12-frame cut at 24 fps).
+Offsets are supplied alignment, not automatically detected cuts. `--measure`
+can take two generated fixture paths; `--identity-a` / `--identity-b` specify
+the first encoded frame ID when testing trimmed testmedia fixtures. Interactive
+canvases use the larger display-size source (including SAR), capped at 3840×2160.
+
+## Decoder experiments and profiling
+
+Software decode remains the baseline (default or explicit `--hwdec=no`).
+`--hwdec=auto` opts into mpv hardware selection with software fallback.
+Per-core `decoder` log lines report actual `hwdec-current`, codec, decoder
+description and pixel format; `unavailable` during initialization is explicit.
+Observations plus one-second asynchronous refresh track changes. Requested auto
+alone is not hardware evidence.
+
+`--profile --auto-exit=10 A B` profiles ordinary playback without readbacks.
+Use `--measure` separately for embedded synthetic identities; its pixel readbacks
+perturb performance. GPU copy/composition query results resolve asynchronously;
+pending/skipped samples are reported. Go allocations exclude C/driver allocations;
+texture bytes are the application's known RGBA8 storage, not total GPU usage.
+See [threading gates](issue6-threading-plan.md) and
+[hardware results and known failing gates](issue6-hardware-evidence.md).
+The new desktop tests opt in with `FRANKENMUX_GUI_DECODER=1` (TestDecoderPaths)
+or `FRANKENMUX_GUI_COLOR=1` (TestDecoderColor). Equality failures are retained,
+not a license to change the default decoder.

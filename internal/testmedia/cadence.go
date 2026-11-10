@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package testmedia
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+)
+
+// CadenceVariant preserves the input's burned-in picture codes. Retimed changes
+// only presentation cadence (one output per input); resampled keeps wall time
+// and duplicates/drops pictures. It writes only to the supplied fixture dir.
+func CadenceVariant(ctx context.Context, input, dir string, retimed bool) (string, error) {
+	filter := "fps=25:round=up"
+	name := "resampled.mkv"
+	if retimed {
+		filter = "settb=1/25000,setpts=N*1000,fps=25"
+		name = "retimed.mkv"
+	}
+	output := filepath.Join(dir, name)
+	args := []string{"-v", "error", "-y", "-i", input, "-vf", filter, "-fps_mode", "passthrough", "-enc_time_base", "1:25", "-c:v", "ffv1", "-threads", "1", output}
+	if retimed {
+		args = append(args[:len(args)-1], "-af", "atempo=1.0427083333333333", "-c:a", "pcm_s16le", output)
+	}
+	if out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("cadence fixture: %w: %s", err, out)
+	}
+	return output, nil
+}

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <mpv/client.h>
+#include <mpv/render_gl.h>
+typedef struct {
+  unsigned tex, fbo, front_tex;
+  unsigned long front_revision;
+  unsigned long revision;
+  int w, h, pending, new_frame, unpaced;
+  int defer_paced; // Windows only: steady playback may defer target-time waits
+  int deferred;    // Windows only: a presentable frame is being held back
+  mpv_handle *mpv;
+  mpv_render_context *render;
+} panel;
+int window_open(int, int, int);
+void window_close(void);
+int input(void);
+int poll_events(void);
+float split(void);
+void title(const char *);
+void fullscreen(void);
+void dump_options(mpv_handle *, int);
+const char *platform(void);
+const char *library_path(void);
+int panel_open(panel *, int, int);
+void panel_close(panel *);
+int panel_draw(panel *);
+int panel_ready(panel *);
+void panel_read(panel *, unsigned char *);
+void composite(panel *, panel *);
+void status_readout(const char *);
+double process_cpu(void);
+long peak_memory_kib(void);
+
+void enable_refresh(void);
+void resize_window(int, int);
+
+void set_measurement(int);
+
+void profile_reset(void);
+void profile_report(void);
+
+void panel_commit(panel *);
+
+int composed_identity(int);
+
+void measurement_key(int key, int action, int mods);
+
+void measurement_physical_key(int key, int action, int mods);
+const char *measurement_input_state(void);
+
+void context_attach(void);
+void context_detach(void);
+void graphics_close(void);
+void dispatch_report(void);
+
+typedef struct { unsigned long generation; int down, side; double elapsed, release_age; unsigned long dispatched; } forward_state;
+forward_state forward_read(void);
+void measurement_focus(int focused);
+
+void set_test_input(int);
+
+int forward_play(mpv_handle *, unsigned long);
+void forward_detach(void);
+
+int forward_take_error(void);
+
+void bind_startup_thread(void);
+int on_startup_thread(void);

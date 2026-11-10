@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "input_queue.h"
+#include <assert.h>
+int main(void) {
+  assert(repeatable_key(44) && repeatable_key(46));
+  assert(repeatable_key(262) && repeatable_key(263));
+  assert(!repeatable_key(32) && !repeatable_key(70));
+  // A shift tap has ended before dispatch; queued events preserve press mods.
+  enqueue_key(44, 1); enqueue_key(46, 0); enqueue_key(263, 3);
+  enqueue_key(262, 2); enqueue_key(60, 0);
+  assert(dequeue_key() == (44 | 0x10000));
+  assert(dequeue_key() == 46);
+  assert(dequeue_key() == (263 | 0x10000));
+  assert(dequeue_key() == 262); assert(dequeue_key() == 60);
+  assert(dequeue_key() == 0);
+  for (int i=0; i<1000; i++) { enqueue_key(46, i%2); assert(dequeue_key() == (46 | ((i%2)<<16))); }
+  // Bursts queue all press modifiers before any control is dispatched. Repeat
+  // across ring wrap; unlike the single-event loop this exercises backlog.
+  for (int burst=0; burst<12; burst++) {
+    const int keys[] = {44, 46, 263, 262};
+    for (int i=0; i<200; i++) enqueue_key(keys[i%4], (i%2) | 2);
+    for (int i=0; i<200; i++)
+      assert(dequeue_key() == (keys[i%4] | ((i%2)<<16)));
+    assert(dequeue_key() == 0);
+  }
+  // Capacity is 255; newest overflow events are dropped without corruption.
+  for (int round=0;round<4;round++) {
+    for (int i=0;i<1024;i++) enqueue_key(44+i%3,i%2);
+    for (int i=0;i<255;i++) assert(dequeue_key()==((44+i%3)|((i%2)<<16)));
+    assert(dequeue_key()==0);
+  }
+  return 0;
+}
