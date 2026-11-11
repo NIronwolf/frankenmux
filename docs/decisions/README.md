@@ -6,3 +6,4 @@ the owner moves a status to Accepted.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-license.md) | GPL-3.0-or-later; bundle mpv/FFmpeg on Windows; DCO | Accepted |
+| [0002](0002-gui-rendering-architecture.md) | Two libmpv cores in one GLFW/GL context; SDR-only comparison; ImGui provisional | Accepted |
