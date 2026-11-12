@@ -3,6 +3,7 @@ package render
 
 import (
 	"math"
+	"sort"
 
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 )
@@ -15,6 +16,56 @@ func jumpTarget(digit int, duration float64) (float64, bool) {
 		return 0, false
 	}
 	return duration * (float64(digit) / 10), true
+}
+
+// Chapter landings are frame-quantized, so a picture just before a chapter's
+// nominal start still counts as that chapter. Going back more than the threshold
+// into a chapter returns to its start first, as mpv does.
+const (
+	chapterLandingTolerance = .25
+	chapterBackThreshold    = 5.0
+)
+
+// chapterTarget returns the reference-local start of the next or previous
+// chapter from pos. Before the first chapter, previous goes home.
+func chapterTarget(starts []float64, pos float64, next bool) (float64, bool) {
+	if !timeline.Finite(pos) {
+		return 0, false
+	}
+	var s []float64
+	for _, v := range starts {
+		if timeline.Finite(v) {
+			s = append(s, v)
+		}
+	}
+	if len(s) == 0 {
+		return 0, false
+	}
+	sort.Float64s(s)
+	if next {
+		for _, v := range s {
+			if v > pos+chapterLandingTolerance {
+				return v, true
+			}
+		}
+		return 0, false
+	}
+	current := -1
+	for i, v := range s {
+		if v <= pos+chapterLandingTolerance {
+			current = i
+		}
+	}
+	switch {
+	case current < 0:
+		return 0, true
+	case pos-s[current] > chapterBackThreshold:
+		return s[current], true
+	case current > 0:
+		return s[current-1], true
+	default:
+		return 0, true
+	}
 }
 
 // repairTargets starts from a paused observation, not an arbitrary seek request.

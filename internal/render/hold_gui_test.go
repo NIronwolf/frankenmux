@@ -10,6 +10,8 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
 	"math"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -63,7 +65,33 @@ func TestForwardHold(t *testing.T) {
 				return e
 			}
 
-			// The same forward tap pauses a previously shared-playing pair for alignment.
+			// A Shift-tap during shared playback steps B once and keeps playing,
+			// adopting the stepped pair as the new alignment.
+			if e := dispatch(32, 0); e != nil {
+				return e
+			}
+			if e := drive(50 * time.Millisecond); e != nil {
+				return e
+			}
+			offset := cs[1].offset
+			injectKey(46, 1, 1)
+			injectKey(46, 0, 0)
+			k, s = takeKey()
+			if e := dispatch(k, s); e != nil {
+				return e
+			}
+			if e := drive(150 * time.Millisecond); e != nil {
+				return e
+			}
+			if cs[0].get("pause") != "no" || cs[1].get("pause") != "no" {
+				return fmt.Errorf("playing tap did not keep playing")
+			}
+			// The fixture is 24 fps: B one picture later means B's offset falls by 1/24 s.
+			if d := cs[1].offset - offset; math.Abs(d+1.0/24) > .002 {
+				return fmt.Errorf("playing tap did not step B once: offset moved %.6f s", d)
+			}
+			// A hold that starts during playback still plays only the selected side
+			// and stays paused after release.
 			if e := dispatch(32, 0); e != nil {
 				return e
 			}
@@ -71,13 +99,22 @@ func TestForwardHold(t *testing.T) {
 				return e
 			}
 			injectKey(46, 1, 1)
-			injectKey(46, 0, 0)
 			k, s = takeKey()
 			if e := dispatch(k, s); e != nil {
 				return e
 			}
+			if e := drive(300 * time.Millisecond); e != nil {
+				return e
+			}
+			if cs[1].get("pause") != "no" || cs[0].get("pause") != "yes" {
+				return fmt.Errorf("playing hold played wrong side")
+			}
+			injectKey(46, 0, 0)
+			if e := drive(200 * time.Millisecond); e != nil {
+				return e
+			}
 			if cs[0].get("pause") != "yes" || cs[1].get("pause") != "yes" {
-				return fmt.Errorf("playing tap failed to enter paused alignment")
+				return fmt.Errorf("playing hold resumed after release")
 			}
 			// Two short taps before any dispatch must each survive release.
 			before := cs[0].id
@@ -289,6 +326,78 @@ func TestObservedRate(t *testing.T) {
 	holdInject = true
 	defer func() { controlExercise = nil; holdInject = false }()
 	if err := Run(Options{Paths: [2]string{path, path}, Width: 640, Height: 360, CanvasWidth: 160, CanvasHeight: 80}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChapterKeys(t *testing.T) {
+	if os.Getenv("FRANKENMUX_GUI_HOLD") != "1" {
+		t.Skip("requires desktop")
+	}
+	dir := t.TempDir()
+	plain, err := testmedia.Generate(context.Background(), testmedia.Spec{Width: 320, Height: 180, FPSNum: 24, FPSDen: 1, Frames: 240, AudioTracks: 1}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(dir, "chapters.txt")
+	chapters := ";FFMETADATA1\n"
+	for _, c := range [][2]int{{0, 1500}, {1500, 3000}, {3000, 10000}} {
+		chapters += fmt.Sprintf("[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\n", c[0], c[1])
+	}
+	if err := os.WriteFile(meta, []byte(chapters), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "chapters.mkv")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-y", "-i", plain, "-i", meta, "-map", "0", "-map_chapters", "1", "-c", "copy", path).CombinedOutput(); err != nil {
+		t.Fatalf("chapter mux: %v %s", err, out)
+	}
+	controlExercise = func(cs *[2]core, dispatch func(int, int) error, service func() error, present func()) error {
+		check := func(step string, want float64) error {
+			a, b := cs[0].pts(), cs[1].pts()
+			if math.Abs(a-want) > 1.0/24+1e-3 || math.Abs(b-a) > 1.0/48 {
+				return fmt.Errorf("%s: A=%.3f B=%.3f want %.3f", step, a, b, want)
+			}
+			return nil
+		}
+		for _, c := range []struct {
+			key  int
+			want float64
+			name string
+		}{
+			{267, 1.5, "next from start"},
+			{267, 3, "next"},
+			{267, 3, "next after last chapter is a no-op"},
+			{57, 9, "digit 9"},
+			{266, 3, "previous more than 5 s in returns to chapter start"},
+			{266, 1.5, "previous at chapter start"},
+			{266, 0, "previous to first chapter"},
+		} {
+			if err := dispatch(c.key, 0); err != nil {
+				return err
+			}
+			present()
+			if err := check(c.name, c.want); err != nil {
+				return err
+			}
+		}
+		// During playback the chapter seek keeps playing.
+		if err := dispatch(32, 0); err != nil {
+			return err
+		}
+		if err := dispatch(267, 0); err != nil {
+			return err
+		}
+		if cs[0].get("pause") != "no" || cs[1].get("pause") != "no" {
+			return fmt.Errorf("chapter seek stopped playback")
+		}
+		if a := cs[0].pts(); a < 1.5-1e-3 || a > 2.5 {
+			return fmt.Errorf("playing chapter seek landed at %.3f", a)
+		}
+		return nil
+	}
+	holdInject = true
+	defer func() { controlExercise = nil; holdInject = false }()
+	if err := Run(Options{Paths: [2]string{path, path}, StartPaused: true, Width: 640, Height: 360, CanvasWidth: 320, CanvasHeight: 180}); err != nil {
 		t.Fatal(err)
 	}
 }

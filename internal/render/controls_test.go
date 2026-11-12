@@ -106,3 +106,36 @@ func TestRateStatus(t *testing.T) {
 		t.Fatal("rate precision")
 	}
 }
+
+func TestChapterTarget(t *testing.T) {
+	starts := []float64{120, 0, 60, math.NaN()}
+	for _, c := range []struct {
+		pos  float64
+		next bool
+		want float64
+		ok   bool
+	}{
+		{0, true, 60, true},
+		{30, true, 60, true},
+		{59.9, true, 120, true}, // landed one picture early on chapter 2
+		{60, true, 120, true},
+		{130, true, 0, false},   // no chapter after the last
+		{90, false, 60, true},   // more than 5 s in: back to this chapter's start
+		{62, false, 0, true},    // within 5 s: previous chapter
+		{59.95, false, 0, true}, // early landing counts as chapter 2
+		{3, false, 0, true},
+		{124, false, 60, true},
+		{math.NaN(), true, 0, false},
+	} {
+		got, ok := chapterTarget(starts, c.pos, c.next)
+		if got != c.want || ok != c.ok {
+			t.Errorf("pos=%g next=%t: got %g,%t want %g,%t", c.pos, c.next, got, ok, c.want, c.ok)
+		}
+	}
+	if _, ok := chapterTarget(nil, 10, true); ok {
+		t.Error("accepted missing chapters")
+	}
+	if got, ok := chapterTarget([]float64{10, 20}, 5, false); !ok || got != 0 {
+		t.Errorf("before first chapter: got %g,%t", got, ok)
+	}
+}

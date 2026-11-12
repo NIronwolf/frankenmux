@@ -539,6 +539,10 @@ func run(o Options, startupOnly bool) error {
 	var holdGeneration C.ulong
 	holdSide := -1
 	holdSeen := false
+	// A forward tap dispatched during playback steps the selected side, then
+	// resumes once every press is released without becoming a hold.
+	tapResume := false
+	var pause func(bool) error
 	var holdService func() error
 	holdService = func() error {
 		var intent C.forward_state
@@ -583,6 +587,16 @@ func run(o Options, startupOnly bool) error {
 			if accepted == 0 {
 				holdSide = side
 				cs[side].playing = true
+				tapResume = false
+			}
+		}
+		if tapResume && !controlling && holdSide < 0 && intent.down == 0 && intent.dispatched == intent.generation {
+			// Resume adopts the stepped pair as the new alignment, as Space does.
+			tapResume = false
+			paused = false
+			if e := pause(false); e != nil {
+				// Same treatment as a failed Space resume: warn, do not quit.
+				fmt.Printf("control warning: %v\n", e)
 			}
 		}
 		return nil
@@ -850,7 +864,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		return nil
 	}
-	pause := func(v bool) error {
+	pause = func(v bool) error {
 		wasControlling := controlling
 		controlling = true
 		defer func() { controlling = wasControlling }()
@@ -1026,6 +1040,26 @@ func run(o Options, startupOnly bool) error {
 		}
 		c.rebase(math.Min(last, selection.ObservedStart(c.pts())))
 		return nil
+	}
+	// Chapter keys move the reference to a chapter of A; B follows the current
+	// mapping through the ordinary seek.
+	chapter := func(next bool) error {
+		n, err := strconv.Atoi(cs[0].get("chapters"))
+		if err != nil || n <= 0 {
+			fmt.Println("control warning: reference has no chapters")
+			return nil
+		}
+		starts := make([]float64, 0, n)
+		for i := 0; i < n; i++ {
+			if v, err := strconv.ParseFloat(cs[0].get(fmt.Sprintf("chapter-list/%d/time", i)), 64); err == nil {
+				starts = append(starts, v)
+			}
+		}
+		target, ok := chapterTarget(starts, cs[0].pts(), next)
+		if !ok {
+			return nil
+		}
+		return seek(target)
 	}
 	wantRef := -1
 	var samples, invalid, mismatch, positiveGap, missing int
@@ -1399,6 +1433,9 @@ func run(o Options, startupOnly bool) error {
 	}
 	dispatchControl := func(key, side int) error {
 		var e error
+		if key != 0 && key != 46 {
+			tapResume = false
+		}
 		switch key {
 		case 32:
 			paused = !paused
@@ -1411,7 +1448,22 @@ func run(o Options, startupOnly bool) error {
 				fmt.Println("control warning: reference duration unavailable")
 			}
 		case 262, 263, 46, 44:
-			e = manual(side, key == 263 || key == 44, key == 46 || key == 44)
+			resume := key == 46 && (!paused || tapResume)
+			if key == 46 && !paused && !aligning {
+				// Pausing from playback can land the pair a picture apart. Restore
+				// the current relation first so the tap nudges it by exactly one.
+				paused = true
+				e = pause(true)
+				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); e == nil && valid && !matched {
+					e = follow()
+				}
+			}
+			if e == nil {
+				e = manual(side, key == 263 || key == 44, key == 46 || key == 44)
+			}
+			tapResume = resume && e == nil
+		case 266, 267:
+			e = chapter(key == 267)
 		case 68:
 			dumpOptions()
 		case 70:
@@ -1699,7 +1751,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented

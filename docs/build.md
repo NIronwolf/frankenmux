@@ -32,9 +32,13 @@ canvas into the framebuffer with black letterboxing; resize never stretches it.
 
 Space pauses/resumes; left/right seek A five seconds, and Shift-left/right seek B.
 0 returns home and 1–9 jump to 10–90% of reference A duration (unavailable
-duration leaves position unchanged); q or Escape quits. Comma/period step A
-backward/forward; Shift-comma/period step B. A forward tap steps once; holding
-past 180 ms plays the selected side until release. The side is captured at press;
+duration leaves position unchanged); q or Escape quits. PgUp/PgDn seek A to the
+previous/next chapter and B follows the current mapping; PgUp more than 5 s into
+a chapter returns to that chapter's start first. Comma/period step A
+backward/forward; Shift-comma/period step B. A forward tap steps once. Tapped
+during playback, it steps the selected side once and playback resumes on release,
+keeping the stepped pair as the new alignment. Holding past 180 ms plays only the
+selected side until release, then stays paused. The side is captured at press;
 release or focus loss stops the hold. Backward holds retain repeated stepping.
 Independent controls pause normal comparison and show ALIGNING (UNVALIDATED).
 Space resumes comparison using the selected pair as the new alignment.
