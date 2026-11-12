@@ -1516,8 +1516,11 @@ func run(o Options, startupOnly bool) error {
 				return e
 			}
 			present()
-			if cs[event.side].id != before+event.delta || cs[1-event.side].id != fixed || int(composedIdentity(C.int(event.side))) != before+event.delta || int(composedIdentity(C.int(1-event.side))) != fixed {
-				return fmt.Errorf("hotkey image dispatch mismatch: event=%d key=%d side=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d %s", n, key, side, before+event.delta, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), mainString(func() *C.char { return C.measurement_input_state() }))
+			// A side parked on its first or last picture cannot step past it
+			// (a follower shorter than the seek position).
+			want := stepLanding(before, event.delta, o.IdentityOrigins[event.side], len(truth[event.side].Timeline))
+			if cs[event.side].id != want || cs[1-event.side].id != fixed || int(composedIdentity(C.int(event.side))) != want || int(composedIdentity(C.int(1-event.side))) != fixed {
+				return fmt.Errorf("hotkey image dispatch mismatch: event=%d key=%d side=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d %s", n, key, side, want, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), mainString(func() *C.char { return C.measurement_input_state() }))
 			}
 		}
 		for _, event := range []struct{ key, mods, side int }{{262, 0, 0}, {263, 0, 0}, {262, 1, 1}, {263, 1, 1}} {
@@ -1694,6 +1697,14 @@ func run(o Options, startupOnly bool) error {
 		paused = false
 	}
 	// Control checks are outside the requested playback measurement duration.
+	// Only timed playback samples readbacks; controls verify every landing.
+	sampled := o.Measure && o.ReadbackEvery > 1
+	var lastReadback uint64
+	if sampled {
+		renderer.setReadbackPeriod(o.ReadbackEvery)
+		lastReadback = renderer.readbackSequence()
+		fmt.Printf("readback_period=%d\n", o.ReadbackEvery)
+	}
 	start = time.Now()
 	resizeTick := 0
 	nextTitle := time.Time{}
@@ -1806,7 +1817,13 @@ func run(o Options, startupOnly bool) error {
 		if o.Measure {
 			// Measure the identities actually bound by composition, rather
 			// than transient decoder FBOs that have not been published.
-			sampleComposed()
+			// Sampled runs score only presents that were actually read back.
+			if !sampled {
+				sampleComposed()
+			} else if n := renderer.readbackSequence(); n != lastReadback {
+				lastReadback = n
+				sampleComposed()
+			}
 		}
 		wall += time.Since(t).Seconds() * 1000
 		// Target-time readiness supplies pacing; poll without consuming a frame budget.
@@ -1815,6 +1832,17 @@ func run(o Options, startupOnly bool) error {
 			delay = 8 * time.Millisecond
 		}
 		time.Sleep(delay)
+	}
+	if sampled {
+		// Restore per-present readback, then let both identities refresh before
+		// the stall check compares decoder and composed IDs.
+		renderer.setReadbackPeriod(1)
+		for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if e := service(); e != nil {
+				return e
+			}
+			present()
+		}
 	}
 	if o.Measure {
 		a, b := int(composedIdentity(0)), int(composedIdentity(1))
@@ -1875,8 +1903,15 @@ func run(o Options, startupOnly bool) error {
 		report("post-index-controls")
 		for side := range cs {
 			first, fixed := cs[side].id, cs[1-side].id
+			// Size the burst to the pictures that follow; short fixtures and
+			// a follower parked at EOF have fewer than 48.
+			burst := burstLength(48, len(truth[side].Timeline), first-o.IdentityOrigins[side])
+			if first < 0 || burst < 1 {
+				fmt.Printf("manual_forward_burst side=%d skipped=no_following_pictures first=%d frames=%d\n", side, first, len(truth[side].Timeline))
+				continue
+			}
 			started := time.Now()
-			for n := 1; n <= 48; n++ {
+			for n := 1; n <= burst; n++ {
 				if e := manual(side, false, true); e != nil {
 					return e
 				}
@@ -1885,7 +1920,7 @@ func run(o Options, startupOnly bool) error {
 					return fmt.Errorf("rapid forward selection failed side=%d step=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d A=%s B=%s", side, n, first+n, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
 				}
 			}
-			fmt.Printf("manual_forward_burst side=%d frames=48 elapsed_ms=%.3f fps=%.1f fixed=%d\n", side, time.Since(started).Seconds()*1000, 48/time.Since(started).Seconds(), fixed)
+			fmt.Printf("manual_forward_burst side=%d frames=%d elapsed_ms=%.3f fps=%.1f fixed=%d\n", side, burst, time.Since(started).Seconds()*1000, float64(burst)/time.Since(started).Seconds(), fixed)
 			for _, back := range []bool{true, false} {
 				want := cs[side].id + 1
 				if back {

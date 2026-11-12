@@ -134,7 +134,26 @@ the same options and obtain owner verification of color and wipe.
 ```sh
 bin/frankenmux-wipe --measure --fixture 1080 --auto-exit 60
 bin/frankenmux-wipe --measure --fixture 4k10 --auto-exit 60
+bin/frankenmux-wipe --measure --fixture mixed --auto-exit 60
+bin/frankenmux-wipe --measure --fixture retimed --auto-exit 60
 ```
+
+`mixed` pairs a 24 fps A with a 25 fps B over the same 70 s timeline. `retimed`
+pairs a 23.976 fps A with the same pictures retimed to 25 fps; it implies
+`--compare-identity` and explicit 23.976/25 cadence alignment unless alignment
+flags are given. `--compare-identity` scores pairs by the encoded frame ID
+instead of the PTS oracle, for retimed or re-encoded fixture paths; PTS-based
+clock and interval columns then describe the differing timestamps, not errors.
+
+`--readback-every N` reads identities back every Nth present during the timed
+playback phase only; controls and landings always read back. Use it where
+per-present readback starves the render owner (seen on Intel UHD 630). Scored
+playback samples are then one per readback, so sample counts are not comparable
+across values of N.
+
+The rapid-forward control burst steps up to 48 pictures, fewer when the fixture
+has fewer after the post-index seeks, and is skipped for a side parked on its
+last picture. Hotkey step expectations hold at a side's first and last picture.
 
 Use `--scratch DIR` to retain and reuse the generated fixtures in an explicit
 scratch directory; omit it for automatic cleanup. Never point it at an owner

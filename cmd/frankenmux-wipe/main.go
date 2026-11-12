@@ -29,7 +29,9 @@ func run() error {
 	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
 	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
 	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
-	flag.StringVar(&fixture, "fixture", "1080", "1080 or 4k10 synthetic pair")
+	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) or retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment)")
+	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
+	flag.IntVar(&o.ReadbackEvery, "readback-every", 1, "measurement: read back identities every N presents during timed playback (controls always read back)")
 	flag.StringVar(&scratch, "scratch", "", "retain generated measurement fixtures in this scratch directory")
 	flag.IntVar(&o.Width, "width", 1280, "window width")
 	flag.IntVar(&o.Height, "height", 720, "window height")
@@ -78,8 +80,14 @@ func run() error {
 	if o.Duration < 0 {
 		return fmt.Errorf("auto-exit must be nonnegative")
 	}
-	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" {
+	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" {
 		return fmt.Errorf("unknown fixture %q", fixture)
+	}
+	if o.ReadbackEvery < 1 {
+		return fmt.Errorf("--readback-every must be at least 1")
+	}
+	if (o.ReadbackEvery > 1 || o.IdentityCorrespondence) && !o.Measure {
+		return fmt.Errorf("--readback-every and --compare-identity require --measure")
 	}
 	if o.RepairStress && !o.Measure {
 		return fmt.Errorf("--repair-stress requires --measure")
@@ -112,6 +120,9 @@ func run() error {
 		if fixture == "visual_sync" {
 			s.VisualSync = true
 		}
+		if fixture == "retimed" {
+			s.FPSNum, s.FPSDen = 24000, 1001
+		}
 		o.CanvasWidth = s.Width
 		o.CanvasHeight = s.Height
 		fmt.Println("generating scratch fixture", fixture)
@@ -120,6 +131,25 @@ func run() error {
 			return e
 		}
 		o.Paths = [2]string{p, p}
+		switch fixture {
+		case "mixed":
+			// Shared timeline: B has more pictures over the same duration.
+			b := s
+			b.FPSNum, b.Frames = 25, s.Frames*25/24
+			if o.Paths[1], e = testmedia.Generate(context.Background(), b, dir); e != nil {
+				return e
+			}
+		case "retimed":
+			// Same pictures at a faster cadence: only identity can score them.
+			if o.Paths[1], e = testmedia.CadenceVariant(context.Background(), p, dir, true); e != nil {
+				return e
+			}
+			o.IdentityCorrespondence = true
+			if o.FrameAlignment == nil {
+				// Both fixtures start on picture 0, as in TestComposedSync's retimed mode.
+				o.FrameAlignment = &timeline.FrameAlignment{Cadences: [2]float64{24000.0 / 1001, 25}}
+			}
+		}
 		if o.Duration == 0 {
 			o.Duration = 60
 		}

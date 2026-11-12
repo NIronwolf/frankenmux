@@ -102,6 +102,12 @@ static _Atomic float wipe = .5;
 static _Atomic int redraw = 1;
 static _Atomic int framebuffer_w, framebuffer_h;
 static int composed_ids[2] = {-1, -1};
+// Measurement readback cadence: 1 reads every composed present. Larger values
+// sample every Nth present so synchronous readbacks do not starve the owner.
+static int readback_period = 1;
+static unsigned long readback_tick, readback_seq;
+void set_readback_period(int n) { readback_period = n < 1 ? 1 : n; readback_tick = 0; }
+unsigned long readback_sequence(void) { return readback_seq; }
 
 // In-window diagnostics use a fixed bitmap strip outside the media viewport.
 // No font library, synchronous mpv query, callback work or media-texture writes.
@@ -387,6 +393,7 @@ int window_open(int w, int h, int visible) {
   glfwSetWindowFocusCallback(window,on_focus);
   redraw = 1;
   composed_ids[0] = composed_ids[1] = -1;
+  readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
   glfwGetFramebufferSize(window, &w, &h);
   framebuffer_w = w; framebuffer_h = h;
@@ -689,7 +696,8 @@ void composite(panel *a, panel *b) {
   glActiveTexture(GL_TEXTURE0);
   gpu_end(q);
   if (perf_enabled) profile_draw += glfwGetTime() - started;
-  if (measuring) {
+  if (measuring && (readback_period <= 1 || ++readback_tick % readback_period == 0)) {
+    readback_seq++;
     // Read the actual composed backbuffer, before submitting it. Each half of
     // the fixture carries the complete sixteen-bit identity in two code rows.
     // This verifies shader input selection as well as publication bookkeeping.

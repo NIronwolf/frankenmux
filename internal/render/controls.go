@@ -81,6 +81,18 @@ func repairTargets(s [2]timeline.Source, alignment *timeline.FrameAlignment, obs
 	return [2]float64{reference, follower}
 }
 
+// burstLength limits a forward-step burst to the pictures after index (0-based)
+// in a timeline of frames pictures.
+func burstLength(want, frames, index int) int {
+	return max(0, min(want, frames-1-index))
+}
+
+// stepLanding is the encoded ID a single step by delta reaches from id, held
+// at the first and last of frames pictures starting at origin.
+func stepLanding(id, delta, origin, frames int) int {
+	return max(origin, min(origin+frames-1, id+delta))
+}
+
 // GLFW key codes stay in the low word; Shift is captured in the queue at press
 // time. In particular GLFW_KEY_COMMA is 44, never raw ASCII '<' (60).
 func decodeInput(event int) (key, side int) {

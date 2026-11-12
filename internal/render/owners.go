@@ -62,6 +62,8 @@ type renderOwner struct {
 	err             error
 	measure         bool
 	published       bool
+	readbackPeriod  int    // measurement only; <=1 reads after every draw
+	readbackTick    [2]int // draws since the period was set, per panel
 }
 
 func startRenderer(measure bool) *renderOwner {
@@ -106,7 +108,8 @@ func startRenderer(measure bool) *renderOwner {
 					if p.new_frame != 0 {
 						r.serial[i]++
 					}
-					if r.measure {
+					r.readbackTick[i]++
+					if r.measure && (r.readbackPeriod <= 1 || r.readbackTick[i]%r.readbackPeriod == 0) {
 						if r.images[i] == nil {
 							r.images[i] = image.NewRGBA(image.Rect(0, 0, int(p.w), int(p.h)))
 						}
@@ -126,6 +129,22 @@ func startRenderer(measure bool) *renderOwner {
 		}
 	}()
 	return r
+}
+
+// setReadbackPeriod samples decoder and composed readbacks every n draws or
+// presents. Identities between samples are stale and must not be scored.
+func (r *renderOwner) setReadbackPeriod(n int) {
+	r.call(func() {
+		r.readbackPeriod = n
+		r.readbackTick = [2]int{}
+		C.set_readback_period(C.int(n))
+	})
+}
+
+// readbackSequence counts composed readbacks. Render owner state.
+func (r *renderOwner) readbackSequence() (n uint64) {
+	r.call(func() { n = uint64(C.readback_sequence()) })
+	return
 }
 func (r *renderOwner) call(f func()) {
 	done := make(chan struct{})

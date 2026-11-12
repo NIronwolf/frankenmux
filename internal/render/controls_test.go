@@ -139,3 +139,30 @@ func TestChapterTarget(t *testing.T) {
 		t.Errorf("before first chapter: got %g,%t", got, ok)
 	}
 }
+
+func TestBurstLength(t *testing.T) {
+	for _, c := range []struct{ want, frames, index, got int }{
+		{48, 1680, 300, 48},
+		{48, 72, 30, 41}, // 3 s fixture after the post-index seeks
+		{48, 72, 71, 0},  // parked on the last picture
+		{48, 36, 71, 0},  // index past a shorter follower
+	} {
+		if got := burstLength(c.want, c.frames, c.index); got != c.got {
+			t.Errorf("%+v: got %d", c, got)
+		}
+	}
+}
+
+func TestStepLanding(t *testing.T) {
+	for _, c := range []struct{ id, delta, origin, frames, want int }{
+		{48, 1, 0, 1680, 49},
+		{48, -1, 0, 1680, 47},
+		{35, 1, 0, 36, 35}, // short follower parked on its last picture
+		{12, -1, 12, 100, 12},
+		{40, 1, 12, 100, 41},
+	} {
+		if got := stepLanding(c.id, c.delta, c.origin, c.frames); got != c.want {
+			t.Errorf("%+v: got %d", c, got)
+		}
+	}
+}

@@ -95,6 +95,7 @@ type Options struct {
 	CanvasWidth, CanvasHeight                       int
 	Visible, Fullscreen, ResizeStress, RepairStress bool
 	Profile, FullscreenStress, StartPaused          bool
+	ReadbackEvery                                   int // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 }
 
 // displaySize reads only stream headers; it does not wait for the packet index.

@@ -42,6 +42,8 @@ void profile_report(void);
 void panel_commit(panel *);
 
 int composed_identity(int);
+void set_readback_period(int);
+unsigned long readback_sequence(void);
 
 void measurement_key(int key, int action, int mods);
 
