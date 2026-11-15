@@ -3,16 +3,43 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"io"
+	"os"
+	"os/signal"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo"
 )
 
 func main() {
-	version := flag.Bool("version", false, "print version")
-	flag.Parse()
-	if *version {
-		fmt.Println(buildinfo.Version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run is main without the process: it returns the exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "probe" {
+		return probeCommand(ctx, args[1:], stdout, stderr)
 	}
+	fs := flag.NewFlagSet("frankenmux", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	version := fs.Bool("version", false, "print version")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [--json] FILE...")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *version {
+		fmt.Fprintln(stdout, buildinfo.Version)
+	}
+	return 0
 }

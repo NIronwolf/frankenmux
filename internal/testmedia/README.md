@@ -85,3 +85,17 @@ the unedited list, because it assumes contiguous IDs.
 detector finds exactly the true cuts and none of the traps. `TestLongShots`
 does the same for the 30-minute 1080p pair when `FRANKENMUX_LONG_DIR` is set.
 
+
+## Stream-layout fixtures
+
+`GenerateTracks(ctx, name, TracksVariants()[name], dir)` writes a three-second
+Matroska file for tests that read stream metadata (`internal/media`), not
+picture content: it has no frame code. `rich` carries six audio tracks (AC-3
+5.1, PCM, FLAC) with languages, titles and dispositions, including a commentary
+declared by its disposition bit and another that only the title says, six
+subtitle tracks (SubRip, ASS, a bitmap VobSub, forced and hearing-impaired
+bits), and three chapters. `bare` has no language, title or chapter tags.
+`anamorphic` is 640x360 with 4:3 pixels. `dts` holds a DTS core track and
+returns `ErrUnsupported` without ffmpeg's experimental `dca` encoder. The
+bitmap subtitle is a hand-written one-picture VobSub, so no extra tool is
+needed. Files are not cached; use a disposable directory.
