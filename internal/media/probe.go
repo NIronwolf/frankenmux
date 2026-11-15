@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -70,9 +71,69 @@ func Probe(ctx context.Context, path string) (Source, error) {
 	if err != nil {
 		return Source{}, err
 	}
+	warn := warnings(stderr.String())
+	if len(src.Video) > 0 {
+		frames, ferr := probeFrames(ctx, abs)
+		if ctx.Err() != nil {
+			return Source{}, fmt.Errorf("ffprobe: %w", ctx.Err())
+		}
+		if ferr != nil {
+			warn = append(warn, "first frames not read, so HDR10+ is unknown: "+sanitize(ferr.Error()))
+		} else if src, err = ParseWithFrames(stdout.Bytes(), frames); err != nil {
+			return Source{}, err
+		}
+	}
 	src.Path = path
-	src.Warnings = warnings(stderr.String())
+	src.Warnings = append(warn, src.Warnings...)
 	return src, nil
+}
+
+// maxFrameOutput bounds what the frame read may print, so a hostile file cannot
+// grow memory through side data.
+const maxFrameOutput = 16 << 20
+
+type cappedBuffer struct {
+	bytes.Buffer
+	over bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.Len()+len(p) > maxFrameOutput {
+		c.over = true
+		return len(p), nil
+	}
+	return c.Buffer.Write(p)
+}
+
+// frameArgs reads the side data of the first HDR10PlusFrames packets of the
+// video streams: bounded by -read_intervals, so the file is never decoded
+// beyond them. HDR10+ dynamic metadata and bitstream-level HDR static metadata
+// are frame side data, absent from -show_streams.
+func frameArgs(abs string) []string {
+	return []string{
+		"-v", "error", "-hide_banner", "-print_format", "json",
+		"-select_streams", "v",
+		"-read_intervals", "%+#" + strconv.Itoa(HDR10PlusFrames),
+		"-show_frames", "-show_entries", "frame=stream_index:frame_side_data_list",
+		"-i", "file:" + abs,
+	}
+}
+
+func probeFrames(ctx context.Context, abs string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, ffprobeCommand, frameArgs(abs)...)
+	var stdout cappedBuffer
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := sanitize(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%w: %s", err, msg)
+		}
+		return nil, err
+	}
+	if stdout.over {
+		return nil, errors.New("frame output exceeds the size limit")
+	}
+	return stdout.Bytes(), nil
 }
 
 func warnings(stderr string) []string {

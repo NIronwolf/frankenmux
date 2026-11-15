@@ -127,6 +127,8 @@ type rawStream struct {
 	ColorSpace     scalar            `json:"color_space"`
 	ColorPrimaries scalar            `json:"color_primaries"`
 	ColorTransfer  scalar            `json:"color_transfer"`
+	ChromaLocation scalar            `json:"chroma_location"`
+	SideData       []rawSideData     `json:"side_data_list"`
 	Disposition    map[string]scalar `json:"disposition"`
 	Tags           map[string]scalar `json:"tags"`
 }
@@ -164,7 +166,11 @@ type rawProbe struct {
 // Parse reduces ffprobe's JSON (as produced by the arguments Probe uses) to a
 // Source. Path and Warnings are not part of ffprobe's JSON and are left for the
 // caller. Parse never panics on odd input: anything it cannot read is unknown.
-func Parse(data []byte) (Source, error) {
+// Without frame data (see ParseWithFrames) HDR10+ and frame-level HDR static
+// metadata stay unknown.
+func Parse(data []byte) (Source, error) { return parse(data, nil) }
+
+func parse(data []byte, frames map[int]*frameFacts) (Source, error) {
 	var raw rawProbe
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Source{}, fmt.Errorf("parse ffprobe output: %w", err)
@@ -215,7 +221,7 @@ func Parse(data []byte) (Source, error) {
 		case kind == "video" && isAttachedPicture(s):
 			src.Other = append(src.Other, OtherStream{Index: base.Index, Type: Some("attached_pic"), Codec: base.Codec})
 		case kind == "video":
-			src.Video = append(src.Video, videoStream(base, s))
+			src.Video = append(src.Video, videoStream(base, s, frames))
 		case kind == "audio":
 			src.Audio = append(src.Audio, audioStream(base, s))
 		case kind == "subtitle":
@@ -245,7 +251,7 @@ func streamBitRate(s rawStream) Fact[int64] {
 	return Fact[int64]{}
 }
 
-func videoStream(base StreamBase, s rawStream) VideoStream {
+func videoStream(base StreamBase, s rawStream, frames map[int]*frameFacts) VideoStream {
 	v := VideoStream{
 		StreamBase:    base,
 		Width:         optInt(s.Width),
@@ -256,18 +262,20 @@ func videoStream(base StreamBase, s rawStream) VideoStream {
 		FieldOrder:    optString(s.FieldOrder),
 		PixelFormat:   optString(s.PixFmt),
 		BitRate:       streamBitRate(s),
-		Color: Color{
-			Range:     optColor(s.ColorRange),
-			Space:     optColor(s.ColorSpace),
-			Primaries: optColor(s.ColorPrimaries),
-			Transfer:  optColor(s.ColorTransfer),
-		},
 	}
 	if d, ok := optRational(s.DAR, ":").Get(); ok {
 		v.DisplayAspect = declared(d)
 	} else if d, ok := deriveDisplayAspect(v.Width, v.Height, v.SampleAspect); ok {
 		v.DisplayAspect = Fact[Rational]{Value: d, Basis: BasisDerived, Rule: "width*sar/height"}
 	}
+	v.Color = resolveColor(colorInput{
+		Codec: base.Codec, PixFmt: v.PixelFormat, Width: v.Width, Height: v.Height,
+		Range: optColor(s.ColorRange), Matrix: optColor(s.ColorSpace),
+		Primaries: optColor(s.ColorPrimaries), Transfer: optColor(s.ColorTransfer),
+		ChromaLoc: optColor(s.ChromaLocation),
+		Mastering: streamMastering(s.SideData, frames[base.Index]), ContentLight: streamContentLight(s.SideData, frames[base.Index]),
+		DolbyVision: streamDolbyVision(s.SideData), HDR10Plus: hdr10Plus(frames[base.Index]),
+	})
 	if n, ok := optInt(s.BitsPerRaw).Get(); ok {
 		v.BitDepth = declared(n)
 	} else if pf, ok := v.PixelFormat.Get(); ok {

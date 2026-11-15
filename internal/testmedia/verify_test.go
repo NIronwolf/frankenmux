@@ -119,8 +119,9 @@ func TestVariants(t *testing.T) {
 						found[d.Type] = true
 					}
 				}
-				if !found["Mastering display metadata"] || !found["Content light level metadata"] {
-					t.Fatalf("HDR10 metadata missing: %s", out)
+				static := found["Mastering display metadata"] && found["Content light level metadata"]
+				if static == s.NoStaticMetadata {
+					t.Fatalf("static HDR metadata present=%v, spec NoStaticMetadata=%v: %s", static, s.NoStaticMetadata, out)
 				}
 			}
 		})

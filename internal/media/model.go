@@ -18,7 +18,7 @@ package media
 
 // ProbeSchemaVersion identifies the shape and meaning of Source. Bump it when a
 // field is added, removed or reinterpreted, so cached probes can be told stale.
-const ProbeSchemaVersion = 1
+const ProbeSchemaVersion = 2
 
 // Source is everything probed from one file. Times are in seconds.
 type Source struct {
@@ -76,21 +76,6 @@ type StreamBase struct {
 	Start Opt[float64] `json:"start_seconds"`
 }
 
-// Color holds the raw color tags of a video stream as ffprobe reports them.
-// "unknown" and "unspecified" are not stored: they mean the file does not say,
-// so the field is Unknown. Deciding what to assume for a missing tag, and
-// reading HDR side data, is a separate step (issue #36) built on this record.
-//
-// Caveat for that step: ffprobe can report a decoder default (for example
-// range "tv" for an H.264 stream with no color signaling) as if it were a tag,
-// so a known value here is what ffprobe says, not proof that the file declares it.
-type Color struct {
-	Range     Opt[string] `json:"range"`
-	Space     Opt[string] `json:"space"`
-	Primaries Opt[string] `json:"primaries"`
-	Transfer  Opt[string] `json:"transfer"`
-}
-
 // VideoStream is a picture stream. Attached pictures are in Source.Other.
 type VideoStream struct {
 	StreamBase
@@ -111,7 +96,9 @@ type VideoStream struct {
 	// format name otherwise.
 	BitDepth Fact[int]   `json:"bit_depth"`
 	BitRate  Fact[int64] `json:"bit_rate"`
-	Color    Color       `json:"color"`
+	// Color is what the file declares about color and what the player would
+	// assume for the rest. See Color.
+	Color Color `json:"color"`
 }
 
 // AudioStream is a sound stream. Flags are declared by the container's

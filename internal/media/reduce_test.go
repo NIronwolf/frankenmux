@@ -94,8 +94,14 @@ func TestParseCanned(t *testing.T) {
 	if b := v.BitRate; b.Basis != BasisDeclared || b.Value != 9992000 || b.Rule != "tag:BPS" {
 		t.Fatalf("bit rate %+v", b)
 	}
-	if v.Color.Range.Or("") != "tv" || v.Color.Space.Or("") != "bt709" || v.Color.Primaries.Known() || v.Color.Transfer.Known() {
-		t.Fatalf("unknown and unspecified color tags must be unknown: %+v", v.Color)
+	// "unknown" and "unspecified" are not tags: matrix is declared, and the
+	// other two are assumed by rule, never declared.
+	col := v.Color
+	if col.Range.Basis != BasisDeclared || col.Range.Value != "tv" || col.Matrix.Basis != BasisDeclared || col.Matrix.Value != "bt709" {
+		t.Fatalf("declared tags: %+v", col)
+	}
+	if col.Primaries != assumed("bt709", RulePrimariesFromMatrix) || col.Transfer != assumed("bt709", RuleTransferLimited) {
+		t.Fatalf("untagged primaries and transfer must be assumed: %+v %+v", col.Primaries, col.Transfer)
 	}
 
 	// The profile separates lossless DTS-HD MA from a core track. A title that

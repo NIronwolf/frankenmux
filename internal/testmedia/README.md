@@ -27,6 +27,16 @@ full or limited range and PQ pictures all decode the same way; guards with too
 little contrast are rejected as "no code". Decode original-resolution frames;
 arbitrary resizing or cropping is outside the decoder contract.
 
+Color variants for `internal/media`: `untagged_hd` (1280x720), `untagged_ntsc`
+(720x480) and `untagged_pal` (720x576) carry no color tags, at the sizes where
+mpv's guess changes; `hdr10` (BT.2020/PQ, mastering display, content light),
+`pq_no_static` (the same signaling without static metadata), `hlg` (BT.2020 with
+the HLG transfer, no static metadata) and `hdr10plus` (static metadata plus
+per-frame HDR10+ dynamic metadata, which needs libx265 built with HDR10+ and
+otherwise returns `ErrUnsupported`). `tags_bt601`, `range_full` and the other
+tagged variants already existed. None has Dolby Vision, which ffmpeg cannot
+write; its tests use canned ffprobe output.
+
 The aspect variants are 860x360 (approximately 2.39) and 640x360 (approximately
 1.78), with square pixels. The hdr10 fixture converts BT.709 to BT.2020/PQ with zscale at 203-nit reference white. hdr10_mislabelled retains the retag-only case. The visual_sync variants alternate full-frame fields. HDR10 uses synthetic 10-bit HEVC with
 BT.2020/PQ signaling, mastering display and content light metadata; visual appearance requires owner verification.

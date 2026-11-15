@@ -217,23 +217,32 @@ func TestProbeMissingTags(t *testing.T) {
 	if s.Language.Known() || s.Title.Known() {
 		t.Fatalf("%+v %+v", s.Language, s.Title)
 	}
-	// No raw color tags, no HDR: unknown, with nothing assumed.
-	if c := src.Video[0].Color; c.Primaries.Known() || c.Transfer.Known() || c.Space.Known() {
+	// No color tags and no HDR: nothing is declared, and nothing is read as HDR.
+	c := src.Video[0].Color
+	for name, f := range map[string]Fact[string]{"matrix": c.Matrix, "primaries": c.Primaries, "transfer": c.Transfer} {
+		if f.Basis == BasisDeclared {
+			t.Errorf("%s declared in an untagged file: %+v", name, f)
+		}
+	}
+	if c.Mastering.Known() || c.ContentLight.Known() || c.DolbyVision.Known() || c.Class.Kind != KindSDR {
 		t.Fatalf("color %+v", c)
 	}
 }
 
 func TestProbeColorTags(t *testing.T) {
 	ctx := mediaContext(t)
-	for name, want := range map[string]Color{
-		"tags_bt709_full":  {Range: Some("pc"), Space: Some("bt709"), Primaries: Some("bt709"), Transfer: Some("bt709")},
-		"tags_matrix_only": {Range: Some("tv"), Space: Some("bt709")},
-		"tags_bt601":       {Range: Some("tv"), Space: Some("smpte170m"), Primaries: Some("smpte170m"), Transfer: Some("smpte170m")},
+	type tags struct{ rng, matrix, primaries, transfer Fact[string] }
+	d := func(v string) Fact[string] { return declared(v) }
+	for name, want := range map[string]tags{
+		"tags_bt709_full":  {d("pc"), d("bt709"), d("bt709"), d("bt709")},
+		"tags_bt601":       {d("tv"), d("smpte170m"), d("smpte170m"), d("smpte170m")},
+		"tags_matrix_only": {d("tv"), d("bt709"), assumed("bt709", RulePrimariesFromMatrix), assumed("bt709", RuleTransferLimited)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			v := probe(t, ctx, variant(t, ctx, name)).Video[0]
-			if v.Color != want {
-				t.Fatalf("color %+v, want %+v", v.Color, want)
+			c := probe(t, ctx, variant(t, ctx, name)).Video[0].Color
+			got := tags{c.Range, c.Matrix, c.Primaries, c.Transfer}
+			if got != want {
+				t.Fatalf("color %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -252,7 +261,7 @@ func TestProbeFrameRatesAndDepth(t *testing.T) {
 	if d := v.BitDepth; d.Value != 10 || !d.Known() {
 		t.Fatalf("bit depth %+v", d)
 	}
-	if v.PixelFormat.Or("") != "yuv420p10le" || v.Color.Transfer.Or("") != "smpte2084" {
+	if v.PixelFormat.Or("") != "yuv420p10le" || v.Color.Transfer.Value != "smpte2084" {
 		t.Fatalf("hdr10: %+v", v)
 	}
 }

@@ -16,6 +16,7 @@ import (
 )
 
 const probeUsage = `usage: frankenmux probe [--json] [--] FILE...
+       frankenmux probe --compare [--json] [--] A B
 
 Read each FILE with ffprobe and print what it declares. Files are only read.
 A failure on one file is reported and the next file is still probed; the exit
@@ -23,10 +24,20 @@ code is 1 if any file failed, 2 for a usage error. Use -- before a file name
 that starts with a dash.
 
 Human output shows "?" for a value the file does not state. Values that are
-not read directly are marked (derived) or (heuristic: rule).
+not read directly are marked (derived) or (heuristic: rule). Color fields show
+their origin: (declared) when the file states them, (assumed: rule) when it
+does not and mpv would assume the value by that rule, (override) when set by
+the user. The probe also reads the first few video packets for HDR10+ metadata.
 
 With --json, stdout is one array with an entry per FILE, in order:
   {"path": "...", "source": {the media model} | null, "error": "..." (on failure)}
+
+--compare takes exactly two files and compares the color of the first video
+stream of each, field by field: identical; differs but each side is interpreted
+correctly on its own (fine for comparison); or a limitation to show the user
+(an assumed field, HDR, Dolby Vision without a compatible base layer). The exit
+code is 0 whatever the verdict. With --json it prints
+  {"a": "...", "b": "...", "comparison": {"fields": [...], "overall": "..."}}
 `
 
 // probeResult is one entry of the --json array.
@@ -40,6 +51,7 @@ func probeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print the media model as JSON")
+	compare := fs.Bool("compare", false, "compare the color of the first video stream of two files")
 	fs.Usage = func() { fmt.Fprint(stderr, probeUsage); fs.PrintDefaults() }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -47,9 +59,12 @@ func probeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		}
 		return 2
 	}
-	if fs.NArg() == 0 {
+	if fs.NArg() == 0 || (*compare && fs.NArg() != 2) {
 		fs.Usage()
 		return 2
+	}
+	if *compare {
+		return compareCommand(ctx, fs.Arg(0), fs.Arg(1), *asJSON, stdout, stderr)
 	}
 	failed := false
 	var results []probeResult
@@ -178,8 +193,7 @@ func printSource(w io.Writer, s media.Source) {
 			v.Index, word(v.Codec), word(v.Profile), num(v.Width, "%d"), num(v.Height, "%d"),
 			rate(v.SampleAspect), dar, rate(v.AvgFrameRate), rate(v.RealFrameRate),
 			word(v.FieldOrder), word(v.PixelFormat), depth, kbps(v.BitRate))
-		fmt.Fprintf(w, "             color range %s  matrix %s  primaries %s  transfer %s\n",
-			word(v.Color.Range), word(v.Color.Space), word(v.Color.Primaries), word(v.Color.Transfer))
+		printColor(w, v.Color)
 	}
 	for _, a := range s.Audio {
 		fmt.Fprintf(w, "  audio #%d   %s (%s)  %s ch %s  %s Hz  %s  lang %s  title %s  [%s]\n",
@@ -214,4 +228,117 @@ func bitrate(o media.Opt[int64]) string {
 		return fmt.Sprintf("%d kb/s", v/1000)
 	}
 	return unknown
+}
+
+// printColor prints the color record: the classification, then each field with
+// its origin. Everything printed is either from a fixed table or quoted.
+func printColor(w io.Writer, c media.Color) {
+	cl := c.Class
+	kind := string(cl.Kind)
+	if cl.Detail != "" {
+		kind += " (" + cl.Detail + ")"
+	}
+	fmt.Fprintf(w, "             color  %s\n", kind)
+	for _, f := range []struct {
+		name string
+		fact media.Fact[string]
+	}{
+		{"range", c.Range}, {"matrix", c.Matrix}, {"primaries", c.Primaries},
+		{"transfer", c.Transfer}, {"chroma location", c.ChromaLocation},
+	} {
+		fmt.Fprintf(w, "                    %-16s %s\n", f.name, media.DescribeTag(f.fact))
+	}
+	if m, ok := c.Mastering.Get(); ok {
+		fmt.Fprintf(w, "                    %-16s %s%s\n", "mastering", mastering(m), origin(c.Mastering))
+	}
+	if cl, ok := c.ContentLight.Get(); ok {
+		fmt.Fprintf(w, "                    %-16s MaxCLL %s MaxFALL %s%s\n", "content light",
+			num(cl.MaxCLL, "%d"), num(cl.MaxFALL, "%d"), origin(c.ContentLight))
+	}
+	if dv, ok := c.DolbyVision.Get(); ok {
+		fmt.Fprintf(w, "                    %-16s profile %s level %s  bl compat id %s (%s)  rpu %s el %s bl %s%s\n", "dolby vision",
+			num(dv.Profile, "%d"), num(dv.Level, "%d"), num(dv.BLCompatibilityID, "%d"), word(dv.BaseLayer),
+			yesNo(dv.RPUPresent), yesNo(dv.ELPresent), yesNo(dv.BLPresent), origin(c.DolbyVision))
+	}
+	switch {
+	case c.HDR10Plus.Known() && c.HDR10Plus.Value:
+		fmt.Fprintf(w, "                    %-16s present%s\n", "hdr10+", origin(c.HDR10Plus))
+	case c.HDR10Plus.Known() && cl.HDR():
+		fmt.Fprintf(w, "                    %-16s not seen in the first %d video packets (assumed absent)\n", "hdr10+", media.HDR10PlusFrames)
+	}
+	for _, n := range c.Notes {
+		fmt.Fprintf(w, "                    note: %s\n", n)
+	}
+}
+
+func origin[T any](f media.Fact[T]) string {
+	if f.Rule != "" {
+		return "  (" + string(f.Basis) + ": " + f.Rule + ")"
+	}
+	return "  (" + string(f.Basis) + ")"
+}
+
+func yesNo(o media.Opt[bool]) string {
+	if v, ok := o.Get(); ok {
+		if v {
+			return "yes"
+		}
+		return "no"
+	}
+	return unknown
+}
+
+func mastering(m media.MasteringDisplay) string {
+	var parts []string
+	if p, ok := m.Primaries.Get(); ok {
+		parts = append(parts, fmt.Sprintf("R(%.4f,%.4f) G(%.4f,%.4f) B(%.4f,%.4f) W(%.4f,%.4f)",
+			p.Red.X, p.Red.Y, p.Green.X, p.Green.Y, p.Blue.X, p.Blue.Y, p.White.X, p.White.Y))
+	}
+	if l, ok := m.Luminance.Get(); ok {
+		parts = append(parts, fmt.Sprintf("%g-%g cd/m2", l.Min, l.Max))
+	}
+	if len(parts) == 0 {
+		return unknown
+	}
+	return strings.Join(parts, " ")
+}
+
+// compareResult is the --json output of --compare.
+type compareResult struct {
+	A          string                `json:"a"`
+	B          string                `json:"b"`
+	Comparison media.ColorComparison `json:"comparison"`
+}
+
+// compareCommand compares the color of the first video stream of each file.
+func compareCommand(ctx context.Context, pathA, pathB string, asJSON bool, stdout, stderr io.Writer) int {
+	var colors [2]media.Color
+	for i, path := range []string{pathA, pathB} {
+		src, err := media.Probe(ctx, path)
+		if err != nil {
+			fmt.Fprintf(stderr, "frankenmux: probe %s: %v\n", strconv.Quote(path), err)
+			return 1
+		}
+		if len(src.Video) == 0 {
+			fmt.Fprintf(stderr, "frankenmux: %s has no video stream\n", strconv.Quote(path))
+			return 1
+		}
+		colors[i] = src.Video[0].Color
+	}
+	res := media.CompareColor(colors[0], colors[1])
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(compareResult{A: pathA, B: pathB, Comparison: res}); err != nil {
+			fmt.Fprintf(stderr, "frankenmux: write output: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(stdout, "A  %s\nB  %s\n(first video stream of each)\n\n", strconv.Quote(pathA), strconv.Quote(pathB))
+	for _, f := range res.Fields {
+		fmt.Fprintf(stdout, "%-16s %s\n    A: %s\n    B: %s\n    %s\n", f.Field, strings.ToUpper(string(f.Verdict)), f.A, f.B, f.Why)
+	}
+	fmt.Fprintf(stdout, "\noverall: %s\n", strings.ToUpper(string(res.Overall)))
+	return 0
 }

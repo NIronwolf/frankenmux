@@ -69,6 +69,12 @@ const (
 	// BasisHeuristic means a guess from free text such as a track title. It
 	// can be wrong; Rule names the pattern that matched.
 	BasisHeuristic Basis = "heuristic"
+	// BasisAssumed means the file does not say and the value is what the
+	// player would assume, by the rule named in Rule (color metadata only; see
+	// color.go). It may be wrong for the file's real mastering intent.
+	BasisAssumed Basis = "assumed"
+	// BasisOverride means the user set the value; Rule is "user".
+	BasisOverride Basis = "override"
 )
 
 // Fact is a value together with how it was learned. The zero Fact is unknown.

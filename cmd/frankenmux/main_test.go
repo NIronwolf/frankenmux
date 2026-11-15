@@ -181,3 +181,90 @@ func TestProbeFailureWithoutFFprobe(t *testing.T) {
 		t.Fatalf("code %d, %q", code, errb)
 	}
 }
+
+func colorFixtures(t *testing.T, names ...string) (context.Context, []string) {
+	t.Helper()
+	ctx, _, _ := fixtures(t)
+	dir := t.TempDir()
+	var paths []string
+	for _, name := range names {
+		p, err := testmedia.Generate(ctx, testmedia.Variants()[name], dir)
+		if err != nil {
+			t.Skipf("%s: %v", name, err)
+		}
+		paths = append(paths, p)
+	}
+	return ctx, paths
+}
+
+func TestProbeShowsColorOrigins(t *testing.T) {
+	ctx, p := colorFixtures(t, "untagged_hd", "tags_bt709_full", "hdr10plus")
+	code, out, errb := invoke(t, ctx, "probe", p[0], p[1], p[2])
+	if code != 0 || errb != "" {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	for _, want := range []string{
+		"color  sdr",
+		"range            tv (assumed: range-limited-default)",
+		"matrix           bt709 (assumed: matrix-from-size)",
+		"primaries        bt709 (assumed: primaries-from-matrix)",
+		"transfer         bt709 (assumed: transfer-bt1886-limited-range)",
+		"range            pc (declared)",
+		"transfer         bt709 (declared)",
+		"color  hdr10plus (PQ with HDR10+ dynamic metadata)",
+		"transfer         smpte2084 (declared)",
+		"mastering        ",
+		"content light    MaxCLL 1000 MaxFALL 400",
+		"hdr10+           present  (declared: frame-side-data)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestProbeCompare(t *testing.T) {
+	ctx, p := colorFixtures(t, "untagged_hd", "hdr10", "tags_bt709_full")
+	code, out, errb := invoke(t, ctx, "probe", "--compare", p[0], p[1])
+	if code != 0 || errb != "" {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	for _, want := range []string{
+		"dynamic_range    LIMITATION", "one side is HDR and the other SDR",
+		"matrix           LIMITATION", "A's matrix is assumed (rule matrix-from-size)",
+		"overall: LIMITATION",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	code, out, errb = invoke(t, ctx, "probe", "--compare", "--json", p[0], p[2])
+	if code != 0 || errb != "" {
+		t.Fatalf("json: code %d, stderr %q", code, errb)
+	}
+	var res compareResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	if res.A != p[0] || res.B != p[2] || len(res.Comparison.Fields) < 6 || res.Comparison.Overall != media.VerdictLimitation {
+		t.Fatalf("%+v", res)
+	}
+	for _, f := range res.Comparison.Fields {
+		if f.Field == "range" && (f.Verdict != media.VerdictLimitation || !strings.Contains(f.A, "assumed")) {
+			t.Errorf("range row %+v", f)
+		}
+	}
+}
+
+func TestProbeCompareErrors(t *testing.T) {
+	for _, args := range [][]string{{"probe", "--compare"}, {"probe", "--compare", "a"}, {"probe", "--compare", "a", "b", "c"}} {
+		if code, out, errb := invoke(t, context.Background(), args...); code != 2 || out != "" || errb == "" {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out, errb)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "missing.mkv")
+	if code, out, errb := invoke(t, context.Background(), "probe", "--compare", missing, missing); code != 1 || out != "" || !strings.Contains(errb, "missing.mkv") {
+		t.Errorf("missing file: code %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
