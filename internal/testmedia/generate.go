@@ -9,18 +9,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
-// MaxFrames is the largest number of source identities the frame code holds.
-const MaxFrames = 1 << 16
+// Frame code layout: one band at the top of the picture holding CodeCells
+// equal cells: on/off guards, CodeBits identity bits (least significant first),
+// the same bits again, then on/off guards. Each half of the band therefore
+// carries a complete identity, so a 50% wipe can read both sides.
+const (
+	CodeBits  = 18
+	CodeCells = 2*CodeBits + 4
+	// MaxFrames is the largest number of source identities the frame code holds.
+	MaxFrames = 1 << CodeBits
+)
+
+// CodeHeight is the frame code band height for a picture height: about 1/64 of
+// it, snapped down to whole 16 px coding blocks, never below one block.
+func CodeHeight(height int) int {
+	return max(16, height/64/16*16)
+}
+
+// Mid-grey cell levels keep the band low-contrast. Decoding compares each cell
+// with the guards in the same picture, not with fixed levels.
+const codeOn, codeOff = "0x999999", "0x666666"
 
 // generatorVersion changes whenever the encoded picture changes, so that stale
 // cached fixtures are never reused.
-const generatorVersion = "3"
+const generatorVersion = "4"
 
 // ErrUnsupported identifies an optional capability absent from the local ffmpeg.
 var ErrUnsupported = errors.New("unsupported ffmpeg capability")
@@ -102,7 +122,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, key+".mkv")
+	path := filepath.Join(dir, fixtureName(s, key))
 	if st, e := os.Stat(path); e == nil && st.Size() > 0 {
 		return path, nil
 	}
@@ -137,12 +157,8 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 		}
 		args = append(args, "-i", p)
 	}
-	// Two rows of twenty cells: WB guards, eight bits repeated twice, WB guards.
-	// Row zero holds bits 0-7 and row one bits 8-15.
 	// drawbox enable is evaluated once per source frame, avoiding per-pixel
 	// expression evaluation across the entire image.
-	cell := s.Width / 20
-	h := s.Height / 8
 	vf := "null"
 	if s.VisualSync {
 		vf += ",drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='eq(mod(n,2),0)',drawbox=x=0:y=0:w=iw:h=ih:color=yellow:t=fill:enable='eq(mod(n,2),1)',drawbox=x=0:y=ih/2:w=iw:h=ih/2:color=red:t=fill:enable='eq(mod(floor(t),2),1)'"
@@ -150,15 +166,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	if s.RealPQ {
 		vf += ",drawbox=x=0:y=ih*3/4:w=iw/4:h=ih/4:color=white:t=fill,zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:matrix=2020_ncl:transfer=smpte2084:primaries=2020:range=limited:npl=203,format=yuv420p10le,drawbox=x=iw*3/4:y=ih*3/4:w=iw/8:h=ih/8:color=0xbfbfbf:t=fill"
 	}
-	vf += fmt.Sprintf(",drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill", 2*h)
-	for row := 0; row < 2; row++ {
-		for _, i := range []int{0, 18} {
-			vf += fmt.Sprintf(",drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill", i*cell, row*h, cell, h)
-		}
-		for i := 0; i < 16; i++ {
-			vf += fmt.Sprintf(",drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill:enable='mod(floor(n/%d),2)'", (i+2)*cell, row*h, cell, h, 1<<uint(row*8+i%8))
-		}
-	}
+	vf += "," + codeFilter(s.Width, s.Height, 0)
 
 	if strings.Contains(string(filters), " drawtext ") {
 		vf += ",drawtext=text='frame %{n} pts %{pts}':x=10:y=h/2:fontsize=24:fontcolor=white"
@@ -208,4 +216,44 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// codeFilter draws the frame code band for identity n+offset, where n is the
+// filter's input picture number.
+func codeFilter(width, height, offset int) string {
+	cell, h := width/CodeCells, CodeHeight(height)
+	n := "n"
+	if offset != 0 {
+		n = fmt.Sprintf("(n+%d)", offset)
+	}
+	f := fmt.Sprintf("drawbox=x=0:y=0:w=iw:h=%d:color=%s:t=fill", h, codeOff)
+	for _, i := range []int{0, CodeCells - 2} {
+		f += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=%s:t=fill", i*cell, cell, h, codeOn)
+	}
+	for i := 0; i < 2*CodeBits; i++ {
+		f += fmt.Sprintf(",drawbox=x=%d:y=0:w=%d:h=%d:color=%s:t=fill:enable='mod(floor(%s/%d),2)'", (i+2)*cell, cell, h, codeOn, n, 1<<uint(i%CodeBits))
+	}
+	return f
+}
+
+// fixtureName is readable but keeps a short content hash, so cache hits stay
+// exact: for example fps24-1920x1080-1680f-hdr10-1a2b3c4d.mkv.
+func fixtureName(s Spec, key string) string {
+	fps := strconv.FormatFloat(math.Round(float64(s.FPSNum)/float64(s.FPSDen)*1000)/1000, 'f', -1, 64)
+	name := fmt.Sprintf("fps%s-%dx%d-%df", strings.ReplaceAll(fps, ".", ""), s.Width, s.Height, s.Frames)
+	if s.StartOffset > 0 {
+		name += fmt.Sprintf("-from%d", s.StartOffset)
+	}
+	if s.CutEnd > s.CutStart {
+		name += fmt.Sprintf("-cut%d-%d", s.CutStart, s.CutEnd)
+	}
+	for _, f := range []struct {
+		on  bool
+		tag string
+	}{{s.HDR10 && s.RealPQ, "pq"}, {s.HDR10 && !s.RealPQ, "hdr10tag"}, {s.VisualSync, "vsync"}} {
+		if f.on {
+			name += "-" + f.tag
+		}
+	}
+	return name + "-" + key[:8] + ".mkv"
 }

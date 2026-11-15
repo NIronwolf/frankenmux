@@ -173,7 +173,7 @@ median/p95/max durations (p95 uses nearest rank). `--repair-stress` explicitly i
 offset after three seconds to exercise recovery independently of resize timing.
 Ordinary launch FBOs remain a fixed 1280×720 comparison canvas.
 
-The harness reads the two frame-code row centers from both FBOs and decodes the embedded frame identities. Seek,
+The harness reads the frame-code band center from both FBOs and decodes the embedded frame identities. Seek,
 reference forward/back step, playback and final pause are reported separately.
 Identity expectations use the **rendered reference identity's sorted packet PTS**, not
 an assumed FPS or a possibly newer mpv clock property. Clock offset (time-pos),

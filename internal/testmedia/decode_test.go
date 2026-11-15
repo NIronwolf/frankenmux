@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -90,23 +91,93 @@ func TestDecodeWide(t *testing.T) {
 	}
 }
 
+// TestDecodeHighBits crosses the bit-17 boundary in real encoded pictures:
+// 131071 has bits 0-16 set and 131072 only bit 17. It draws the band with an
+// identity offset, so only the 8 pictures under test are rendered.
+func TestDecodeHighBits(t *testing.T) {
+	ctx := mediaContext(t)
+	p := filepath.Join(t.TempDir(), "high.mkv")
+	vf := codeFilter(160, 80, 1<<17-4)
+	if out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x404040:s=160x80:r=25", "-frames:v", "8", "-vf", vf, "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-threads", "1", p).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for frame, want := range map[int]int{0: 131068, 3: 131071, 4: 131072, 7: 131075} {
+		out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", p, "-vf", fmtSelect(frame), "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := DecodeFrameIndex(img); err != nil || got != want {
+			t.Fatalf("frame %d: got %d, %v; want %d", frame, got, err, want)
+		}
+	}
+}
+
+// drawCode paints a frame code band directly, with the given cell levels.
+func drawCode(img *image.Gray, id int, on, off uint8) {
+	b := img.Bounds()
+	cell, h := b.Dx()/CodeCells, CodeHeight(b.Dy())
+	for i := 0; i < CodeCells; i++ {
+		v := off
+		switch {
+		case i == 0 || i == CodeCells-2:
+			v = on
+		case i >= 2 && i < CodeCells-2 && id>>((i-2)%CodeBits)&1 == 1:
+			v = on
+		}
+		for y := 0; y < h; y++ {
+			for x := i * cell; x < (i+1)*cell; x++ {
+				img.SetGray(x, y, color.Gray{Y: v})
+			}
+		}
+	}
+}
+
+// TestDecodeLevels decodes the full identity range at the generator's greys,
+// full contrast, and the compressed levels a PQ picture shows when untonemapped.
+func TestDecodeLevels(t *testing.T) {
+	for _, lv := range [][2]uint8{{153, 102}, {235, 16}, {120, 95}} {
+		for _, id := range []int{0, 1, 65535, 65536, 131071, 131072, MaxFrames - 1} {
+			img := image.NewGray(image.Rect(0, 0, 1920, 1080))
+			drawCode(img, id, lv[0], lv[1])
+			if got, err := DecodeFrameIndex(img); err != nil || got != id {
+				t.Fatalf("levels %v id %d: got %d, %v", lv, id, got, err)
+			}
+		}
+	}
+}
+
+func TestCodeHeight(t *testing.T) {
+	for h, want := range map[int]int{80: 16, 360: 16, 1080: 16, 1088: 16, 2048: 32, 2160: 32, 4320: 64} {
+		if got := CodeHeight(h); got != want {
+			t.Fatalf("CodeHeight(%d) = %d, want %d", h, got, want)
+		}
+	}
+}
+
 func TestDecodeInvalid(t *testing.T) {
 	if _, err := DecodeFrameIndex(image.NewGray(image.Rect(0, 0, 1, 1))); err == nil {
 		t.Fatal("accepted tiny image")
 	}
 	img := image.NewGray(image.Rect(0, 0, 640, 360))
 	if _, err := DecodeFrameIndex(img); err == nil {
-		t.Fatal("accepted missing guards")
+		t.Fatal("accepted flat picture")
 	}
-	for _, i := range []int{0, 18, 2} {
-		img.SetGray(i*32+16, 22, color.Gray{Y: 255})
-	}
+	drawCode(img, 5, 153, 102)
+	img.SetGray(16*(3+CodeBits)+8, 8, color.Gray{Y: 153}) // second copy of bit 1, which 5 leaves off
 	if _, err := DecodeFrameIndex(img); err == nil {
 		t.Fatal("accepted corrupt repetition")
 	}
-	img.SetGray(2*32+16, 22, color.Gray{})
+	drawCode(img, 5, 110, 102)
 	if _, err := DecodeFrameIndex(img); err == nil {
-		t.Fatal("accepted missing high row")
+		t.Fatal("accepted low-contrast guards")
+	}
+	drawCode(img, 5, 102, 153)
+	if _, err := DecodeFrameIndex(img); err == nil {
+		t.Fatal("accepted inverted guards")
 	}
 }
 

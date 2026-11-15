@@ -8,35 +8,44 @@ import (
 	"image/color"
 )
 
-// DecodeFrameIndex samples cell centers of both code rows, validates the WB
-// guards and repeated eight-bit payloads, and returns the sixteen-bit source
-// identity (before cuts or offsets). Row zero holds bits 0-7, row one bits 8-15.
+// minGuardContrast is the smallest on/off guard difference (8-bit luma) that
+// counts as a frame code rather than flat picture content.
+const minGuardContrast = 16
+
+// DecodeFrameIndex samples the cell centers of the frame code band, validates
+// both guard pairs and the repeated payload, and returns the source identity
+// (before cuts or offsets). Each half is thresholded halfway between its own
+// guards, so grey levels, limited range and PQ pictures decode alike.
 func DecodeFrameIndex(img image.Image) (int, error) {
 	b := img.Bounds()
-	cell := b.Dx() / 20
+	cell := b.Dx() / CodeCells
 	if cell < 1 || b.Dy() < 16 {
 		return 0, fmt.Errorf("image too small")
 	}
+	y := b.Min.Y + CodeHeight(b.Dy())/2
+	luma := func(i int) int {
+		return int(color.GrayModel.Convert(img.At(b.Min.X+i*cell+cell/2, y)).(color.Gray).Y)
+	}
 	n := 0
-	for row := 0; row < 2; row++ {
-		y := b.Min.Y + row*b.Dy()/8 + b.Dy()/16
-		bit := func(i int) int {
-			c := color.GrayModel.Convert(img.At(b.Min.X+i*cell+cell/2, y)).(color.Gray)
-			if c.Y >= 128 {
-				return 1
+	for half := 0; half < 2; half++ {
+		on, off := luma(0), luma(1)
+		if half == 1 {
+			on, off = luma(CodeCells-2), luma(CodeCells-1)
+		}
+		if on-off < minGuardContrast {
+			return 0, fmt.Errorf("invalid frame guards in half %d", half)
+		}
+		mid := (on + off) / 2
+		v := 0
+		for i := 0; i < CodeBits; i++ {
+			if luma(2+half*CodeBits+i) > mid {
+				v |= 1 << i
 			}
-			return 0
 		}
-		if bit(0) != 1 || bit(1) != 0 || bit(18) != 1 || bit(19) != 0 {
-			return 0, fmt.Errorf("invalid frame guards in row %d", row)
+		if half == 1 && v != n {
+			return 0, fmt.Errorf("inconsistent frame payload")
 		}
-		for i := 0; i < 8; i++ {
-			v := bit(i + 2)
-			if v != bit(i+10) {
-				return 0, fmt.Errorf("inconsistent frame payload in row %d", row)
-			}
-			n |= v << (row*8 + i)
-		}
+		n = v
 	}
 	return n, nil
 }

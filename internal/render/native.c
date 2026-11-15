@@ -615,14 +615,17 @@ int panel_draw(panel *p) {
   if (e >= 0) p->revision++;
   return e < 0 ? e : 1;
 }
+// Frame code layout, matching internal/testmedia (CodeCells, CodeBits and
+// CodeHeight): one band of 40 cells, on/off guards, 18 bits, the 18 bits
+// again, on/off guards. Each half carries a complete identity.
+enum { code_bits = 18, code_cells = 2 * code_bits + 4, code_min_contrast = 3 * 16 };
+static int code_height(int h) { int c = h / 64 / 16 * 16; return c < 16 ? 16 : c; }
 void panel_read(panel *p, unsigned char *b) {
   glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
-  // Only the two code-row centers are needed by DecodeFrameIndex. Retain the
-  // full image coordinates/stride so the same decoder validates both rows.
-  for (int row = 0; row < 2; row++) {
-    int y = row * p->h / 8 + p->h / 16;
-    glReadPixels(0, y, p->w, 1, GL_RGBA, GL_UNSIGNED_BYTE, b + y * p->w * 4);
-  }
+  // Only the code band center row is needed by DecodeFrameIndex. Retain the
+  // full image coordinates/stride so the same decoder validates it.
+  int y = code_height(p->h) / 2;
+  glReadPixels(0, y, p->w, 1, GL_RGBA, GL_UNSIGNED_BYTE, b + y * p->w * 4);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 // Publish pixels only after the application validates the pair. Keeping a
@@ -699,28 +702,27 @@ void composite(panel *a, panel *b) {
   if (measuring && (readback_period <= 1 || ++readback_tick % readback_period == 0)) {
     readback_seq++;
     // Read the actual composed backbuffer, before submitting it. Each half of
-    // the fixture carries the complete sixteen-bit identity in two code rows.
+    // the fixture's code band carries the complete identity, thresholded
+    // halfway between that half's own guards (grey, limited range, PQ alike).
     // This verifies shader input selection as well as publication bookkeeping.
+    int sy = code_height(a->h) / 2, cw = a->w / code_cells;
     for (int side = 0; side < 2; side++) {
-      int id = 0, valid = wipe == 0.5f;
-      for (int row = 0; row < 2; row++) {
-        for (int cell = 0; cell < 10; cell++) {
-          int source_cell = side ? cell + 10 : cell;
-          int sx = source_cell * (a->w / 20) + (a->w / 20) / 2;
-          int sy = row * a->h / 8 + a->h / 16;
-          unsigned char rgba[4];
-          glReadPixels(x + (int)((double)sx * vw / a->w),
-                       y + (int)((double)(a->h - 1 - sy) * vh / a->h),
-                       1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-          int bit = rgba[0] + rgba[1] + rgba[2] >= 384;
-          if ((!side && cell < 2) || (side && cell >= 8)) {
-            if (bit != (cell % 2 == 0)) valid = 0;
-          } else {
-            int n = side ? cell : cell - 2;
-            id |= bit << (row * 8 + n);
-          }
-        }
+      int level[code_cells / 2];
+      for (int cell = 0; cell < code_cells / 2; cell++) {
+        int sx = (side * code_cells / 2 + cell) * cw + cw / 2;
+        unsigned char rgba[4];
+        glReadPixels(x + (int)((double)sx * vw / a->w),
+                     y + (int)((double)(a->h - 1 - sy) * vh / a->h),
+                     1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        level[cell] = rgba[0] + rgba[1] + rgba[2];
       }
+      // Left half: guards, then bits. Right half: bits, then guards.
+      int on = side ? level[code_bits] : level[0];
+      int off = side ? level[code_bits + 1] : level[1];
+      int first = side ? 0 : 2, id = 0;
+      int valid = wipe == 0.5f && on - off >= code_min_contrast;
+      for (int n = 0; n < code_bits; n++)
+        id |= (level[first + n] > (on + off) / 2) << n;
       composed_ids[side] = valid ? id : -1;
     }
   }
