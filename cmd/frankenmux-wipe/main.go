@@ -22,6 +22,7 @@ func main() {
 func run() error {
 	var o render.Options
 	var fixture, scratch string
+	var minutes float64
 	var alignment timeline.FrameAlignment
 	alignment.Anchors = [2]float64{math.NaN(), math.NaN()}
 	flag.StringVar(&o.HWDec, "hwdec", "no", "decoder selection: no (software baseline) or auto (opt-in hardware with software fallback)")
@@ -29,7 +30,8 @@ func run() error {
 	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
 	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
 	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
-	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) or retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment)")
+	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps)")
+	flag.Float64Var(&minutes, "fixture-minutes", 30, "length of the long and long2398 fixtures in minutes (at most 180)")
 	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
 	flag.IntVar(&o.ReadbackEvery, "readback-every", 1, "measurement: read back identities every N presents during timed playback (controls always read back)")
 	flag.StringVar(&scratch, "scratch", "", "retain generated measurement fixtures in this scratch directory")
@@ -80,7 +82,7 @@ func run() error {
 	if o.Duration < 0 {
 		return fmt.Errorf("auto-exit must be nonnegative")
 	}
-	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" {
+	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" && fixture != "long" && fixture != "long2398" {
 		return fmt.Errorf("unknown fixture %q", fixture)
 	}
 	if o.ReadbackEvery < 1 {
@@ -91,6 +93,9 @@ func run() error {
 	}
 	if o.RepairStress && !o.Measure {
 		return fmt.Errorf("--repair-stress requires --measure")
+	}
+	if minutes <= 0 || minutes > 180 {
+		return fmt.Errorf("--fixture-minutes must be in (0, 180]")
 	}
 	if scratch != "" && !o.Measure {
 		return fmt.Errorf("--scratch requires --measure")
@@ -105,6 +110,26 @@ func run() error {
 			dir = scratch
 		} else {
 			defer os.RemoveAll(dir)
+		}
+		if fixture == "long" || fixture == "long2398" {
+			// Same unedited shot timeline at two rates (contiguous IDs, which differ
+			// between rates, so the PTS oracle scores).
+			rates := [2][2]int{{24, 1}, {25, 1}}
+			if fixture == "long2398" {
+				rates = [2][2]int{{24000, 1001}, {24, 1}}
+			}
+			fmt.Println("generating scratch fixture", fixture)
+			for i, r := range rates {
+				l := testmedia.LongShotList(1920, 1080, r[0], r[1], minutes*60, false)
+				if o.Paths[i], _, e = testmedia.GenerateShots(context.Background(), l, testmedia.VariantA, dir); e != nil {
+					return e
+				}
+			}
+			o.CanvasWidth, o.CanvasHeight = 1920, 1080
+			if o.Duration == 0 {
+				o.Duration = 60
+			}
+			return render.Run(o)
 		}
 		s := testmedia.Spec{Width: 1920, Height: 1080, FPSNum: 24, FPSDen: 1, Frames: 1680, AudioTracks: 1}
 		if fixture == "4k10" {

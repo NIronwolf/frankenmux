@@ -51,3 +51,37 @@ changes their timestamps. `TestCadenceContentRelation` independently decodes bot
 cases and explicitly reports the current unit-slope retiming limitation. See
 [the sync evidence](../../docs/issue6-retimed-cadence-evidence.md) for the opt-in
 GUI diagnostic that must fail under current policy.
+
+## Shot-list fixtures
+
+`GenerateShots(ctx, list, variant, dir)` renders a `ShotList`: a timeline of
+static, low-entropy looks (a tinted background at one of eight brightness
+levels 30 apart, a faint grid and a box) with the frame code band on top. Shot
+times are in seconds, so one list renders the same timeline at any rate. Each
+shot is encoded separately as raw H.264 (small ffmpeg graphs, safe for Windows
+command-line limits), the streams are concatenated byte for byte, and muxed
+once to Matroska with exact frame timing (plus a FLAC sine track when
+`Audio` is set). libx264 is required; without it the call returns
+`ErrUnsupported`. A 30-minute 1080p side is about 64 MB and takes about a
+minute.
+
+Shots can start with a hard cut, a dissolve, or a linear fade through black,
+and can carry traps that are not cuts: a single white flash picture, a slow
+sideways pan, and `Near` (the previous look 24 levels brighter: a real cut with
+little visible difference). Variant B is an edit of A: `Only` shots appear in
+one variant, and `TrimB` shortens a shot's end in B. Frame IDs are positions
+on the master timeline (all shots), so a removed shot shows up as a jump in IDs.
+
+`ShotList.Truth(variant)` gives the ground truth in output picture numbers:
+cuts (including edit joins), gradual ranges, flashes, pans, and spans of
+consecutive IDs. `GenerateShots` writes it beside the video as JSON. Detection
+tests must ignore the frame code band, which changes every picture.
+
+`TestShotList` covers every case once in about a minute; `LongShotList` repeats
+a 15-minute pattern to any length. With `edits`, the first repetition carries
+the B edits, which leave a gap in variant A's IDs; playback measurement needs
+the unedited list, because it assumes contiguous IDs.
+`TestShots` checks every picture's ID and that a simple frame-difference
+detector finds exactly the true cuts and none of the traps. `TestLongShots`
+does the same for the 30-minute 1080p pair when `FRANKENMUX_LONG_DIR` is set.
+

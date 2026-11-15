@@ -136,6 +136,8 @@ bin/frankenmux-wipe --measure --fixture 1080 --auto-exit 60
 bin/frankenmux-wipe --measure --fixture 4k10 --auto-exit 60
 bin/frankenmux-wipe --measure --fixture mixed --auto-exit 60
 bin/frankenmux-wipe --measure --fixture retimed --auto-exit 60
+bin/frankenmux-wipe --measure --fixture long --auto-exit 1740
+bin/frankenmux-wipe --measure --fixture long2398 --fixture-minutes 10 --auto-exit 540
 ```
 
 `mixed` pairs a 24 fps A with a 25 fps B over the same 70 s timeline. `retimed`
@@ -144,6 +146,16 @@ pairs a 23.976 fps A with the same pictures retimed to 25 fps; it implies
 flags are given. `--compare-identity` scores pairs by the encoded frame ID
 instead of the PTS oracle, for retimed or re-encoded fixture paths; PTS-based
 clock and interval columns then describe the differing timestamps, not errors.
+
+`long` and `long2398` are the low-entropy shot-list fixtures (see
+`internal/testmedia/README.md`): 1080p, 30 minutes by default
+(`--fixture-minutes`), about 64 MB per side and about a minute to generate.
+`long` pairs 24 fps with 25 fps and `long2398` pairs 23.976 fps with 24 fps, both
+on the same shot timeline, so they show slip and repair over many minutes, and
+seeks far from the start. They are nearly static, so they do not load the
+decoder; keep using the 70 s fixtures for decode-load and keep-up checks. Stop
+the timed phase short of the end (`--auto-exit` below the length) unless the
+run is meant to test end-of-file behaviour.
 
 `--readback-every N` reads identities back every Nth present during the timed
 playback phase only; controls and landings always read back. Use it where
