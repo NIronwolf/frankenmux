@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -331,29 +330,7 @@ func TestProbeHostileNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := []string{
-		"-leading-dash.mkv",
-		"--version.mkv",
-		"-i.mkv",
-		"spaces  and   more.mkv",
-		"Ünïcödé 映画 ✓ – 🎬.mkv",
-		"quote'single`tick.mkv",
-		"$(touch pwned).mkv",
-		"semi;colon&and.mkv",
-		"[bracket].mkv",
-		"100%.mkv",
-		"%d.mkv",
-		"..mkv",
-		".hidden.mkv",
-		"trailing space .mkv",
-		"noextension",
-	}
-	if runtime.GOOS != "windows" {
-		// Names Windows cannot hold: " * ? | < > : \ and control characters.
-		names = append(names, "quote\"double.mkv", "*.mkv", "[bracket]?.mkv", "pipe|redir>in<.mkv", "concat-lookalike-a|b.mkv",
-			"http:colon.mkv", "pipe:0", "file:odd.mkv", "subfile,,start,0,end,0,,:x.mkv",
-			"line\nbreak.mkv", "tab\there.mkv", "esc\x1b[31m.mkv", "back\\slash.mkv", "-")
-	}
+	names := testmedia.HostileNames()
 	dir := t.TempDir()
 	for _, n := range names {
 		if err := os.WriteFile(filepath.Join(dir, n), data, 0600); err != nil {

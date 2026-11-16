@@ -29,7 +29,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	version := fs.Bool("version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [--json] FILE...\n       frankenmux probe --compare [--json] A B")
+		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

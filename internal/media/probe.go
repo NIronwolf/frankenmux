@@ -5,6 +5,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -147,4 +148,35 @@ func warnings(stderr string) []string {
 		}
 	}
 	return out
+}
+
+// FFprobeVersion returns the version string of the ffprobe that Probe would
+// run, in the same form as Source.FFprobeVersion. It reads no media.
+func FFprobeVersion(ctx context.Context) (string, error) {
+	cmd := exec.CommandContext(ctx, ffprobeCommand,
+		"-v", "error", "-hide_banner", "-print_format", "json", "-show_program_version")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("ffprobe: %w", ctx.Err())
+		}
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", fmt.Errorf("ffprobe not found: %w", err)
+		}
+		return "", fmt.Errorf("ffprobe: %w", err)
+	}
+	var raw struct {
+		ProgramVersion struct {
+			Version scalar `json:"version"`
+		} `json:"program_version"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
+		return "", fmt.Errorf("parse ffprobe version: %w", err)
+	}
+	v, ok := raw.ProgramVersion.Version.text()
+	if !ok {
+		return "", errors.New("ffprobe did not report its version")
+	}
+	return v, nil
 }

@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-11-16)
 - **Issue:** #37
-- **Date:** 2026-11-15 (revised after the cross-family and contrarian reviews on PR #39)
+- **Date:** 2026-11-15 (revised after the cross-family and contrarian reviews on PR #39;
+  clarified during implementation on PR #42)
 
 ## Context
 
@@ -39,8 +40,16 @@ and mapped drives; the data files themselves are kept off them.
    remote), or a network filesystem on Unix (`statfs` reports NFS, SMB/CIFS, FUSE and
    similar). It never writes next to media.
 3. **Connections and durability.**
-   - Every connection sets its pragmas when it opens: WAL, a busy timeout, and foreign
-     keys. `synchronous` is FULL for `frankenmux.db` and NORMAL for `cache.db`.
+   - Every connection sets its pragmas when it opens: a busy timeout and foreign keys.
+     `synchronous` is FULL for `frankenmux.db` and NORMAL for `cache.db`. WAL mode is
+     stored in the file, so it is set once, only after the file is confirmed to be ours.
+   - A file is ours if it has no tables yet, or it has the expected `meta` table and an
+     `application_id` of 0 or `0x46524D58` ("FRMX"). New databases get that
+     `application_id`. Any other SQLite file is never changed.
+   - Recovery from a damaged database (renaming it aside, then rebuilding) runs under an
+     exclusive lock on a sibling `.lock` file. Under the lock the app checks the file
+     again and moves it only if it is still damaged, so two instances cannot both
+     recover it.
    - Write transactions use `BEGIN IMMEDIATE`, stay short, and are retried as a whole a
      bounded number of times on `SQLITE_BUSY`. When the retries run out, the write fails
      with an error the user sees, and the change stays pending in memory so the user can
@@ -61,8 +70,10 @@ and mapped drives; the data files themselves are kept off them.
      - `schema_version`, the version written;
      - `min_reader` and `min_writer`, the oldest binary schema that may read or write it;
      - `write_seq`, which every write transaction increments.
-   - Each write transaction re-checks `schema_version`, and aborts if another instance
-     migrated the database meanwhile.
+   - Every write transaction reads `meta` and checks `min_writer` and `min_reader`
+     against the versions compiled into the binary. Reads check `min_reader` the same
+     way. If another instance migrated past what this binary supports, the write aborts
+     and changes nothing, and the instance switches to read-only or refuses.
    - A binary that does not meet `min_writer` opens the database read-only, and only if
      it meets `min_reader`. Otherwise it refuses with a clear message and changes
      nothing.
@@ -140,7 +151,7 @@ and mapped drives; the data files themselves are kept off them.
      3. three 1 MiB chunks, in order: the start, the middle (offset
         `floor((size - 1 MiB) / 2)`) and the end.
 
-     Files of 3 MiB or less are hashed whole after the header.
+     Files of 3 MiB or less are hashed whole, after the header and the size.
    - `sha256` is the whole file.
    - The file is checked before and after hashing, and the fingerprint is rejected if
      the file changed.
