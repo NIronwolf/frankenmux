@@ -3,7 +3,7 @@
 // Package settings is frankenmux's versioned settings.json: the editable
 // preference defaults of brief 04, stored per ADR 0003.
 //
-// The file is JSON with a "schema_version" and one object per group
+// The file is JSON with a "schema" and one object per group
 // (preservation, comparison, storage, output). Only keys the user has set are
 // written; every other key has a built-in default, so a new release can improve
 // a default for users who never chose a value. Unknown keys, in known groups or
@@ -11,15 +11,21 @@
 //
 // Rules this package enforces:
 //
-//   - A damaged file (not JSON, or a value that fails its validator) never
-//     stops the app and is never overwritten: Load reports the problems, with
-//     the key named, and the caller runs on defaults. The file stays untouched
-//     until the user fixes it or runs a full reset, which moves it aside first.
-//   - A file with a newer schema_version than this binary knows is read-only:
+//   - Reading never changes anything. A damaged file (not JSON, or a value that
+//     fails its validator) never stops the app: Load reports the problems, with
+//     the key named, and the caller runs on defaults. Only a write (Store.Modify:
+//     set, reset) moves the damaged file aside, as settings.json.broken-<UTC
+//     time>, and writes a new one (ADR 0003 item 5). A file that cannot be read,
+//     or names a path that cannot be resolved, is a problem with the machine,
+//     not the file: it is reported and never moved.
+//   - A file with a newer schema than this binary knows is read-only:
 //     defaults are used, nothing is downgraded or rewritten.
 //   - Every save is a read-modify-write under an exclusive lock on
 //     settings.lock (see Store.Modify), through a temp file, fsync and an atomic
 //     replace, and keeps the previous file as settings.json.bak.
+//   - A direct edit of a group struct inside Store.Modify is held to the same
+//     rules as Set: every field is validated and normalized, changed fields are
+//     written, and the stored hash is the hash of the normalized values.
 //   - The preservation group has a revision number and a content hash, which
 //     M4 decisions record (see Preservation, Settings.Preferences).
 //
@@ -33,12 +39,12 @@ import (
 	"slices"
 )
 
-// SchemaVersion is the schema_version this binary reads and writes.
+// Schema is the schema this binary reads and writes.
 //
 // Migration: a file with an older version would be migrated in memory on load
 // and rewritten, with a .bak, on the next save. Version 1 is the first, so
 // there is nothing to migrate yet.
-const SchemaVersion = 1
+const Schema = 1
 
 // File and lock names inside the config directory (ADR 0003).
 const (
@@ -166,6 +172,10 @@ func (s *Settings) clone() *Settings {
 type Problem struct {
 	Key     string `json:"key,omitempty"`
 	Message string `json:"message"`
+	// Environment marks a problem with the machine, not with the file's
+	// content: the file or a configured path could not be read or resolved. A
+	// file with only such problems is never moved aside.
+	Environment bool `json:"environment,omitempty"`
 }
 
 func (p Problem) Error() string {
@@ -179,42 +189,108 @@ func (p Problem) Error() string {
 // cache must stay clear of the media roots (the staging directory is the only
 // place frankenmux writes, and it must never be inside media inputs), and
 // staging must not overlap the cache, which is disposable.
+//
+// A path whose real location cannot be resolved (an error other than "does not
+// exist") is reported as a problem with Environment set: overlap safety is not
+// certified for it, and nothing is retried or guessed. See resolveExisting.
 func (s *Settings) crossProblems() []Problem {
 	var out []Problem
 	staging, stagingErr := s.StagingDir()
 	cacheDir, cacheErr := s.CacheDir()
-	check := func(id, label, dir string) {
-		for _, root := range s.Storage.MediaRoots {
-			if overlaps(s.env.goos, dir, root) {
-				out = append(out, Problem{Key: id, Message: fmt.Sprintf("the %s %q overlaps the media root %q (storage.media_roots): choose a directory outside every media root", label, dir, root)})
-			}
+	resolved := map[string]string{}
+	failed := map[string]bool{}
+	resolve := func(id, label, p string) (string, bool) {
+		if r, ok := resolved[p]; ok {
+			return r, true
+		}
+		if failed[p] {
+			return "", false
+		}
+		r, err := resolveExisting(p)
+		if err != nil {
+			failed[p] = true
+			out = append(out, Problem{Key: id, Environment: true, Message: fmt.Sprintf("cannot resolve the %s %q (%v): it is not known whether it overlaps the other storage paths, so it is not accepted; make the path reachable or choose another", label, p, err)})
+			return "", false
+		}
+		resolved[p] = r
+		return r, true
+	}
+	var roots []string
+	for _, root := range s.Storage.MediaRoots {
+		if r, ok := resolve("storage.media_roots", "media root", root); ok {
+			roots = append(roots, r)
+		} else {
+			roots = append(roots, "")
 		}
 	}
+	check := func(id, label, dir string) (string, bool) {
+		r, ok := resolve(id, label, dir)
+		if !ok {
+			return "", false
+		}
+		for i, rr := range roots {
+			if rr != "" && overlapsResolved(s.env.goos, r, rr) {
+				out = append(out, Problem{Key: id, Message: fmt.Sprintf("the %s %q overlaps the media root %q (storage.media_roots): choose a directory outside every media root", label, dir, s.Storage.MediaRoots[i])})
+			}
+		}
+		return r, true
+	}
+	var rs, rc string
+	var okS, okC bool
 	if stagingErr == nil {
-		check("storage.staging_dir", "staging directory", staging)
+		rs, okS = check("storage.staging_dir", "staging directory", staging)
 	}
 	if cacheErr == nil {
-		check("storage.cache_dir", "cache directory", cacheDir)
+		rc, okC = check("storage.cache_dir", "cache directory", cacheDir)
 	}
-	if stagingErr == nil && cacheErr == nil && overlaps(s.env.goos, staging, cacheDir) {
+	if okS && okC && overlapsResolved(s.env.goos, rs, rc) {
 		out = append(out, Problem{Key: "storage.staging_dir", Message: fmt.Sprintf("the staging directory %q overlaps the cache directory %q (storage.cache_dir), and the cache may be deleted at any time", staging, cacheDir)})
 	}
 	return out
 }
 
-// Validate checks the whole of s: every value against its validator, then the
-// cross-key rules. A Settings built through Set, Reset and Load always passes;
-// it exists for code that edits the group structs directly.
-func (s *Settings) Validate() []Problem {
+// canonicalize passes every field through its key's validator and stores the
+// normalized value back: languages become sorted, de-duplicated ISO 639-2/B
+// codes, paths are cleaned, and so on. It returns the fields that fail. It is
+// what makes a direct edit of a group struct equal to the same change through
+// Set: stored, hashed and compared values are always canonical.
+func (s *Settings) canonicalize() []Problem {
 	var out []Problem
-	for _, k := range Keys() {
-		v := k.get(s)
-		if _, err := k.norm(v); err != nil {
+	for _, k := range keys {
+		nv, err := k.norm(k.get(s))
+		if err != nil {
 			out = append(out, Problem{Key: k.ID, Message: err.Error()})
+			continue
 		}
+		k.put(s, nv)
 	}
-	if len(out) > 0 {
+	return out
+}
+
+// markChanged records as explicit (written to the file) every key whose value
+// differs from orig, which a direct edit of a group struct leaves unmarked.
+// A key that was explicit in orig and no longer is was reset, and stays reset.
+func (s *Settings) markChanged(orig *Settings) {
+	for _, k := range keys {
+		if equalValue(k.get(orig), k.get(s)) {
+			continue
+		}
+		if orig.explicit[k.ID] && !s.explicit[k.ID] {
+			continue
+		}
+		s.explicit[k.ID] = true
+	}
+}
+
+// Validate checks the whole of s without changing it: every value against its
+// validator, then the cross-key rules. A Settings built through Set, Reset and
+// Load always passes. Store.Modify runs the same checks on the result of a
+// callback that edited the group structs directly, and saves the normalized
+// values.
+func (s *Settings) Validate() []Problem {
+	c := s.clone()
+	if out := c.canonicalize(); len(out) > 0 {
 		return out
 	}
-	return s.crossProblems()
+	return c.crossProblems()
 }

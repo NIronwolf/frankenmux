@@ -83,12 +83,14 @@ func TestOverlaps(t *testing.T) {
 		{"linux", a + "-2", a, false}, // a sibling with a shared prefix is not inside
 		{"linux", filepath.Join(root, "Media"), a, false},
 	} {
-		if got := overlaps(tc.goos, tc.x, tc.y); got != tc.want {
-			t.Errorf("overlaps(%s, %s, %s) = %v", tc.goos, tc.x, tc.y, got)
+		if got, err := overlaps(tc.goos, tc.x, tc.y); err != nil || got != tc.want {
+			t.Errorf("overlaps(%s, %s, %s) = %v, %v", tc.goos, tc.x, tc.y, got, err)
 		}
 	}
 	// Windows and macOS volumes fold case.
-	if !overlaps("windows", filepath.Join(root, "Media", "x"), a) || !overlaps("darwin", filepath.Join(root, "MEDIA"), a) {
+	w, _ := overlaps("windows", filepath.Join(root, "Media", "x"), a)
+	d, _ := overlaps("darwin", filepath.Join(root, "MEDIA"), a)
+	if !w || !d {
 		t.Error("case-insensitive systems must treat Media and media as one directory")
 	}
 }
@@ -108,7 +110,7 @@ func TestOverlapsFollowsSymlinks(t *testing.T) {
 	}
 	// Staging reached through a link into the media root, in a part that does
 	// not exist yet.
-	if !overlaps("linux", filepath.Join(link, "staging"), media) {
+	if got, err := overlaps("linux", filepath.Join(link, "staging"), media); err != nil || !got {
 		t.Error("a symlink into the media root hid the overlap")
 	}
 }

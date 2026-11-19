@@ -44,8 +44,8 @@ func TestSaveWritesOnlyChosenKeysAndRoundTrips(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &top); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, raw)
 	}
-	if top["schema_version"] != float64(1) {
-		t.Errorf("schema_version: %v", top["schema_version"])
+	if top["schema"] != float64(1) {
+		t.Errorf("schema: %v", top["schema"])
 	}
 	pres := top["preservation"].(map[string]any)
 	if len(pres) != 2 || pres["preserve_chapters"] != false {
@@ -81,7 +81,7 @@ func TestSaveWritesOnlyChosenKeysAndRoundTrips(t *testing.T) {
 func TestUnknownKeysArePreserved(t *testing.T) {
 	st := testStore(t)
 	writeRaw(t, st, `{
-  "schema_version": 1,
+  "schema": 1,
   "future_top": {"nested": [1, 2, {"a": "b & <c>"}]},
   "preservation": {"subtitle_languages": ["eng"], "future_pref": 42},
   "integrations": {"radarr": {"url": "http://example.invalid"}},
@@ -212,11 +212,11 @@ func TestHandEditCountsAsAChange(t *testing.T) {
 
 func TestFileWithoutRevisionOrHash(t *testing.T) {
 	st := testStore(t)
-	writeRaw(t, st, `{"schema_version": 1, "output": {"write_manifest": false}}`)
+	writeRaw(t, st, `{"schema": 1, "output": {"write_manifest": false}}`)
 	if r := st.Load().Settings.PreferencesRevision(); r != 0 {
 		t.Errorf("default preservation, hand-written file: revision %d", r)
 	}
-	writeRaw(t, st, `{"schema_version": 1, "preservation": {"subtitle_languages": ["fre"]}}`)
+	writeRaw(t, st, `{"schema": 1, "preservation": {"subtitle_languages": ["fre"]}}`)
 	if r := st.Load().Settings.PreferencesRevision(); r != 1 {
 		t.Errorf("changed preservation, hand-written file: revision %d", r)
 	}
@@ -225,7 +225,7 @@ func TestFileWithoutRevisionOrHash(t *testing.T) {
 func TestInvalidValuesNameTheKeyAndNothingIsOverwritten(t *testing.T) {
 	st := testStore(t)
 	content := `{
-  "schema_version": 1,
+  "schema": 1,
   "preservation": {"main_audio_languages": ["eng", "klingon"], "subtitle_forced": "yes", "alternate_cuts": "merge"},
   "storage": {"staging_dir": "relative"}
 }`
@@ -249,40 +249,47 @@ func TestInvalidValuesNameTheKeyAndNothingIsOverwritten(t *testing.T) {
 	if res.Settings.PreferencesHash() != pinnedDefaultHash || res.Settings.Storage.StagingDir != "" {
 		t.Error("an invalid file leaked values into the settings in use")
 	}
-	// Writes are refused and leave the file byte for byte as it was.
-	_, err := st.Modify(context.Background(), func(s *Settings) error { return s.Set("output.write_manifest", "false") })
-	var inv *InvalidError
-	if !errors.As(err, &inv) || !strings.Contains(err.Error(), "preservation.main_audio_languages") {
-		t.Fatalf("err %v", err)
-	}
+	// Load did not touch the file.
 	if readRaw(t, st.Path()) != content {
-		t.Error("the invalid file was modified")
+		t.Fatal("Load modified the damaged file")
+	}
+	// A write keeps the damaged file under a .broken name, byte for byte, and
+	// writes a new file with the requested change on the defaults.
+	info, err := st.Modify(context.Background(), func(s *Settings) error { return s.Set("output.write_manifest", "false") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filepath.Base(info.MovedTo), "settings.json.broken-") || readRaw(t, info.MovedTo) != content {
+		t.Errorf("damaged file not kept intact: %q", info.MovedTo)
+	}
+	if got := st.Load(); got.State != StateOK || got.Settings.Output.WriteManifest || got.Settings.Preservation.Hash() != pinnedDefaultHash {
+		t.Errorf("new file: %s %v", got.State, got.Problems)
 	}
 	if _, err := os.Stat(st.BackupPath()); err == nil {
-		t.Error("a .bak was made of a file that was not replaced")
+		t.Error("a .bak was made of a file that was moved, not replaced")
 	}
 }
 
 func TestStructuralProblems(t *testing.T) {
 	for name, tc := range map[string]struct{ content, key, mention string }{
-		"not json":           {`{"schema_version": 1,`, "", "not a valid JSON object"},
+		"not json":           {`{"schema": 1,`, "", "not a valid JSON object"},
 		"empty file":         {``, "", "not a valid JSON object"},
 		"array":              {`[1]`, "", "not a valid JSON object"},
 		"null":               {`null`, "", "not a JSON object"},
-		"no schema":          {`{}`, "schema_version", "missing"},
-		"schema string":      {`{"schema_version": "1"}`, "schema_version", "whole number"},
-		"schema zero":        {`{"schema_version": 0}`, "schema_version", "whole number"},
-		"schema fraction":    {`{"schema_version": 1.5}`, "schema_version", "whole number"},
-		"group not object":   {`{"schema_version": 1, "storage": []}`, "storage", "object"},
-		"null value":         {`{"schema_version": 1, "output": {"write_manifest": null}}`, "output.write_manifest", "true or false"},
-		"list not strings":   {`{"schema_version": 1, "preservation": {"subtitle_languages": [1]}}`, "preservation.subtitle_languages", "list of strings"},
-		"revision negative":  {`{"schema_version": 1, "preferences_revision": -1}`, "preferences_revision", "0 or more"},
-		"hash malformed":     {`{"schema_version": 1, "preferences_hash": "abc"}`, "preferences_hash", "hex"},
-		"und in rule":        {`{"schema_version": 1, "preservation": {"subtitle_languages": ["und"]}}`, "preservation.subtitle_languages", "held for review"},
-		"empty main audio":   {`{"schema_version": 1, "preservation": {"main_audio_languages": []}}`, "preservation.main_audio_languages", "at least one"},
-		"staging in root":    {`{"schema_version": 1, "storage": {"media_roots": ["/m"], "staging_dir": "/m/out"}}`, "storage.staging_dir", "overlaps the media root"},
-		"cache in root":      {`{"schema_version": 1, "storage": {"media_roots": ["/m"], "cache_dir": "/m"}}`, "storage.cache_dir", "overlaps the media root"},
-		"huge schema number": {`{"schema_version": 99999999999999999999}`, "schema_version", "whole number"},
+		"no schema":          {`{}`, "schema", "missing"},
+		"schema string":      {`{"schema": "1"}`, "schema", "whole number"},
+		"schema zero":        {`{"schema": 0}`, "schema", "whole number"},
+		"schema fraction":    {`{"schema": 1.5}`, "schema", "whole number"},
+		"group not object":   {`{"schema": 1, "storage": []}`, "storage", "object"},
+		"null value":         {`{"schema": 1, "output": {"write_manifest": null}}`, "output.write_manifest", "true or false"},
+		"list not strings":   {`{"schema": 1, "preservation": {"subtitle_languages": [1]}}`, "preservation.subtitle_languages", "list of strings"},
+		"revision negative":  {`{"schema": 1, "preferences_revision": -1}`, "preferences_revision", "0 or more"},
+		"hash malformed":     {`{"schema": 1, "preferences_hash": "abc"}`, "preferences_hash", "hex"},
+		"und in rule":        {`{"schema": 1, "preservation": {"subtitle_languages": ["und"]}}`, "preservation.subtitle_languages", "held for review"},
+		"empty main audio":   {`{"schema": 1, "preservation": {"main_audio_languages": []}}`, "preservation.main_audio_languages", "at least one"},
+		"staging in root":    {`{"schema": 1, "storage": {"media_roots": ["/m"], "staging_dir": "/m/out"}}`, "storage.staging_dir", "overlaps the media root"},
+		"cache in root":      {`{"schema": 1, "storage": {"media_roots": ["/m"], "cache_dir": "/m"}}`, "storage.cache_dir", "overlaps the media root"},
+		"huge schema number": {`{"schema": 99999999999999999999}`, "schema", "whole number"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := testStore(t)
@@ -305,7 +312,7 @@ func TestStructuralProblems(t *testing.T) {
 func TestNewerSchemaIsReadOnly(t *testing.T) {
 	st := testStore(t)
 	// The rest of the file is in a future format and is not judged by today's rules.
-	content := `{"schema_version": 2, "preservation": {"subtitle_languages": "fr-FR"}, "something_new": {}}`
+	content := `{"schema": 2, "preservation": {"subtitle_languages": "fr-FR"}, "something_new": {}}`
 	writeRaw(t, st, content)
 	res := st.Load()
 	if res.State != StateNewer || res.FileSchema != 2 || len(res.Problems) != 0 {
@@ -320,8 +327,8 @@ func TestNewerSchemaIsReadOnly(t *testing.T) {
 	if !errors.As(err, &ro) || ro.FileSchema != 2 {
 		t.Fatalf("Modify: %v", err)
 	}
-	if _, err := st.Recover(ctx); !errors.As(err, &ro) {
-		t.Errorf("Recover on a newer file: %v", err)
+	if _, err := st.Modify(ctx, func(s *Settings) error { _, err := s.Reset(""); return err }); !errors.As(err, &ro) {
+		t.Errorf("full reset on a newer file: %v", err)
 	}
 	if readRaw(t, st.Path()) != content {
 		t.Error("the newer file was modified")
@@ -334,59 +341,156 @@ func TestNewerSchemaIsReadOnly(t *testing.T) {
 	}
 }
 
-func TestRecoverMovesAsideAndStartsFresh(t *testing.T) {
+func TestWriteQuarantinesDamagedFileAndStartsFresh(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
-	// Nothing to recover from a good or a missing file.
-	if moved, err := st.Recover(ctx); err != nil || moved != "" {
-		t.Fatalf("missing: %q %v", moved, err)
-	}
+	reset := func(s *Settings) error { _, err := s.Reset(""); return err }
 	mustSet(t, st, "preservation.preserve_chapters", "true")
 	mustSet(t, st, "preservation.subtitle_languages", "fre") // revision 2
-	if moved, err := st.Recover(ctx); err != nil || moved != "" {
-		t.Fatalf("valid file: %q %v", moved, err)
+	// A good file is not moved by a write.
+	if info, err := st.Modify(ctx, func(*Settings) error { return nil }); err != nil || info.MovedTo != "" || info.Wrote {
+		t.Fatalf("valid file: %+v %v", info, err)
 	}
+	// Reading a damaged file never moves it, however often.
 	// Invalid values, valid JSON: the old revision is still readable.
-	bad := strings.Replace(readRaw(t, st.Path()), `"fre"`, `"klingon"`, 1)
-	writeRaw(t, st, bad)
-	moved, err := st.Recover(ctx)
-	if err != nil || !strings.Contains(filepath.Base(moved), "settings.json.broken-") {
-		t.Fatalf("%q %v", moved, err)
+	good := readRaw(t, st.Path())
+	bad := strings.Replace(good, `"fre"`, `"klingon"`, 1)
+	if bad == good {
+		t.Fatalf("test edit did not apply:\n%s", good)
 	}
-	if readRaw(t, moved) != bad {
+	writeRaw(t, st, bad)
+	for i := 0; i < 3; i++ {
+		st.Load()
+	}
+	if readRaw(t, st.Path()) != bad {
+		t.Fatal("Load moved or changed the file")
+	}
+	info, err := st.Modify(ctx, reset)
+	if err != nil || !strings.Contains(filepath.Base(info.MovedTo), "settings.json.broken-") || !info.Wrote {
+		t.Fatalf("%+v %v", info, err)
+	}
+	if readRaw(t, info.MovedTo) != bad {
 		t.Error("the damaged file was not kept intact")
 	}
 	res := st.Load()
-	if res.State != StateOK || res.Settings.PreferencesRevision() != 3 || res.Settings.PreferencesHash() != pinnedDefaultHash {
+	if res.State != StateOK || res.Settings.PreferencesRevision() <= 2 || res.Settings.PreferencesHash() != pinnedDefaultHash {
 		t.Errorf("fresh file: %s rev %d", res.State, res.Settings.PreferencesRevision())
 	}
-	// Not JSON at all: restarts at 1, and a second recovery within the same
-	// second does not overwrite the first broken file.
+	rev := res.Settings.PreferencesRevision()
+	// Not JSON at all: a second quarantine in the same second does not overwrite
+	// the first broken file, and the revision restarts above zero.
 	writeRaw(t, st, "{{{")
-	moved2, err := st.Recover(ctx)
-	if err != nil || moved2 == moved {
-		t.Fatalf("%q %v", moved2, err)
+	info2, err := st.Modify(ctx, func(s *Settings) error { return s.Set("preservation.preserve_chapters", "true") })
+	if err != nil || info2.MovedTo == info.MovedTo || info2.MovedTo == "" {
+		t.Fatalf("%+v %v", info2, err)
 	}
-	if readRaw(t, moved2) != "{{{" || readRaw(t, moved) != bad {
+	if readRaw(t, info2.MovedTo) != "{{{" || readRaw(t, info.MovedTo) != bad {
 		t.Error("a broken file was overwritten")
 	}
-	if st.Load().Settings.PreferencesRevision() != 1 {
-		t.Error("revision after a non-JSON file")
+	got := st.Load().Settings
+	if !got.Preservation.PreserveChapters || got.PreferencesRevision() != 2 {
+		t.Errorf("set after a non-JSON file: chapters %v, revision %d (previous %d)", got.Preservation.PreserveChapters, got.PreferencesRevision(), rev)
 	}
 }
 
-func TestSetAfterRecoverWorks(t *testing.T) {
+func TestFailedChangeDoesNotQuarantine(t *testing.T) {
 	st := testStore(t)
-	writeRaw(t, st, "garbage")
-	if _, err := st.Recover(context.Background()); err != nil {
+	writeRaw(t, st, "{{{")
+	_, err := st.Modify(context.Background(), func(s *Settings) error { return s.Set("preservation.alternate_cuts", "bogus") })
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if readRaw(t, st.Path()) != "{{{" {
+		t.Error("the file was moved although the change failed")
+	}
+	if left, _ := filepath.Glob(st.Path() + ".broken-*"); len(left) != 0 {
+		t.Errorf("stray %v", left)
+	}
+}
+
+func TestQuarantineRechecksTheFile(t *testing.T) {
+	st := testStore(t)
+	writeRaw(t, st, "{{{")
+	res := st.Load()
+	// The file is repaired by hand between the load and the move.
+	good := `{"schema": 1, "output": {"write_manifest": false}}`
+	writeRaw(t, st, good)
+	if _, err := st.quarantine(res.fp); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("err %v", err)
+	}
+	if readRaw(t, st.Path()) != good {
+		t.Error("the repaired file was moved")
+	}
+}
+
+func TestUnreadableFileIsNotQuarantined(t *testing.T) {
+	st := testStore(t)
+	// A directory where the file should be: it cannot be read, and that is not a
+	// judgment on its content.
+	if err := os.MkdirAll(st.Path(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mustSet(t, st, "preservation.preserve_chapters", "true")
+	res := st.Load()
+	if res.State != StateInvalid || res.ContentDamaged() {
+		t.Fatalf("%+v", res)
+	}
+	_, err := st.Modify(context.Background(), func(s *Settings) error { return s.Set("output.write_manifest", "false") })
+	var inv *InvalidError
+	if !errors.As(err, &inv) {
+		t.Fatalf("err %v", err)
+	}
+	if fi, err := os.Stat(st.Path()); err != nil || !fi.IsDir() {
+		t.Error("the unreadable path was moved")
+	}
+}
+
+func TestSchemaFieldIsAuthoritative(t *testing.T) {
+	st := testStore(t)
+	// The ADR 0003 format, written by hand.
+	writeRaw(t, st, `{"schema":1,"preservation":{"preserve_chapters":true}}`)
+	res := st.Load()
+	if res.State != StateOK || !res.Settings.Preservation.PreserveChapters {
+		t.Fatalf("%s %v", res.State, res.Problems)
+	}
+	// A future schema in the ADR format is protected as newer, not judged damaged.
+	future := `{"schema":2,"preservation":{"subtitle_languages":"fr-FR"}}`
+	writeRaw(t, st, future)
+	res = st.Load()
+	if res.State != StateNewer || res.FileSchema != 2 || res.ContentDamaged() {
+		t.Fatalf("%+v", res)
+	}
+	_, err := st.Modify(context.Background(), func(s *Settings) error { _, err := s.Reset(""); return err })
+	var ro *ReadOnlyError
+	if !errors.As(err, &ro) || readRaw(t, st.Path()) != future {
+		t.Fatalf("future file touched or not protected: %v", err)
+	}
+	if left, _ := filepath.Glob(st.Path() + ".*"); len(left) != 0 {
+		t.Errorf("stray %v", left)
+	}
+	// There is no alias: schema_version is an unknown entry, and without
+	// schema the file is damaged.
+	writeRaw(t, st, `{"schema_version":1}`)
+	res = st.Load()
+	if res.State != StateInvalid || res.Problems[0].Key != "schema" {
+		t.Errorf("%+v", res)
+	}
+	writeRaw(t, st, `{"schema":1,"schema_version":9}`)
+	res = st.Load()
+	if res.State != StateOK || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "schema_version") {
+		t.Errorf("%+v", res)
+	}
+	// What is written uses schema only.
+	mustSet(t, st, "output.write_manifest", "false")
+	var top map[string]any
+	json.Unmarshal([]byte(readRaw(t, st.Path())), &top)
+	if top["schema"] != float64(1) {
+		t.Errorf("schema: %v", top["schema"])
+	}
 }
 
 func TestOversizeFileIsInvalid(t *testing.T) {
 	st := testStore(t)
-	writeRaw(t, st, `{"schema_version": 1, "pad": "`+strings.Repeat("x", maxFileSize)+`"}`)
+	writeRaw(t, st, `{"schema": 1, "pad": "`+strings.Repeat("x", maxFileSize)+`"}`)
 	res := st.Load()
 	if res.State != StateInvalid || !strings.Contains(res.Problems[0].Message, "larger than") {
 		t.Errorf("%+v", res)

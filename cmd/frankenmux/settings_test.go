@@ -191,7 +191,7 @@ func TestSettingsResetVariants(t *testing.T) {
 func TestSettingsDamagedFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	bad := `{"schema_version": 1, "preservation": {"subtitle_languages": ["klingon"]}}`
+	bad := `{"schema": 1, "preservation": {"subtitle_languages": ["klingon"]}}`
 	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -205,17 +205,21 @@ func TestSettingsDamagedFile(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(errb, "preservation.subtitle_languages") {
 		t.Errorf("validate: %d %q %q", code, out, errb)
 	}
-	code, out, errb = settingsRun(t, dir, "set", "output.write_manifest", "false")
-	if code != 1 || out != "" || !strings.Contains(errb, "left untouched") || !strings.Contains(errb, "settings reset") {
-		t.Errorf("set: %d %q %q", code, out, errb)
+	// Reading never moves it: show, get, validate and path, repeated.
+	for _, args := range [][]string{{"show"}, {"get", "output.write_manifest"}, {"validate"}, {"path"}, {"show", "--json"}} {
+		settingsRun(t, dir, args...)
 	}
 	if b, _ := os.ReadFile(path); string(b) != bad {
-		t.Error("the damaged file was modified")
+		t.Fatal("a read-only command changed the damaged file")
 	}
-	// A full reset moves it aside, never deletes it.
-	code, out, errb = settingsRun(t, dir, "reset")
-	if code != 0 || !strings.Contains(out, "settings.json.broken-") {
-		t.Errorf("reset: %d %q %q", code, out, errb)
+	if left, _ := filepath.Glob(path + ".broken-*"); len(left) != 0 {
+		t.Fatalf("a read-only command quarantined the file: %v", left)
+	}
+	// A write keeps the damaged file as settings.json.broken-<time>, never deletes
+	// it, and writes a new file with the change.
+	code, out, errb = settingsRun(t, dir, "set", "output.write_manifest", "false")
+	if code != 0 || !strings.Contains(out, "settings.json.broken-") || !strings.Contains(out, "output.write_manifest = false") {
+		t.Errorf("set: %d %q %q", code, out, errb)
 	}
 	matches, _ := filepath.Glob(path + ".broken-*")
 	if len(matches) != 1 {
@@ -224,8 +228,23 @@ func TestSettingsDamagedFile(t *testing.T) {
 	if b, _ := os.ReadFile(matches[0]); string(b) != bad {
 		t.Error("the moved file differs")
 	}
+	if code, out, _ := settingsRun(t, dir, "get", "output.write_manifest"); code != 0 || out != "false\n" {
+		t.Errorf("new file: %d %q", code, out)
+	}
 	if code, out, _ := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, "ok") {
-		t.Errorf("validate after reset: %d %q", code, out)
+		t.Errorf("validate after set: %d %q", code, out)
+	}
+	// A reset of a damaged file also keeps it and starts from the defaults.
+	os.WriteFile(path, []byte(bad), 0o600)
+	code, out, errb = settingsRun(t, dir, "reset")
+	if code != 0 || !strings.Contains(out, "settings.json.broken-") {
+		t.Errorf("reset: %d %q %q", code, out, errb)
+	}
+	if left, _ := filepath.Glob(path + ".broken-*"); len(left) != 2 {
+		t.Errorf("broken files after reset: %v", left)
+	}
+	if code, out, _ := settingsRun(t, dir, "get", "output.write_manifest"); code != 0 || out != "true\n" {
+		t.Errorf("after reset: %d %q", code, out)
 	}
 
 	// Not JSON at all.
@@ -239,7 +258,7 @@ func TestSettingsDamagedFile(t *testing.T) {
 func TestSettingsNewerSchema(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	content := `{"schema_version": 9, "preservation": {"subtitle_languages": ["fre"]}}`
+	content := `{"schema": 9, "preservation": {"subtitle_languages": ["fre"]}}`
 	os.WriteFile(path, []byte(content), 0o600)
 	code, out, errb := settingsRun(t, dir, "show")
 	if code != 0 || !strings.Contains(out, "subtitle_languages = eng  (default)") || !strings.Contains(out, "newer schema") || !strings.Contains(errb, "read-only") {
@@ -247,7 +266,7 @@ func TestSettingsNewerSchema(t *testing.T) {
 	}
 	for _, args := range [][]string{{"set", "output.write_manifest", "false"}, {"reset"}, {"reset", "output"}, {"validate"}} {
 		code, _, errb := settingsRun(t, dir, args...)
-		if code != 1 || !strings.Contains(errb, "schema_version 9") {
+		if code != 1 || !strings.Contains(errb, "schema 9") {
 			t.Errorf("%v: %d %q", args, code, errb)
 		}
 	}
@@ -265,11 +284,11 @@ func TestSettingsValidateStates(t *testing.T) {
 		t.Errorf("missing: %d %q", code, out)
 	}
 	settingsRun(t, dir, "set", "preservation.preserve_chapters", "true")
-	if code, out, _ := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, ": ok (schema_version 1, preferences revision 1)") {
+	if code, out, _ := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, ": ok (schema 1, preferences revision 1)") {
 		t.Errorf("ok: %d %q", code, out)
 	}
 	// Unknown keys are noted, not errors.
-	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"schema_version": 1, "later": 1}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"schema": 1, "later": 1}`), 0o600)
 	if code, out, _ := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, `note: unknown entry "later"`) {
 		t.Errorf("unknown: %d %q", code, out)
 	}

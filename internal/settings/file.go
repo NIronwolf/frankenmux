@@ -33,11 +33,13 @@ const (
 	StateOK State = "ok"
 	// StateMissing: there is no file; the defaults are in use. Not an error.
 	StateMissing State = "missing"
-	// StateNewer: the file's schema_version is newer than this binary knows. The
+	// StateNewer: the file's schema is newer than this binary knows. The
 	// defaults are in use and the file is read-only here.
 	StateNewer State = "newer-schema"
 	// StateInvalid: the file could not be read or parsed, or a value failed its
-	// validator. The defaults are in use and the file is left as it is.
+	// validator, or a configured path could not be resolved. The defaults are in
+	// use. Load leaves the file as it is; a write moves a file whose content is
+	// damaged aside (see Store.Modify).
 	StateInvalid State = "invalid"
 )
 
@@ -49,12 +51,33 @@ type LoadResult struct {
 	Settings *Settings
 	// Problems says what is wrong, key by key, when State is StateInvalid.
 	Problems []Problem
-	// FileSchema is the file's schema_version when State is StateNewer.
+	// FileSchema is the file's schema when State is StateNewer.
 	FileSchema int
 	// Notes lists non-fatal facts, such as unknown keys that are kept.
 	Notes []string
 
-	raw []byte // the file as read, for the .bak
+	raw []byte      // the file as read, for the .bak
+	fp  fingerprint // what was read, to recheck before moving a damaged file
+}
+
+// fingerprint identifies the content Load saw, so a write can check that the
+// file is still the same before it moves it aside. head is the first
+// maxFileSize+1 bytes at most, so a huge file is not read whole.
+type fingerprint struct {
+	head []byte
+	size int64
+}
+
+func (a fingerprint) equal(b fingerprint) bool {
+	return a.size == b.size && bytes.Equal(a.head, b.head)
+}
+
+// ContentDamaged reports whether the file itself is damaged (not JSON, a wrong
+// shape, a value that fails its validator): a write will keep it as
+// settings.json.broken-<time>. It is false when the problem is with the machine
+// (the file cannot be read, a path cannot be resolved), and for every other state.
+func (r LoadResult) ContentDamaged() bool {
+	return r.State == StateInvalid && !onlyEnvironment(r.Problems)
 }
 
 // ReadOnlyError is returned by a write when the file has a newer schema.
@@ -64,11 +87,14 @@ type ReadOnlyError struct {
 }
 
 func (e *ReadOnlyError) Error() string {
-	return fmt.Sprintf("%s has schema_version %d, newer than the %d this frankenmux understands: it is read-only here (defaults are in use); update frankenmux, or edit the file by hand", e.Path, e.FileSchema, SchemaVersion)
+	return fmt.Sprintf("%s has schema %d, newer than the %d this frankenmux understands: it is read-only here (defaults are in use); update frankenmux, or edit the file by hand", e.Path, e.FileSchema, Schema)
 }
 
-// InvalidError is returned by a write when the existing file is damaged. The
-// file is not touched.
+// InvalidError is returned by a write when the existing file is damaged and
+// cannot be moved aside because the problem is with the machine, not the file's
+// content (the file cannot be read, or a configured path cannot be resolved).
+// Nothing is touched. (A file whose content is damaged is moved aside by the
+// write instead; see Store.Modify.)
 type InvalidError struct {
 	Path     string
 	Problems []Problem
@@ -76,11 +102,11 @@ type InvalidError struct {
 
 func (e *InvalidError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s is not valid and was left untouched (defaults are in use):", e.Path)
+	fmt.Fprintf(&b, "%s cannot be checked right now, so nothing was changed (defaults are in use):", e.Path)
 	for _, p := range e.Problems {
 		fmt.Fprintf(&b, "\n  %s", p.Error())
 	}
-	b.WriteString("\nfix the file by hand, or run 'frankenmux settings reset' to move it aside and start from the defaults")
+	b.WriteString("\nthe file's content was not judged damaged and was not moved; fix the problem above and try again")
 	return b.String()
 }
 
@@ -108,16 +134,23 @@ func (st Store) BackupPath() string { return st.Path() + ".bak" }
 // and sees either the old or the new file, never a mix.
 func (st Store) Load() LoadResult {
 	res := LoadResult{Path: st.Path(), Settings: newSettings(st.env)}
-	raw, err := readLimited(st.Path())
+	fp, err := readFingerprint(st.Path())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		res.State = StateMissing
 		return res
 	case err != nil:
 		res.State = StateInvalid
-		res.Problems = []Problem{{Message: fmt.Sprintf("cannot read %s: %v", FileName, err)}}
+		res.Problems = []Problem{{Message: fmt.Sprintf("cannot read %s: %v", FileName, err), Environment: true}}
 		return res
 	}
+	res.fp = fp
+	if fp.size > maxFileSize {
+		res.State = StateInvalid
+		res.Problems = []Problem{{Message: fmt.Sprintf("%s is larger than %d bytes", FileName, maxFileSize)}}
+		return res
+	}
+	raw := fp.head
 	res.raw = raw
 	s, state, problems, notes, schema := decode(raw, st.env)
 	res.State, res.Problems, res.Notes, res.FileSchema = state, problems, notes, schema
@@ -127,26 +160,34 @@ func (st Store) Load() LoadResult {
 	return res
 }
 
-func readLimited(path string) ([]byte, error) {
+// readFingerprint reads at most maxFileSize+1 bytes of path and reports the
+// file's size.
+func readFingerprint(path string) (fingerprint, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return fingerprint{}, err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	head, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err != nil {
-		return nil, err
+		return fingerprint{}, err
 	}
-	if len(raw) > maxFileSize {
-		return nil, fmt.Errorf("the file is larger than %d bytes", maxFileSize)
+	size := int64(len(head))
+	if len(head) > maxFileSize {
+		fi, err := f.Stat()
+		if err != nil {
+			return fingerprint{}, err
+		}
+		size = fi.Size()
 	}
-	return raw, nil
+	return fingerprint{head: head, size: size}, nil
 }
 
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// decode parses a settings file. On a newer schema it stops after reading
-// schema_version, so a future format is never judged by today's rules.
+// decode parses a settings file. The "schema" field is authoritative (ADR 0003
+// item 5); there is no alias. On a newer schema it stops after reading it, so a
+// future format is never judged by today's rules.
 func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Problem, notes []string, schema int) {
 	invalid := func(ps ...Problem) (*Settings, State, []Problem, []string, int) {
 		return nil, StateInvalid, ps, nil, 0
@@ -159,15 +200,15 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		return invalid(Problem{Message: FileName + " is not a JSON object"})
 	}
 
-	sv, ok := top["schema_version"]
+	sv, ok := top["schema"]
 	if !ok {
-		return invalid(Problem{Key: "schema_version", Message: "missing; the file must say which schema it uses (expected " + fmt.Sprint(SchemaVersion) + ")"})
+		return invalid(Problem{Key: "schema", Message: "missing; the file must say which schema it uses (expected " + fmt.Sprint(Schema) + ")"})
 	}
 	ver, err := parseInt(sv)
 	if err != nil || ver < 1 {
-		return invalid(Problem{Key: "schema_version", Message: "want a whole number of 1 or more"})
+		return invalid(Problem{Key: "schema", Message: "want a whole number of 1 or more"})
 	}
-	if ver > SchemaVersion {
+	if ver > Schema {
 		return nil, StateNewer, nil, nil, ver
 	}
 
@@ -226,7 +267,7 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		}
 	}
 	for name, rv := range top {
-		if name == "schema_version" || name == "preferences_revision" || name == "preferences_hash" || slices.Contains(Groups, name) {
+		if name == "schema" || name == "preferences_revision" || name == "preferences_hash" || slices.Contains(Groups, name) {
 			continue
 		}
 		if s.extraTop == nil {
@@ -323,13 +364,13 @@ func marshalObject(entries []kv, indent string) json.RawMessage {
 	return buf.Bytes()
 }
 
-// encode renders s as the file's bytes: schema_version, the preservation
+// encode renders s as the file's bytes: schema, the preservation
 // revision and hash, each group with only the keys the user set (in table
 // order), then unknown groups and entries, sorted. Output has one entry per line,
 // two-space indents, lists on one line, and ends with a newline.
 func (s *Settings) encode() []byte {
 	top := []kv{
-		{key: "schema_version", val: marshalValue(SchemaVersion)},
+		{key: "schema", val: marshalValue(Schema)},
 		{key: "preferences_revision", val: marshalValue(s.revision)},
 		{key: "preferences_hash", val: marshalValue(s.Preservation.Hash())},
 	}
@@ -371,23 +412,47 @@ type SaveInfo struct {
 	// rewritten and no .bak was made.
 	Wrote bool
 	// Before and After are the preferences version around the change. They
-	// differ only when the preservation group's content changed.
+	// differ only when the preservation group's content changed, or when a
+	// damaged file was replaced (see MovedTo).
 	Before, After PreferencesVersion
 	// Notes are non-fatal facts from reading the file.
 	Notes []string
+	// MovedTo is where a damaged file was kept (settings.json.broken-<UTC
+	// time>) before the new file was written; empty if nothing was damaged.
+	MovedTo string
 }
 
 // Modify is the one way to change the file. Under an exclusive lock on
 // settings.lock it reads the file as it is now, calls change on that state,
-// validates the result and writes it: so two instances that change different
-// keys at the same time both keep their change, and neither overwrites the
-// other with a stale copy. change should apply only what the user asked for
-// (Set, SetValue, Reset). If change fails, nothing is written.
+// normalizes and validates the result and writes it: so two instances that
+// change different keys at the same time both keep their change, and neither
+// overwrites the other with a stale copy (this is the equivalent of ADR 0003's
+// "check size and hash, reload, re-apply only the changed keys": the lock is
+// taken before the load, so change always runs on the current file). If change
+// fails, nothing is written.
+//
+// change should apply what the user asked for with Set, SetValue or Reset. It
+// may also edit the group structs directly: every field is then passed through
+// its validator, the normalized values are what is stored and hashed, and each
+// field whose value changed is written to the file as an explicit setting, so an
+// acknowledged edit is always persisted and round-trips with the same
+// revision and hash. Language lists are canonical sets: their order does not
+// matter, they are stored sorted, and reordering one is not a change.
 //
 // It refuses, writing nothing, when the file has a newer schema
-// (*ReadOnlyError) or is damaged (*InvalidError). It creates the directory
-// (mode 0700) if needed, and does not create a file for a change that leaves
-// the defaults as the only content.
+// (*ReadOnlyError), and when the file cannot be read or a path in it cannot be
+// resolved (*InvalidError): those are problems with the machine, not
+// with the file, and the file is not moved. When the file's content is damaged (not
+// JSON, a value fails its validator), Modify applies change to the defaults,
+// and only if that succeeds moves the damaged file to settings.json.broken-<UTC
+// time> (after checking, still under the lock, that it still has the content
+// that was judged damaged) and writes the new file; the preferences revision
+// continues from the old file's when that can be read, plus one. SaveInfo.MovedTo
+// names the kept file. The lock is advisory: an editor that does not take it can
+// still change the file between the check and the move.
+//
+// It creates the directory (mode 0700) if needed, and does not create a file for
+// a change that leaves the defaults as the only content.
 func (st Store) Modify(ctx context.Context, change func(*Settings) error) (SaveInfo, error) {
 	lock, err := st.lock(ctx)
 	if err != nil {
@@ -410,19 +475,43 @@ func (st Store) lock(ctx context.Context) (*filelock.Lock, error) {
 	return lock, nil
 }
 
+// onlyEnvironment reports whether every problem is with the machine.
+func onlyEnvironment(ps []Problem) bool {
+	for _, p := range ps {
+		if !p.Environment {
+			return false
+		}
+	}
+	return len(ps) > 0
+}
+
 func (st Store) modifyLocked(res LoadResult, change func(*Settings) error) (SaveInfo, error) {
+	damaged := false
 	switch res.State {
 	case StateNewer:
 		return SaveInfo{}, &ReadOnlyError{Path: res.Path, FileSchema: res.FileSchema}
 	case StateInvalid:
-		return SaveInfo{}, &InvalidError{Path: res.Path, Problems: res.Problems}
+		if onlyEnvironment(res.Problems) {
+			return SaveInfo{}, &InvalidError{Path: res.Path, Problems: res.Problems}
+		}
+		damaged = true
+		// Start from the defaults. The revision continues from the old file's
+		// when it can be read, plus one, because the content is unknown.
+		res.Settings = newSettings(st.env)
+		res.Settings.revision = oldRevision(res.fp.head) + 1
+		res.raw = nil
 	}
 	s := res.Settings
+	orig := s.clone()
 	before := s.Preferences()
 	if err := change(s); err != nil {
 		return SaveInfo{}, err
 	}
-	if ps := s.Validate(); len(ps) > 0 {
+	if ps := s.canonicalize(); len(ps) > 0 {
+		return SaveInfo{}, ps[0]
+	}
+	s.markChanged(orig)
+	if ps := s.crossProblems(); len(ps) > 0 {
 		return SaveInfo{}, ps[0]
 	}
 	if h := s.Preservation.Hash(); h != s.loadedHash {
@@ -432,76 +521,70 @@ func (st Store) modifyLocked(res LoadResult, change func(*Settings) error) (Save
 	info := SaveInfo{Settings: s, Before: before, After: s.Preferences(), Notes: res.Notes}
 
 	data := s.encode()
-	if bytes.Equal(data, res.raw) {
-		return info, nil
-	}
-	if res.State == StateMissing && len(s.explicit) == 0 && s.extraTop == nil && s.extraGroup == nil {
-		return info, nil // nothing to record; do not create a file of defaults
-	}
-	if res.raw != nil {
-		// The previous file first, so a crash between the two writes leaves a
-		// current file and a .bak that agree.
-		if err := writeFileAtomic(st.BackupPath(), res.raw); err != nil {
-			return SaveInfo{}, fmt.Errorf("keep %s: %w", filepath.Base(st.BackupPath()), err)
+	if !damaged {
+		if bytes.Equal(data, res.raw) {
+			return info, nil
 		}
+		if res.State == StateMissing && len(s.explicit) == 0 && s.extraTop == nil && s.extraGroup == nil {
+			return info, nil // nothing to record; do not create a file of defaults
+		}
+		if res.raw != nil {
+			// The previous file first, so a crash between the two writes leaves a
+			// current file and a .bak that agree.
+			if err := writeFileAtomic(st.BackupPath(), res.raw); err != nil {
+				return SaveInfo{}, fmt.Errorf("keep %s: %w", filepath.Base(st.BackupPath()), err)
+			}
+		}
+	} else {
+		moved, err := st.quarantine(res.fp)
+		if err != nil {
+			return SaveInfo{}, err
+		}
+		info.MovedTo = moved
 	}
 	if err := writeFileAtomic(st.Path(), data); err != nil {
+		if info.MovedTo != "" {
+			return SaveInfo{}, fmt.Errorf("write a new %s (the damaged one is kept as %s): %w", FileName, info.MovedTo, err)
+		}
 		return SaveInfo{}, fmt.Errorf("write %s: %w", FileName, err)
 	}
 	info.Wrote = true
 	return info, nil
 }
 
-// Recover is the full reset of a damaged file. Under the lock it checks the
-// file again; if it is still not valid JSON or fails validation (but not if it
-// is merely newer: that stays read-only), it renames it to
-// settings.json.broken-<UTC time> and writes a fresh file of defaults. It
-// returns the name the old file was moved to, or "" when the file was fine and
-// nothing was done.
-//
-// The preferences revision continues from the old file's when that number can
-// still be read, and goes up by one, because the content is unknown; if the old
-// file is not JSON at all, it restarts at 1.
-func (st Store) Recover(ctx context.Context) (movedTo string, err error) {
-	lock, err := st.lock(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer lock.Release()
-	res := st.Load()
-	switch res.State {
-	case StateNewer:
-		return "", &ReadOnlyError{Path: res.Path, FileSchema: res.FileSchema}
-	case StateInvalid:
-	default:
-		return "", nil
-	}
-	base := 0
+// oldRevision reads preferences_revision from a damaged file, leniently; 0 when
+// it is not readable (not JSON, or no valid number).
+func oldRevision(raw []byte) int {
 	var lenient struct {
 		Revision json.RawMessage `json:"preferences_revision"`
 	}
-	if json.Unmarshal(res.raw, &lenient) == nil && lenient.Revision != nil {
+	if json.Unmarshal(raw, &lenient) == nil && lenient.Revision != nil {
 		if n, err := parseInt(lenient.Revision); err == nil && n >= 0 {
-			base = n
+			return n
 		}
 	}
+	return 0
+}
+
+// quarantine moves the damaged settings file to settings.json.broken-<UTC time>
+// (a numeric suffix keeps earlier ones) and returns the new name. It first
+// reads the file again and refuses if it no longer has the content that was
+// judged damaged. The caller holds the lock.
+func (st Store) quarantine(was fingerprint) (string, error) {
+	now, err := readFingerprint(st.Path())
+	if err != nil || !now.equal(was) {
+		return "", fmt.Errorf("%s changed while it was being saved; nothing was moved or written, try again", FileName)
+	}
 	stamp := time.Now().UTC().Format("20060102T150405Z")
-	movedTo = st.Path() + ".broken-" + stamp
+	movedTo := st.Path() + ".broken-" + stamp
 	for i := 2; ; i++ {
 		if _, err := os.Lstat(movedTo); errors.Is(err, os.ErrNotExist) {
 			break
 		}
 		movedTo = fmt.Sprintf("%s.broken-%s-%d", st.Path(), stamp, i)
 	}
-	if _, err := os.Lstat(st.Path()); err == nil {
-		if err := replaceFile(st.Path(), movedTo); err != nil {
-			return "", fmt.Errorf("move the damaged file aside: %w", err)
-		}
-	}
-	s := newSettings(st.env)
-	s.revision = base + 1
-	if err := writeFileAtomic(st.Path(), s.encode()); err != nil {
-		return movedTo, fmt.Errorf("write a fresh %s (the damaged one is kept as %s): %w", FileName, movedTo, err)
+	if err := replaceFile(st.Path(), movedTo); err != nil {
+		return "", fmt.Errorf("keep the damaged file as %s: %w", filepath.Base(movedTo), err)
 	}
 	return movedTo, nil
 }

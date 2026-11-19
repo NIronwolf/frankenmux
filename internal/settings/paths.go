@@ -5,6 +5,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -170,16 +171,26 @@ func normalizePath(in string, allowEmpty bool) (string, error) {
 // resolveExisting follows symbolic links in the part of p that exists and keeps
 // the rest as written, so a staging directory reached through a link into a
 // media root is still seen as inside it.
-func resolveExisting(p string) string {
+//
+// Only "does not exist" lets it step up to the parent. Any other error (access
+// denied, a stale network handle, an I/O error, a path through a file) means the
+// real location of p is unknown, and it returns that error: a caller must not
+// certify that p is clear of anything. A call into a hung network mount can still
+// block inside the operating system; staging (M5) checks again before it writes.
+func resolveExisting(p string) (string, error) {
 	rest := ""
 	cur := p
 	for {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(r, rest)
+		r, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return p
+			return p, nil
 		}
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent
@@ -189,9 +200,22 @@ func resolveExisting(p string) string {
 // overlaps reports whether a and b are the same directory or one is inside the
 // other. It errs on the side of "yes": Windows and macOS volumes are usually
 // case-insensitive, so there the comparison folds case, and a false alarm only
-// costs the user a different path.
-func overlaps(goos, a, b string) bool {
-	a, b = resolveExisting(a), resolveExisting(b)
+// costs the user a different path. It returns an error, and no answer, when
+// either path cannot be resolved (see resolveExisting).
+func overlaps(goos, a, b string) (bool, error) {
+	ra, err := resolveExisting(a)
+	if err != nil {
+		return false, err
+	}
+	rb, err := resolveExisting(b)
+	if err != nil {
+		return false, err
+	}
+	return overlapsResolved(goos, ra, rb), nil
+}
+
+// overlapsResolved compares two paths already passed through resolveExisting.
+func overlapsResolved(goos, a, b string) bool {
 	if goos == "windows" || goos == "darwin" {
 		a, b = strings.ToLower(a), strings.ToLower(b)
 	}

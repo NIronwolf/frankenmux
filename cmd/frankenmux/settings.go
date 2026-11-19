@@ -45,14 +45,17 @@ never matched by a language rule; it is held for review.
 
 'reset' with no argument puts every key back to its default. With a group or a
 key it resets just those. Reset removes the keys from the file, so a later
-release's better default reaches you. 'reset' with no argument on a damaged file
-moves it to settings.json.broken-<time> and starts over.
+release's better default reaches you.
 
 Every change is written under a lock, keeps the previous file as settings.json.bak,
-and keeps keys this version does not know. A damaged file is never overwritten:
-the program runs on the defaults and says what is wrong. A file written by a
-newer frankenmux (schema_version too high) is read-only. 'validate' exits 1 for
-either.
+and keeps keys this version does not know. A damaged file (not valid JSON, or a
+value that fails its check) never stops the program: it runs on the defaults and
+says what is wrong, and reading (show, get, validate, path) never changes the
+file. 'set' and 'reset' keep a damaged file as settings.json.broken-<time> and
+write a new one. A file that cannot be read, or that names a path that cannot be
+resolved, is reported and left where it is. A file written by a newer frankenmux
+(schema too high) is read-only: nothing is moved or rewritten. 'validate' exits 1
+for any of these.
 
 Preservation preferences carry a revision number and a content hash; both are
 shown, and are recorded with decisions.
@@ -121,7 +124,11 @@ func settingsCommand(ctx context.Context, args []string, stdout, stderr io.Write
 func warnLoad(stderr io.Writer, res settings.LoadResult) {
 	switch res.State {
 	case settings.StateInvalid:
-		fmt.Fprintf(stderr, "frankenmux: warning: %s is not valid; using the defaults and leaving the file as it is:\n", res.Path)
+		if res.ContentDamaged() {
+			fmt.Fprintf(stderr, "frankenmux: warning: %s is not valid; using the defaults. Reading does not change the file; 'set' or 'reset' keeps it as settings.json.broken-<time> and writes a new one:\n", res.Path)
+		} else {
+			fmt.Fprintf(stderr, "frankenmux: warning: %s cannot be fully checked; using the defaults. The file is not changed or moved:\n", res.Path)
+		}
 		for _, p := range res.Problems {
 			fmt.Fprintf(stderr, "  %s\n", p.Error())
 		}
@@ -215,13 +222,13 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 		out := struct {
 			Path        string                      `json:"path"`
 			State       settings.State              `json:"state"`
-			Schema      int                         `json:"schema_version"`
-			FileSchema  int                         `json:"file_schema_version,omitempty"`
+			Schema      int                         `json:"schema"`
+			FileSchema  int                         `json:"file_schema,omitempty"`
 			Preferences settings.PreferencesVersion `json:"preferences"`
 			Problems    []settings.Problem          `json:"problems,omitempty"`
 			Notes       []string                    `json:"notes,omitempty"`
 			Settings    []keyJSON                   `json:"settings"`
-		}{Path: res.Path, State: res.State, Schema: settings.SchemaVersion, FileSchema: res.FileSchema,
+		}{Path: res.Path, State: res.State, Schema: settings.Schema, FileSchema: res.FileSchema,
 			Preferences: s.Preferences(), Problems: res.Problems, Notes: res.Notes}
 		for _, k := range settings.Keys() {
 			out.Settings = append(out.Settings, describe(s, k))
@@ -235,7 +242,7 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 		settings.StateNewer:   "  (newer schema; read-only, the defaults are in use)",
 	}[res.State]
 	fmt.Fprintf(stdout, "file         %s%s\n", strconv.Quote(res.Path), state)
-	fmt.Fprintf(stdout, "schema       %d\n", settings.SchemaVersion)
+	fmt.Fprintf(stdout, "schema       %d\n", settings.Schema)
 	pv := s.Preferences()
 	fmt.Fprintf(stdout, "preferences  revision %d, hash %s\n", pv.Revision, pv.Hash)
 	for _, n := range res.Notes {
@@ -318,32 +325,31 @@ func settingsSet(ctx context.Context, st settings.Store, id, text string, stdout
 		return 1
 	}
 	v, _ := info.Settings.Value(id)
+	reportMoved(stdout, info)
 	fmt.Fprintf(stdout, "%s = %s\n", id, display(k, v))
 	reportSave(stdout, info)
 	return 0
+}
+
+// reportMoved says where a damaged file was kept, when a write had to move it.
+func reportMoved(stdout io.Writer, info settings.SaveInfo) {
+	if info.MovedTo != "" {
+		fmt.Fprintf(stdout, "the damaged settings file was kept as %s and a new settings file was written\n", strconv.Quote(info.MovedTo))
+	}
 }
 
 func reportSave(stdout io.Writer, info settings.SaveInfo) {
 	if !info.Wrote {
 		fmt.Fprintln(stdout, "unchanged; the file was not rewritten")
 	}
-	if info.After != info.Before {
+	if info.MovedTo != "" {
+		fmt.Fprintf(stdout, "preferences revision %d, hash %s\n", info.After.Revision, info.After.Hash)
+	} else if info.After != info.Before {
 		fmt.Fprintf(stdout, "preferences revision %d (was %d), hash %s\n", info.After.Revision, info.Before.Revision, info.After.Hash)
 	}
 }
 
 func settingsReset(ctx context.Context, st settings.Store, target string, stdout, stderr io.Writer) int {
-	if target == "" {
-		moved, err := st.Recover(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
-			return 1
-		}
-		if moved != "" {
-			fmt.Fprintf(stdout, "the damaged settings file was moved to %s\nsettings are back to their defaults\n", strconv.Quote(moved))
-			return 0
-		}
-	}
 	var was []string
 	info, err := st.Modify(ctx, func(s *settings.Settings) error {
 		// Note which keys the file set before Reset removes them.
@@ -359,9 +365,13 @@ func settingsReset(ctx context.Context, st settings.Store, target string, stdout
 		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
 		return 1
 	}
-	if len(was) == 0 {
+	switch {
+	case info.MovedTo != "":
+		reportMoved(stdout, info)
+		fmt.Fprintf(stdout, "%s is at its defaults\n", orAll(target))
+	case len(was) == 0:
 		fmt.Fprintf(stdout, "nothing to reset: %s is already at its defaults\n", orAll(target))
-	} else {
+	default:
 		fmt.Fprintf(stdout, "reset to the defaults: %s\n", strings.Join(was, ", "))
 	}
 	reportSave(stdout, info)
@@ -382,7 +392,7 @@ func settingsValidate(st settings.Store, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s: no settings file; the defaults are in use\n", res.Path)
 		return 0
 	case settings.StateOK:
-		fmt.Fprintf(stdout, "%s: ok (schema_version %d, preferences revision %d)\n", res.Path, settings.SchemaVersion, res.Settings.PreferencesRevision())
+		fmt.Fprintf(stdout, "%s: ok (schema %d, preferences revision %d)\n", res.Path, settings.Schema, res.Settings.PreferencesRevision())
 		for _, n := range res.Notes {
 			fmt.Fprintf(stdout, "note: %s\n", n)
 		}
