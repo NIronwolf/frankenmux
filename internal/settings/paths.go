@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package settings
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// EnvDir names the environment variable that overrides the config directory.
+const EnvDir = "FRANKENMUX_CONFIG_DIR"
+
+// appDir is the directory name every store location ends in (ADR 0003).
+const appDir = "frankenmux"
+
+// pathEnv is everything the OS-specific defaults depend on, so each OS's answer
+// can be tested on any machine.
+type pathEnv struct {
+	goos   string
+	getenv func(string) string
+	home   string
+}
+
+func realPathEnv() pathEnv {
+	home, _ := os.UserHomeDir()
+	return pathEnv{goos: runtime.GOOS, getenv: os.Getenv, home: home}
+}
+
+// DefaultDir returns the per-user config directory of this OS, where
+// settings.json lives (ADR 0003):
+//
+//	Linux    $XDG_CONFIG_HOME/frankenmux, else ~/.config/frankenmux
+//	Windows  %LOCALAPPDATA%\frankenmux\config
+//	macOS    ~/Library/Application Support/frankenmux
+//
+// Windows uses the local profile, not the roaming one, because paths such as
+// the staging directory are specific to one machine.
+func DefaultDir() (string, error) { return realPathEnv().configDir() }
+
+func (e pathEnv) configDir() (string, error) {
+	switch e.goos {
+	case "windows":
+		base := e.getenv("LOCALAPPDATA")
+		if base == "" {
+			return "", errors.New("%LOCALAPPDATA% is not set")
+		}
+		return filepath.Join(base, appDir, "config"), nil
+	case "darwin":
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, "Library", "Application Support", appDir), nil
+	default:
+		// The XDG specification says a relative $XDG_CONFIG_HOME is invalid.
+		if x := e.getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+			return filepath.Join(x, appDir), nil
+		}
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, ".config", appDir), nil
+	}
+}
+
+// DefaultStagingDir returns the OS default staging directory. Staged files are
+// the product, not a cache, so it sits beside the data store of ADR 0003:
+//
+//	Linux    $XDG_DATA_HOME/frankenmux/staging, else ~/.local/share/frankenmux/staging
+//	Windows  %LOCALAPPDATA%\frankenmux\data\staging
+//	macOS    ~/Library/Application Support/frankenmux/staging
+//
+// Staged files are large, so the owner will often point this at a bigger disk.
+func DefaultStagingDir() (string, error) { return realPathEnv().stagingDir() }
+
+func (e pathEnv) stagingDir() (string, error) {
+	switch e.goos {
+	case "windows":
+		base := e.getenv("LOCALAPPDATA")
+		if base == "" {
+			return "", errors.New("%LOCALAPPDATA% is not set")
+		}
+		return filepath.Join(base, appDir, "data", "staging"), nil
+	case "darwin":
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, "Library", "Application Support", appDir, "staging"), nil
+	default:
+		if x := e.getenv("XDG_DATA_HOME"); filepath.IsAbs(x) {
+			return filepath.Join(x, appDir, "staging"), nil
+		}
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, ".local", "share", appDir, "staging"), nil
+	}
+}
+
+// cacheDir mirrors cache.DefaultDir (kept separate so this package does
+// not import the cache). It is used only to check that the staging directory
+// does not overlap the cache, and to show the effective cache path.
+func (e pathEnv) cacheDir() (string, error) {
+	switch e.goos {
+	case "windows":
+		base := e.getenv("LOCALAPPDATA")
+		if base == "" {
+			return "", errors.New("%LOCALAPPDATA% is not set")
+		}
+		return filepath.Join(base, appDir, "cache"), nil
+	case "darwin":
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, "Library", "Caches", appDir), nil
+	default:
+		if x := e.getenv("XDG_CACHE_HOME"); filepath.IsAbs(x) {
+			return filepath.Join(x, appDir), nil
+		}
+		if e.home == "" {
+			return "", errors.New("cannot find the home directory")
+		}
+		return filepath.Join(e.home, ".cache", appDir), nil
+	}
+}
+
+// ResolveDir picks the config directory: the flag value if set, else the
+// FRANKENMUX_CONFIG_DIR environment variable, else the OS default. The result
+// is absolute.
+func ResolveDir(flagValue string) (string, error) {
+	dir := flagValue
+	if dir == "" {
+		dir = os.Getenv(EnvDir)
+	}
+	if dir == "" {
+		return DefaultDir()
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("config directory %q: %w", dir, err)
+	}
+	return abs, nil
+}
+
+// normalizePath checks one configured path and returns it cleaned. The empty
+// string is allowed only when allowEmpty (it means "the OS default").
+func normalizePath(in string, allowEmpty bool) (string, error) {
+	if in == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", errors.New("empty path")
+	}
+	if strings.ContainsRune(in, 0) {
+		return "", errors.New("path contains a NUL character")
+	}
+	if !filepath.IsAbs(in) {
+		return "", fmt.Errorf("%q is not an absolute path (relative paths and ~ are not expanded)", in)
+	}
+	clean := filepath.Clean(in)
+	if filepath.Dir(clean) == clean {
+		return "", fmt.Errorf("%q is a filesystem root", in)
+	}
+	return clean, nil
+}
+
+// resolveExisting follows symbolic links in the part of p that exists and keeps
+// the rest as written, so a staging directory reached through a link into a
+// media root is still seen as inside it.
+func resolveExisting(p string) string {
+	rest := ""
+	cur := p
+	for {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
+
+// overlaps reports whether a and b are the same directory or one is inside the
+// other. It errs on the side of "yes": Windows and macOS volumes are usually
+// case-insensitive, so there the comparison folds case, and a false alarm only
+// costs the user a different path.
+func overlaps(goos, a, b string) bool {
+	a, b = resolveExisting(a), resolveExisting(b)
+	if goos == "windows" || goos == "darwin" {
+		a, b = strings.ToLower(a), strings.ToLower(b)
+	}
+	return inside(a, b) || inside(b, a)
+}
+
+// inside reports whether child is parent or below it.
+func inside(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}

@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
+)
+
+const settingsUsage = `usage: frankenmux settings path        [--config-dir DIR]
+       frankenmux settings show        [--config-dir DIR] [--json]
+       frankenmux settings get         [--config-dir DIR] [--json] KEY
+       frankenmux settings set         [--config-dir DIR] KEY VALUE
+       frankenmux settings reset       [--config-dir DIR] [GROUP|KEY]
+       frankenmux settings validate    [--config-dir DIR]
+
+Show and change settings.json. Options go before KEY and VALUE.
+
+The file is in the per-user config directory (Linux: $XDG_CONFIG_HOME or
+~/.config; Windows: %LOCALAPPDATA%\frankenmux\config; macOS: ~/Library/
+Application Support; each in a frankenmux directory). Override it with
+--config-dir or the FRANKENMUX_CONFIG_DIR environment variable. 'path' prints
+the file's path.
+
+Keys are GROUP.NAME, for example preservation.subtitle_languages. 'show' lists
+every key with its value, whether it is the default, and what it does; groups
+are preservation, comparison, storage and output. 'get' prints one value: true
+or false, text, or a comma-separated list. With --json, show and get print JSON.
+
+'set' checks the value and names the key if it is wrong. For a list, VALUE is
+comma-separated ("eng,fre"), or a JSON array of strings for paths that contain
+commas; an empty VALUE is an empty list or, for a path, the OS default. Language
+lists take ISO 639-2 codes and also accept 2-letter codes and English names
+("en", "English" and "eng" all become eng), plus the words "original" (the
+film's original language) and "any". A track whose language is missing or und is
+never matched by a language rule; it is held for review.
+
+'reset' with no argument puts every key back to its default. With a group or a
+key it resets just those. Reset removes the keys from the file, so a later
+release's better default reaches you. 'reset' with no argument on a damaged file
+moves it to settings.json.broken-<time> and starts over.
+
+Every change is written under a lock, keeps the previous file as settings.json.bak,
+and keeps keys this version does not know. A damaged file is never overwritten:
+the program runs on the defaults and says what is wrong. A file written by a
+newer frankenmux (schema_version too high) is read-only. 'validate' exits 1 for
+either.
+
+Preservation preferences carry a revision number and a content hash; both are
+shown, and are recorded with decisions.
+`
+
+func settingsCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, settingsUsage)
+		return 2
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "-h", "-help", "--help", "help":
+		fmt.Fprint(stderr, settingsUsage)
+		return 0
+	case "path", "show", "get", "set", "reset", "validate":
+	default:
+		fmt.Fprintf(stderr, "frankenmux: settings: unknown command %q\n", sub)
+		fmt.Fprint(stderr, settingsUsage)
+		return 2
+	}
+	fs := flag.NewFlagSet("settings "+sub, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var dirFlag string
+	var asJSON bool
+	fs.StringVar(&dirFlag, "config-dir", "", "config directory (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
+	if sub == "show" || sub == "get" {
+		fs.BoolVar(&asJSON, "json", false, "print JSON")
+	}
+	fs.Usage = func() { fmt.Fprint(stderr, settingsUsage); fs.PrintDefaults() }
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	want := map[string][2]int{"path": {0, 0}, "show": {0, 0}, "get": {1, 1}, "set": {2, 2}, "reset": {0, 1}, "validate": {0, 0}}[sub]
+	if fs.NArg() < want[0] || fs.NArg() > want[1] {
+		fs.Usage()
+		return 2
+	}
+	dir, err := settings.ResolveDir(dirFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
+		return 1
+	}
+	st := settings.NewStore(dir)
+	switch sub {
+	case "path":
+		fmt.Fprintln(stdout, st.Path())
+		return 0
+	case "show":
+		return settingsShow(st, asJSON, stdout, stderr)
+	case "get":
+		return settingsGet(st, fs.Arg(0), asJSON, stdout, stderr)
+	case "set":
+		return settingsSet(ctx, st, fs.Arg(0), fs.Arg(1), stdout, stderr)
+	case "reset":
+		return settingsReset(ctx, st, fs.Arg(0), stdout, stderr)
+	default:
+		return settingsValidate(st, stdout, stderr)
+	}
+}
+
+// warnLoad tells the user, on stderr, that the settings in use are not the file's.
+func warnLoad(stderr io.Writer, res settings.LoadResult) {
+	switch res.State {
+	case settings.StateInvalid:
+		fmt.Fprintf(stderr, "frankenmux: warning: %s is not valid; using the defaults and leaving the file as it is:\n", res.Path)
+		for _, p := range res.Problems {
+			fmt.Fprintf(stderr, "  %s\n", p.Error())
+		}
+	case settings.StateNewer:
+		fmt.Fprintf(stderr, "frankenmux: warning: %s\n", (&settings.ReadOnlyError{Path: res.Path, FileSchema: res.FileSchema}).Error())
+	}
+}
+
+// display renders a value for people. Text that came from the file (paths) is
+// quoted, so escape sequences in it cannot reach the terminal.
+func display(k *settings.Key, v any) string {
+	switch k.Kind {
+	case settings.KindPath:
+		if s := v.(string); s != "" {
+			return strconv.Quote(s)
+		}
+		return "(OS default)"
+	case settings.KindPaths:
+		l := v.([]string)
+		if len(l) == 0 {
+			return "(none)"
+		}
+		q := make([]string, len(l))
+		for i, p := range l {
+			q[i] = strconv.Quote(p)
+		}
+		return strings.Join(q, ", ")
+	case settings.KindLanguages:
+		if l := v.([]string); len(l) == 0 {
+			return "(none)"
+		}
+	}
+	return settings.FormatValue(v)
+}
+
+// effective is the path a path key really means, for show.
+func effective(s *settings.Settings, k *settings.Key) (string, bool) {
+	var p string
+	var err error
+	switch k.ID {
+	case "storage.staging_dir":
+		p, err = s.StagingDir()
+	case "storage.cache_dir":
+		p, err = s.CacheDir()
+	default:
+		return "", false
+	}
+	if err != nil {
+		return "", false
+	}
+	return p, true
+}
+
+type keyJSON struct {
+	Key       string   `json:"key"`
+	Group     string   `json:"group"`
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
+	Allowed   []string `json:"allowed_values,omitempty"`
+	Value     any      `json:"value"`
+	Default   any      `json:"default"`
+	IsDefault bool     `json:"is_default"`
+	Explicit  bool     `json:"in_file"`
+	Effective string   `json:"effective_path,omitempty"`
+	Help      string   `json:"help"`
+}
+
+func describe(s *settings.Settings, k *settings.Key) keyJSON {
+	v, _ := s.Value(k.ID)
+	e, _ := effective(s, k)
+	return keyJSON{Key: k.ID, Group: k.Group, Name: k.Name, Kind: string(k.Kind), Allowed: k.Values,
+		Value: v, Default: k.Default(), IsDefault: s.IsDefault(k.ID), Explicit: s.IsExplicit(k.ID), Effective: e, Help: k.Help}
+}
+
+func writeJSON(stdout, stderr io.Writer, v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		fmt.Fprintf(stderr, "frankenmux: write output: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int {
+	res := st.Load()
+	warnLoad(stderr, res)
+	s := res.Settings
+	if asJSON {
+		out := struct {
+			Path        string                      `json:"path"`
+			State       settings.State              `json:"state"`
+			Schema      int                         `json:"schema_version"`
+			FileSchema  int                         `json:"file_schema_version,omitempty"`
+			Preferences settings.PreferencesVersion `json:"preferences"`
+			Problems    []settings.Problem          `json:"problems,omitempty"`
+			Notes       []string                    `json:"notes,omitempty"`
+			Settings    []keyJSON                   `json:"settings"`
+		}{Path: res.Path, State: res.State, Schema: settings.SchemaVersion, FileSchema: res.FileSchema,
+			Preferences: s.Preferences(), Problems: res.Problems, Notes: res.Notes}
+		for _, k := range settings.Keys() {
+			out.Settings = append(out.Settings, describe(s, k))
+		}
+		return writeJSON(stdout, stderr, out)
+	}
+	state := map[settings.State]string{
+		settings.StateOK:      "",
+		settings.StateMissing: "  (no file yet; the defaults are in use)",
+		settings.StateInvalid: "  (NOT VALID; the defaults are in use, the file is untouched)",
+		settings.StateNewer:   "  (newer schema; read-only, the defaults are in use)",
+	}[res.State]
+	fmt.Fprintf(stdout, "file         %s%s\n", strconv.Quote(res.Path), state)
+	fmt.Fprintf(stdout, "schema       %d\n", settings.SchemaVersion)
+	pv := s.Preferences()
+	fmt.Fprintf(stdout, "preferences  revision %d, hash %s\n", pv.Revision, pv.Hash)
+	for _, n := range res.Notes {
+		fmt.Fprintf(stdout, "note         %s\n", n)
+	}
+	for _, g := range settings.Groups {
+		fmt.Fprintf(stdout, "\n[%s]\n", g)
+		ks := settings.KeysIn(g)
+		if len(ks) == 0 {
+			fmt.Fprintln(stdout, "  (no settings yet)")
+		}
+		for _, k := range ks {
+			v, _ := s.Value(k.ID)
+			mark := "default"
+			if !s.IsDefault(k.ID) {
+				mark = "changed; default " + display(k, k.Default())
+			}
+			line := fmt.Sprintf("  %s = %s  (%s)", k.Name, display(k, v), mark)
+			if e, ok := effective(s, k); ok && k.Kind == settings.KindPath {
+				line += fmt.Sprintf("\n      in use: %s", strconv.Quote(e))
+			}
+			fmt.Fprintln(stdout, line)
+			for _, l := range wrap(k.Help, 74) {
+				fmt.Fprintf(stdout, "      %s\n", l)
+			}
+		}
+	}
+	return 0
+}
+
+// wrap breaks text into lines of at most width characters at spaces.
+func wrap(text string, width int) []string {
+	var lines []string
+	line := ""
+	for _, w := range strings.Fields(text) {
+		if line != "" && len(line)+1+len(w) > width {
+			lines = append(lines, line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += w
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+func settingsGet(st settings.Store, id string, asJSON bool, stdout, stderr io.Writer) int {
+	k, ok := settings.LookupKey(id)
+	if !ok {
+		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", settings.CheckText(id, ""))
+		return 1
+	}
+	res := st.Load()
+	warnLoad(stderr, res)
+	if asJSON {
+		return writeJSON(stdout, stderr, describe(res.Settings, k))
+	}
+	v, _ := res.Settings.Value(id)
+	if e, ok := effective(res.Settings, k); ok && v.(string) == "" {
+		v = e
+	}
+	fmt.Fprintln(stdout, settings.FormatValue(v))
+	return 0
+}
+
+func settingsSet(ctx context.Context, st settings.Store, id, text string, stdout, stderr io.Writer) int {
+	// A typo is rejected before anything is created or locked.
+	if err := settings.CheckText(id, text); err != nil {
+		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
+		return 1
+	}
+	k, _ := settings.LookupKey(id)
+	info, err := st.Modify(ctx, func(s *settings.Settings) error { return s.Set(id, text) })
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
+		return 1
+	}
+	v, _ := info.Settings.Value(id)
+	fmt.Fprintf(stdout, "%s = %s\n", id, display(k, v))
+	reportSave(stdout, info)
+	return 0
+}
+
+func reportSave(stdout io.Writer, info settings.SaveInfo) {
+	if !info.Wrote {
+		fmt.Fprintln(stdout, "unchanged; the file was not rewritten")
+	}
+	if info.After != info.Before {
+		fmt.Fprintf(stdout, "preferences revision %d (was %d), hash %s\n", info.After.Revision, info.Before.Revision, info.After.Hash)
+	}
+}
+
+func settingsReset(ctx context.Context, st settings.Store, target string, stdout, stderr io.Writer) int {
+	if target == "" {
+		moved, err := st.Recover(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
+			return 1
+		}
+		if moved != "" {
+			fmt.Fprintf(stdout, "the damaged settings file was moved to %s\nsettings are back to their defaults\n", strconv.Quote(moved))
+			return 0
+		}
+	}
+	var was []string
+	info, err := st.Modify(ctx, func(s *settings.Settings) error {
+		// Note which keys the file set before Reset removes them.
+		for _, k := range settings.Keys() {
+			if s.IsExplicit(k.ID) && (target == "" || target == k.Group || target == k.ID) {
+				was = append(was, k.ID)
+			}
+		}
+		_, err := s.Reset(target)
+		return err
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: settings: %v\n", err)
+		return 1
+	}
+	if len(was) == 0 {
+		fmt.Fprintf(stdout, "nothing to reset: %s is already at its defaults\n", orAll(target))
+	} else {
+		fmt.Fprintf(stdout, "reset to the defaults: %s\n", strings.Join(was, ", "))
+	}
+	reportSave(stdout, info)
+	return 0
+}
+
+func orAll(target string) string {
+	if target == "" {
+		return "settings"
+	}
+	return target
+}
+
+func settingsValidate(st settings.Store, stdout, stderr io.Writer) int {
+	res := st.Load()
+	switch res.State {
+	case settings.StateMissing:
+		fmt.Fprintf(stdout, "%s: no settings file; the defaults are in use\n", res.Path)
+		return 0
+	case settings.StateOK:
+		fmt.Fprintf(stdout, "%s: ok (schema_version %d, preferences revision %d)\n", res.Path, settings.SchemaVersion, res.Settings.PreferencesRevision())
+		for _, n := range res.Notes {
+			fmt.Fprintf(stdout, "note: %s\n", n)
+		}
+		return 0
+	case settings.StateNewer:
+		fmt.Fprintln(stderr, (&settings.ReadOnlyError{Path: res.Path, FileSchema: res.FileSchema}).Error())
+		return 1
+	}
+	fmt.Fprintf(stderr, "%s: not valid:\n", res.Path)
+	for _, p := range res.Problems {
+		fmt.Fprintf(stderr, "  %s\n", p.Error())
+	}
+	return 1
+}
