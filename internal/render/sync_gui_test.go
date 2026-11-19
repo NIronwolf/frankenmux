@@ -152,3 +152,38 @@ func TestInitialLanding(t *testing.T) {
 		}
 	}
 }
+
+// A mixed-rate pair that runs into EOF and is then paused must show the
+// follower picture that maps to A's presented picture (#29). Duration 3 runs
+// the 3 s pair to EOF; 0.5 stops it early; the same-rate pair is a control.
+// Run's final-pause measurement fails on any identity mismatch.
+func TestPauseAtEOF(t *testing.T) {
+	if os.Getenv("FRANKENMUX_GUI_SYNC") == "" {
+		t.Skip("requires opt-in desktop GUI")
+	}
+	dir := t.TempDir()
+	gen := func(name string) string {
+		p, err := testmedia.Generate(context.Background(), testmedia.Variants()[name], dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a24, b25 := gen("fps24"), gen("fps25")
+	for _, c := range []struct {
+		name     string
+		paths    [2]string
+		duration float64
+	}{
+		{"mixed-eof", [2]string{a24, b25}, 3},
+		{"mixed-early", [2]string{a24, b25}, 0.5},
+		{"same-rate-eof", [2]string{a24, a24}, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := Options{Paths: c.paths, Measure: true, Visible: true, Duration: c.duration, Width: 1280, Height: 720, CanvasWidth: 1280, CanvasHeight: 720}
+			if err := Run(o); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -83,7 +83,11 @@ frames immediately as before, and settle waits for any deferred frame. Windows
 `present` also re-snapshots a core whose render serial advanced after its
 snapshot instead of skipping that present. A Windows pause from playback waits
 for 100 ms without new frames, then exact-follows B if the covered pair differs.
-Linux keeps the original blocking draw, strict skip and pause settlement.
+On every platform a pause from playback exact-follows B when the settled pair
+differs, so a mixed-rate pair paused at EOF (each core holds its own last
+picture) shows the B picture that maps to A's presented picture; A is the
+reference. Linux keeps the original blocking draw and strict skip, and has no
+100 ms wait.
 
 Playback, seek and step are available when both first frames show. An optional
 packet PTS worker (`ffprobe -show_packets`, no full-file decode) starts after the

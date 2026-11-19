@@ -914,12 +914,16 @@ func run(o Options, startupOnly bool) error {
 			if e := settle(); e != nil {
 				return e
 			}
-			if pauseQuiesce && wasPlaying {
-				if e := quiesce(); e != nil {
-					return e
+			if wasPlaying {
+				if pauseQuiesce {
+					if e := quiesce(); e != nil {
+						return e
+					}
 				}
-				// Late queued pictures land per core, so a paused pair can end
-				// one picture apart. Restore it the same way paused controls do.
+				// Each core stops on its own last picture: a late queued picture
+				// (Windows) or a core that reached EOF first (mixed rates) can
+				// leave a paused pair one picture apart. A is the reference, so
+				// restore B the same way paused controls do.
 				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && valid && !matched {
 					if e := follow(); e != nil {
 						return e
