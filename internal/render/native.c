@@ -274,8 +274,12 @@ int forward_play(mpv_handle *client,unsigned long generation) {
 }
 void forward_detach(void) {forward_pause();}
 forward_state forward_read(void) {return (forward_state){forward_hold.generation,forward_hold.down,forward_hold.side,glfwGetTime()-forward_hold.pressed,glfwGetTime()-forward_hold.released,forward_dispatched};}
-static void on_focus(GLFWwindow *w,int focused) {(void)w;if (!focused) forward_pause();}
-void measurement_focus(int focused) {if(measuring || test_input) on_focus(window,focused);}
+static void apply_focus(int focused) {if (!focused) forward_pause();}
+// Scripted runs own their inputs, as for keys: a physical focus change (another window
+// taking focus on a shared desktop) must not cancel a scripted hold. Focus loss is
+// injected explicitly through measurement_focus.
+static void on_focus(GLFWwindow *w,int focused) {(void)w;if (measuring || test_input) return;apply_focus(focused);}
+void measurement_focus(int focused) {if(measuring || test_input) apply_focus(focused);}
 static int last_key, last_action, last_mods, last_injected;
 const char *measurement_input_state(void) {
   static char state[256];
