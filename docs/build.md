@@ -3,7 +3,9 @@
 The native renderer is opt-in (`mpvgl` plus cgo). The ordinary CLI and the
 wipe command's diagnostic stub build without native libraries; `make check`
 checks these portable paths, including a Windows stub. A stub executable is
-**not** a Windows rendering build. `make wipe` builds the real Linux renderer.
+**not** a Windows rendering build. `make wipe` builds the real Linux renderer;
+`make wipe-windows-cross` compile-checks the real Windows renderer from Linux
+(see below; it runs nothing).
 No new Go modules are used. System mpv, GLFW and OpenGL remain runtime dependencies;
 redistribution must include applicable GPL notices and sources.
 
@@ -131,6 +133,35 @@ for at least 60 seconds, pause/resume, seek, step both directions, drag the spli
 confirm aspect ratios and the HDR warning. Run both measurement variants below,
 record drops, CPU/GPU time and memory. Compare color against standalone mpv with
 the same options and obtain owner verification of color and wipe.
+
+## Windows cross-build check (Linux, CI)
+
+`make wipe-windows-cross` cross-compiles the native renderer for Windows from Linux.
+CI runs it on every PR (job `windows-native`), because the only runner is Linux.
+It builds `frankenmux-wipe` with `-tags mpvgl` (and `mpvgl optimus`) through cgo,
+runs `go vet -tags mpvgl ./...`, compiles every test binary without running it
+(`go test -run '^$' -exec /bin/true`), and compiles the C test harnesses in
+`internal/render/testdata` with the Windows compiler. That catches Windows-only
+compile errors and link errors such as a missing GL entry point.
+
+**It does not run anything on Windows.** Windows tests, the GUI tests and all
+runtime behavior are still checked only on the Windows laptop (see
+`needs/windows-validation` in [validation](validation.md)). A green job does not show
+that the program starts, renders or links against the right DLL versions at runtime.
+
+Requirements: `x86_64-w64-mingw32-gcc` (Debian/Ubuntu `gcc-mingw-w64-x86-64`, Arch
+`mingw-w64-gcc`), `pkg-config`, `curl`, `zstd`, Go matching go.mod. The mpv and GLFW
+headers and import libraries come from pinned MSYS2 UCRT64 packages, fetched by exact
+filename from `repo.msys2.org` and verified against SHA-256 sums in
+`scripts/windows-cross-deps.sh`. They are extracted (headers and `.dll.a` only, no DLLs)
+into `~/.cache/frankenmux/windows-cross`, or `$FRANKENMUX_WINDOWS_DEPS`, and are never
+committed. To update a pin, change the filename and sum in that script.
+
+Differences from the laptop build: the Debian/Ubuntu cross compiler targets the older
+`msvcrt` C runtime, while the MSYS2 libraries and the laptop build use UCRT. For
+import-library linking this does not matter, but the produced `.exe` is only a build
+artifact, not something to distribute. mpv's own dependencies (FFmpeg and others) are
+not needed, since only `libmpv.dll.a` is linked.
 
 ## Measurement
 

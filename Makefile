@@ -2,7 +2,7 @@ SHELL := bash
 VERSION := $(shell git describe --tags --always --dirty)
 LDFLAGS := -X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(VERSION)
 
-.PHONY: wipe fmt vet test build build-windows license licenses check
+.PHONY: wipe wipe-windows-cross fmt vet test build build-windows license licenses check
 fmt:
 	@files=$$(gofmt -l $$(find . -name '*.go' -not -path './local/*')); if [[ -n "$$files" ]]; then printf '%s\n' "$$files"; exit 1; fi
 vet:
@@ -15,6 +15,24 @@ build:
 wipe:
 	mkdir -p bin
 	CGO_ENABLED=1 go build -tags mpvgl -o bin/frankenmux-wipe ./cmd/frankenmux-wipe
+# Cross-compile the native Windows renderer (tags mpvgl, cgo) on Linux with mingw-w64
+# GCC and MSYS2 UCRT64 mpv/GLFW import libraries. This catches Windows-only compile and
+# link errors. It runs nothing: Windows tests still only run on the Windows laptop.
+# Needs x86_64-w64-mingw32-gcc, pkg-config, curl, zstd (see docs/build.md).
+WINDOWS_CC ?= x86_64-w64-mingw32-gcc
+wipe-windows-cross:
+	@command -v $(WINDOWS_CC) >/dev/null || { echo '$(WINDOWS_CC) not found (install mingw-w64 GCC)' >&2; exit 1; }
+	@prefix=$$(scripts/windows-cross-deps.sh) || exit $$?; \
+	export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=$(WINDOWS_CC) \
+	  PKG_CONFIG_PATH="$$prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$$prefix/lib/pkgconfig"; \
+	mkdir -p bin && \
+	go build -tags mpvgl -o bin/frankenmux-wipe-cross.exe ./cmd/frankenmux-wipe && \
+	go build -tags 'mpvgl optimus' -o bin/frankenmux-wipe-cross-nvidia.exe ./cmd/frankenmux-wipe && \
+	go vet -tags mpvgl ./... && \
+	go test -tags mpvgl -run '^$$' -exec /bin/true ./... && \
+	for src in input_queue refresh_policy; do \
+	  $(WINDOWS_CC) -std=c99 -Wall -Wextra -Werror -Iinternal/render -c internal/render/testdata/$$src.c -o bin/$$src-cross.o || exit $$?; \
+	done
 build-windows:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o bin/frankenmux.exe ./cmd/frankenmux
