@@ -22,14 +22,21 @@ func main() {
 
 // run is main without the process: it returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "probe" {
-		return probeCommand(ctx, args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "probe":
+			return probeCommand(ctx, args[1:], stdout, stderr)
+		case "export":
+			return exportCommand(ctx, args[1:], stdout, stderr)
+		case "db":
+			return dbCommand(ctx, args[1:], stdout, stderr)
+		}
 	}
 	fs := flag.NewFlagSet("frankenmux", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	version := fs.Bool("version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B")
+		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B\n       frankenmux export [--data-dir DIR] [--out FILE]\n       frankenmux db path|check [--data-dir DIR]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

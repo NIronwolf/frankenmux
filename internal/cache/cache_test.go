@@ -542,12 +542,12 @@ func TestWALIsTruncated(t *testing.T) {
 		t.Fatalf("a small write stays in the WAL below the limit: %v %v", fi, err)
 	}
 	// Past the limit, the write that crossed it truncates the WAL.
-	c.walLimit = 1
+	c.x.SetWALLimit(1)
 	mustGet(t, c, p, Refresh)
 	if fi, err := os.Stat(walPath); err == nil && fi.Size() != 0 {
 		t.Fatalf("WAL above its limit was not truncated: %d bytes", fi.Size())
 	}
-	c.walLimit = walLimitBytes
+	c.x.SetWALLimit(walLimitBytes)
 	mustGet(t, c, p, Refresh)
 
 	if err := c.Close(); err != nil {

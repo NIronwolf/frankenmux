@@ -2,7 +2,7 @@
 
 //go:build !linux && !darwin && !windows
 
-package cache
+package sqlitex
 
 // remoteReason cannot tell on this OS.
 func remoteReason(dir string) string { return "" }
