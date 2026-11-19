@@ -1466,6 +1466,8 @@ func run(o Options, startupOnly bool) error {
 			e = chapter(key == 267)
 		case 68:
 			dumpOptions()
+		case keyHelpH, keyHelpSlash:
+			fmt.Print(helpText())
 		case 70:
 			onMain(func() { C.fullscreen() })
 		}

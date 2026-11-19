@@ -2,8 +2,10 @@
 package render
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 )
@@ -101,4 +103,48 @@ func decodeInput(event int) (key, side int) {
 		side = 1
 	}
 	return
+}
+
+// GLFW key codes for the help key. H is 72. The slash key is 47; with Shift it
+// types '?' on a US layout. Shift is a modifier carried in the queue, so the
+// slash key is matched by code alone and both '/' and '?' show the help.
+const (
+	keyHelpH     = 72
+	keyHelpSlash = 47
+)
+
+// isHelpKey reports whether a decoded key code asks for the hotkey list.
+func isHelpKey(key int) bool { return key == keyHelpH || key == keyHelpSlash }
+
+// glossaryPath is where the help text sends the reader for the meaning of the
+// terms in the status line and window title.
+const glossaryPath = "docs/status-glossary.md"
+
+// hotkeys is the one list of bindings the help text prints. Keep it in step
+// with dispatchControl in render.go and with docs/build.md.
+var hotkeys = []struct{ keys, action string }{
+	{"Space", "pause / resume (resume keeps the pair you aligned)"},
+	{"Left / Right", "seek A back / forward 5 seconds"},
+	{"Shift+Left / Shift+Right", "seek B back / forward 5 seconds"},
+	{"0", "return to the start"},
+	{"1 to 9", "jump to 10% to 90% of A's duration"},
+	{"PgUp / PgDn", "previous / next chapter of A (B follows)"},
+	{", / .", "step A back / forward one picture (hold . to play A alone)"},
+	{"Shift+, / Shift+.", "step B back / forward one picture (hold . to play B alone)"},
+	{"Mouse drag (left button)", "move the vertical split"},
+	{"D", "print all effective mpv options"},
+	{"F", "toggle fullscreen"},
+	{"H or ?", "print this help"},
+	{"Q or Esc", "quit"},
+}
+
+// helpText is printed to stdout by the help key.
+func helpText() string {
+	var b strings.Builder
+	b.WriteString("frankenmux wipe hotkeys\n")
+	for _, h := range hotkeys {
+		fmt.Fprintf(&b, "  %-26s %s\n", h.keys, h.action)
+	}
+	fmt.Fprintf(&b, "Terms in the status line and title are explained in %s\n", glossaryPath)
+	return b.String()
 }

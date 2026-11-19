@@ -3,6 +3,7 @@ package render
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
@@ -163,6 +164,46 @@ func TestStepLanding(t *testing.T) {
 	} {
 		if got := stepLanding(c.id, c.delta, c.origin, c.frames); got != c.want {
 			t.Errorf("%+v: got %d", c, got)
+		}
+	}
+}
+
+func TestHelpKeys(t *testing.T) {
+	// Keys already handled by dispatchControl or the native callback.
+	bound := map[int]string{
+		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 81: "Q", 256: "Escape",
+		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
+	}
+	for k := 48; k <= 57; k++ {
+		bound[k] = "digit"
+	}
+	for _, k := range []int{keyHelpH, keyHelpSlash} {
+		if name, taken := bound[k]; taken {
+			t.Fatalf("help key %d collides with %s", k, name)
+		}
+		if !isHelpKey(k) {
+			t.Fatalf("key %d is not a help key", k)
+		}
+	}
+	for k := range bound {
+		if isHelpKey(k) {
+			t.Fatalf("key %d must not show help", k)
+		}
+	}
+	// Shift rides in the queue bit; the decoded key is still the base key.
+	if key, side := decodeInput(keyHelpSlash | 0x10000); !isHelpKey(key) || side != 1 {
+		t.Fatalf("shifted slash decoded to key=%d side=%d", key, side)
+	}
+}
+
+func TestHelpText(t *testing.T) {
+	text := helpText()
+	if !strings.Contains(text, glossaryPath) {
+		t.Fatal("help does not point to the glossary")
+	}
+	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q or Esc", "fullscreen", "mpv options"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("help is missing %q", want)
 		}
 	}
 }

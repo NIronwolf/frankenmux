@@ -44,6 +44,9 @@ Independent controls pause normal comparison and show ALIGNING (UNVALIDATED).
 Space resumes comparison using the selected pair as the new alignment.
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
+H or ? prints the hotkey list to stdout and points to the
+[status glossary](status-glossary.md), which explains every term in the status
+strip, title and console warnings.
 The title shows playing/paused, both PTS, HDR and playback-health warnings.
 Status properties arrive through typed mpv observations; the title updates at
 most four times per second. The compositor retains unchanged frames, redrawing
