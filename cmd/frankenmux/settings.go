@@ -68,7 +68,7 @@ staging or cache directory is inside, equal to or around a media root, that
 directory is reported as NOT USABLE (show, get, load warnings) until you set
 storage.staging_dir or storage.cache_dir to a directory outside every media
 root; everything else keeps working, and 'set' or 'reset' of other keys is not
-blocked. 'probe', 'pair show', 'pair open' and 'queue probe' also leave their cache
+blocked. 'probe', 'recommend', 'pair show', 'pair open' and 'queue probe' also leave their cache
 off, with a warning, if the directory they would use (--cache-dir, FRANKENMUX_CACHE_DIR or the default) is inside, equal to
 or around a media root.
 

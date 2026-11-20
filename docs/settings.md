@@ -117,7 +117,7 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   directory first** with `Store.CheckWritableDir(dir)` (or `Settings.CheckWritableDir`):
   not inside, equal to or around a protected media root (roots in use and invalid entries
   that are left out), whatever chose the path (flag, environment, settings, OS default).
-  `frankenmux probe`, `pair show`, `pair open` and `queue probe` do this for their cache
+  `frankenmux probe`, `recommend`, `pair show`, `pair open` and `queue probe` do this for their cache
   (`openCache`, `cmd/frankenmux/cachecheck.go`): if the
   directory is in a root, the cache is off for that run with a warning naming
   `--cache-dir` or `FRANKENMUX_CACHE_DIR`. Damaged or newer settings only warn, because

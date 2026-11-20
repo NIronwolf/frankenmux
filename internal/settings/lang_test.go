@@ -133,3 +133,16 @@ func TestMatchLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestLanguageName(t *testing.T) {
+	for in, want := range map[string]string{"eng": "English", "en": "English", "fra": "French", "ger": "German"} {
+		if got, ok := LanguageName(in); !ok || got != want {
+			t.Errorf("LanguageName(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"und", "mul", "xyz", ""} {
+		if got, ok := LanguageName(in); ok {
+			t.Errorf("LanguageName(%q) = %q, true; want not ok", in, got)
+		}
+	}
+}

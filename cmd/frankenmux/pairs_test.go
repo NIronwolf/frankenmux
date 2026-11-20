@@ -474,6 +474,7 @@ func TestPairShowSideBySide(t *testing.T) {
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, "container ") {
 			row = l
+			break // the side-by-side table comes first; the advisory table follows
 		}
 	}
 	if strings.Count(row, "container") != 2 {

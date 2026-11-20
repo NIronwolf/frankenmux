@@ -22,7 +22,7 @@ import (
 
 const pairUsage = `usage: frankenmux pair add [--title T] [--json] [--] A B
        frankenmux pair ls [--json]
-       frankenmux pair show [--json] [--no-cache] ID
+       frankenmux pair show [--json] [--no-cache] [--original-language L] ID
        frankenmux pair open [--wait] [--comparator PATH] [--no-cache] ID
        frankenmux pair archive ID
        frankenmux pair unarchive ID
@@ -43,6 +43,16 @@ show     Both files side by side: what ffprobe declares (through the probe
            changed      size or modification time differs from what was recorded
            missing      the file is gone
            unavailable  it cannot be checked now (unmounted share, permissions)
+         Then the component table: every video, audio and subtitle component and
+         the chapters of both files, each with a role, the reasons (fact, heuristic
+         or judgment), what your preservation preferences say to do with it (keep,
+         not needed, HELD for review; video is always your choice), what keeping
+         only A or only B would lose, and advisory context (codec, bit rate, size,
+         release labels) that never ranks a video. It is computed from the cached
+         probes, so changing a preference ('frankenmux settings set') updates it
+         without probing again. --original-language L gives the film's original
+         language. 'frankenmux recommend A B' does the same for two files that
+         are not a pair.
 open     Check both files, then launch frankenmux-wipe A B (found next to this
          program or on PATH) and mark the pair opened. Fingerprinting never delays
          playback: after the comparator has started, the partial fingerprint of
@@ -322,6 +332,11 @@ type showJSON struct {
 		A showProbe `json:"a"`
 		B showProbe `json:"b"`
 	} `json:"probes"`
+	// Proposal is the component inventory and the preference-driven proposal
+	// (see internal/recommend). Absent when either side has no probe;
+	// ProposalNote then says why.
+	Proposal     *proposalJSON `json:"proposal,omitempty"`
+	ProposalNote string        `json:"proposal_note,omitempty"`
 }
 
 func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -330,6 +345,7 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	noCache := fs.Bool("no-cache", false, "neither read nor write the probe cache")
 	cacheDir := fs.String("cache-dir", "", "cache directory (default: the OS per-user cache; env FRANKENMUX_CACHE_DIR)")
 	configDir := fs.String("config-dir", "", "config directory whose settings.json lists the media roots the cache must stay out of (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
+	orig := fs.String("original-language", "", "the film's original language (a code such as jpn, or a name), for the proposal")
 	pos, code, ok := parse(fs, args)
 	if !ok {
 		return code
@@ -370,10 +386,15 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 	}
 	probes := probeSides(ctx, c, e, stderr)
+	prop, note, code := showProposal(*configDir, *orig, probes, stderr)
+	if code != 0 {
+		return code
+	}
 	if *asJSON {
 		var out showJSON
 		out.Pair = e.JSON()
 		out.Probes.A, out.Probes.B = probes[0], probes[1]
+		out.Proposal, out.ProposalNote = prop, note
 		if err := writeJSON(stdout, out); err != nil {
 			fmt.Fprintf(stderr, "frankenmux: write output: %v\n", err)
 			return 1
@@ -381,7 +402,43 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 0
 	}
 	printShow(stdout, e, probes)
+	fmt.Fprintln(stdout)
+	if prop == nil {
+		fmt.Fprintf(stdout, "Components  not shown: %s\n", note)
+		return 0
+	}
+	if probes[0].Origin == "last-known" || probes[1].Origin == "last-known" {
+		fmt.Fprintln(stdout, "Components  (a side whose file cannot be read now is shown from its last cached probe)")
+	}
+	printProposal(stdout, *prop)
 	return 0
+}
+
+// showProposal builds the proposal for a pair from its two probes and the
+// preferences. It returns a nil proposal, with a note saying why, when a side
+// has no probe. Exit code 2 is for a bad --original-language, 1 for settings
+// that cannot be found at all; both are 0 otherwise.
+func showProposal(configDir, orig string, probes [2]showProbe, stderr io.Writer) (*proposalJSON, string, int) {
+	var missing []string
+	for i, name := range [2]string{"A", "B"} {
+		if probes[i].Source == nil {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, "no probe for " + strings.Join(missing, " and ") + " (the file could not be probed and has no cached probe)", 0
+	}
+	st, err := loadPreferences(configDir, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: pair show: %v\n", err)
+		return nil, "", 1
+	}
+	prop, err := propose(st, *probes[0].Source, *probes[1].Source, orig)
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: pair show: %v\n", err)
+		return nil, "", 2
+	}
+	return &prop, "", 0
 }
 
 // probeSides probes the sides that can be read (one batch, through the cache),
