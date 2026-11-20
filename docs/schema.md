@@ -64,6 +64,15 @@ transaction increments (the migration uses it to notice a write between its back
 | `last_opened` | Unix seconds, NULL if never opened. |
 | `archived` | 0 or 1. Pairs are archived, never deleted. |
 
+### Who writes version 1
+
+`frankenmux pair add` inserts sources and pairs (a pair of the same two sources, in either order, is
+never inserted twice); `pair open` updates a source's identity and fingerprint and sets
+`pairs.last_opened`; `pair archive` and `unarchive` set `pairs.archived`. Nothing is deleted. A queue
+state (`new`, `opened`, `source missing`, ...) is never stored: it is worked out on every run from the
+rows and the files on disk. The states `decided` and `needs reconsideration` come from a
+`inventory.Decider`, which the decisions work implements over its own tables (schema version 2).
+
 ## Export format
 
 `frankenmux export` writes one JSON object: `export_schema_version`, `frankenmux_version`, `database`

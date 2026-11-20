@@ -75,3 +75,19 @@ func classify(path string, err error) Availability {
 	}
 	return Unreachable
 }
+
+// Stat reports the current identity of path and whether it can be used as a
+// media file: Present with its identity, Gone (the file is not there), or
+// Unreachable (the answer is unknown: permissions, an unmounted share, an I/O
+// error; also a path that is no longer a regular file). It reads metadata only,
+// never content, and never the cache.
+func Stat(path string) (Identity, Availability, error) {
+	id, regular, err := statIdentity(path)
+	if err != nil {
+		return Identity{}, classify(path, err), err
+	}
+	if !regular {
+		return Identity{}, Unreachable, errors.New("not a regular file")
+	}
+	return id, Present, nil
+}

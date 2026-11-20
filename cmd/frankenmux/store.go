@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/inventory"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/store"
 )
 
@@ -48,6 +50,18 @@ Backups taken before each migration are in the backups directory next to the
 database.
 `
 
+// storeClock is the clock frankenmux.db stamps rows with; nil means time.Now.
+// Tests set it, because last_opened has a resolution of one second.
+var storeClock func() time.Time
+
+// sourceChecker and fingerprintHash are what the pair and queue commands check
+// and hash files with. Tests replace them to count stats, cancel mid-scan, or
+// stall a hash.
+var (
+	sourceChecker   = inventory.Checker{}
+	fingerprintHash inventory.HashFunc
+)
+
 // openStore resolves the data directory and opens frankenmux.db, printing the
 // reason on stderr when it cannot.
 func openStore(ctx context.Context, dirFlag string, stderr io.Writer) (*store.Store, bool) {
@@ -56,7 +70,10 @@ func openStore(ctx context.Context, dirFlag string, stderr io.Writer) (*store.St
 		fmt.Fprintf(stderr, "frankenmux: %v\n", err)
 		return nil, false
 	}
-	s, err := store.Open(ctx, dir, store.Options{Warn: func(m string) { fmt.Fprintf(stderr, "frankenmux: warning: %s\n", m) }})
+	s, err := store.Open(ctx, dir, store.Options{
+		Warn: func(m string) { fmt.Fprintf(stderr, "frankenmux: warning: %s\n", m) },
+		Now:  storeClock,
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "frankenmux: cannot use %s: %v\n", filepath.Join(dir, store.DBName), err)
 		return nil, false

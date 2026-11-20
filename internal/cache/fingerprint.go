@@ -146,6 +146,10 @@ func ComputeFingerprint(ctx context.Context, path, algo string) (value string, i
 type FP struct {
 	Algorithm string
 	Value     string
+	// Identity is the file identity the value is valid for: the one it was
+	// computed at, or the one the stored value matched. It is never read again
+	// after the hashing, so it cannot belong to a different version of the file.
+	Identity Identity
 	// FromCache is true when the stored value was still valid (the identity
 	// did not change) and no file content was read.
 	FromCache bool
@@ -178,13 +182,13 @@ func (c *Cache) Fingerprint(ctx context.Context, path, algo string) (FP, error) 
 		fp.CacheErr = serr
 	}
 	if stored != "" {
-		fp.Value, fp.FromCache = stored, true
+		fp.Value, fp.FromCache, fp.Identity = stored, true, id
 	} else {
 		value, at, err := ComputeFingerprint(ctx, key, algo)
 		if err != nil {
 			return FP{}, err
 		}
-		fp.Value = value
+		fp.Value, fp.Identity = value, at
 		if perr := c.putFingerprint(ctx, key, algo, value, at); perr != nil {
 			fp.CacheErr = errors.Join(fp.CacheErr, perr)
 		}
