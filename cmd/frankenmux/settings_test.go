@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -560,7 +559,7 @@ func TestSettingsDefaultDirInsideMediaRootIsUnusableNotARootLoss(t *testing.T) {
 
 	code, out, errb := settingsRun(t, dir, "show")
 	flat := strings.ReplaceAll(out, "\n      ", " ")
-	if code != 0 || strings.Count(flat, "NOT USABLE") != 2 || !strings.Contains(flat, "media_roots = "+strconv.Quote(media)) || !strings.Contains(flat, "preserve_chapters = true") {
+	if code != 0 || strings.Count(flat, "NOT USABLE") != 2 || !strings.Contains(flat, "media_roots = "+quoteText(media)) || !strings.Contains(flat, "preserve_chapters = true") {
 		t.Errorf("show: %d\n%s\n%s", code, out, errb)
 	}
 	if !strings.Contains(errb, "overlaps a media root") && !strings.Contains(errb, "overlaps the media root") {

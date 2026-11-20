@@ -11,10 +11,10 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/humantext"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/inventory"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/store"
@@ -601,28 +601,5 @@ func sourceSummary(s media.Source) []string {
 	return lines
 }
 
-// quoteText wraps s in plain double quotes for human output. Unlike
-// strconv.Quote it leaves backslashes and quotes alone, so a Windows path reads
-// as the path (C:\media\a.mkv, not C:\\media\\a.mkv). Control characters and
-// invalid UTF-8 are still escaped, so a hostile file name cannot move the
-// cursor or recolor the terminal. JSON output does its own escaping.
-func quoteText(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for i, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) {
-			if r == utf8.RuneError {
-				if _, n := utf8.DecodeRuneInString(s[i:]); n == 1 {
-					fmt.Fprintf(&b, `\x%02x`, s[i])
-					continue
-				}
-			}
-			q := strconv.QuoteRune(r) // 'x' with Go escapes
-			b.WriteString(q[1 : len(q)-1])
-			continue
-		}
-		b.WriteRune(r)
-	}
-	b.WriteByte('"')
-	return b.String()
-}
+// quoteText is the shared human-output quoting (see humantext.Quote).
+func quoteText(s string) string { return humantext.Quote(s) }

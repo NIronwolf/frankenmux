@@ -198,10 +198,10 @@ func printCache(w io.Writer, info cacheInfo) {
 		fmt.Fprintf(w, "  fingerprint %s %s\n", info.Fingerprint.Algorithm, info.Fingerprint.Value)
 	}
 	if info.FingerprintError != "" {
-		fmt.Fprintf(w, "  fingerprint failed: %s\n", strconv.Quote(info.FingerprintError))
+		fmt.Fprintf(w, "  fingerprint failed: %s\n", quoteText(info.FingerprintError))
 	}
 	for _, p := range info.MovedFrom {
-		fmt.Fprintf(w, "  candidate move: same fingerprint as %s, which is gone (not relinked)\n", strconv.Quote(p))
+		fmt.Fprintf(w, "  candidate move: same fingerprint as %s, which is gone (not relinked)\n", quoteText(p))
 	}
 }
 
@@ -298,7 +298,7 @@ func probeFiles(ctx context.Context, c *cache.Cache, f probeFlags, paths []strin
 		info := infoFor(c, o)
 		if o.Err != nil {
 			failed = true
-			fmt.Fprintf(stderr, "frankenmux: probe %s: %v\n", strconv.Quote(o.Path), o.Err)
+			fmt.Fprintf(stderr, "frankenmux: probe %s: %v\n", quoteText(o.Path), o.Err)
 			results = append(results, probeResult{Path: o.Path, Error: o.Err.Error(), cacheInfo: info})
 			return
 		}
@@ -329,14 +329,14 @@ func probeFiles(ctx context.Context, c *cache.Cache, f probeFlags, paths []strin
 }
 
 // The human summary prints every string that came from the file (path, title,
-// language) through strconv.Quote, so escape sequences in a hostile tag cannot
+// language) through quoteText, so escape sequences in a hostile tag cannot
 // reach the terminal.
 
 const unknown = "?"
 
 func q(o media.Opt[string]) string {
 	if v, ok := o.Get(); ok {
-		return strconv.Quote(v)
+		return quoteText(v)
 	}
 	return unknown
 }
@@ -407,7 +407,7 @@ func flags(names []string, facts ...media.Fact[bool]) string {
 
 func printSource(w io.Writer, s media.Source) {
 	c := s.Container
-	fmt.Fprintf(w, "%s\n", strconv.Quote(s.Path))
+	fmt.Fprintf(w, "%s\n", quoteText(s.Path))
 	fmt.Fprintf(w, "  container  %s  duration %s  start %s  size %s  bitrate %s  chapters %d\n",
 		word(c.Format), seconds(c.Duration), seconds(c.Start), num(c.Size, "%d B"), bitrate(c.BitRate), len(s.Chapters))
 	for _, v := range s.Video {
@@ -448,7 +448,7 @@ func printSource(w io.Writer, s media.Source) {
 		fmt.Fprintf(w, "  chapter    %s - %s  %s\n", seconds(c.Start), seconds(c.End), q(c.Title))
 	}
 	for _, m := range s.Warnings {
-		fmt.Fprintf(w, "  warning    %s\n", strconv.Quote(m))
+		fmt.Fprintf(w, "  warning    %s\n", quoteText(m))
 	}
 	fmt.Fprintf(w, "  ffprobe %s  schema %d\n", word(s.FFprobeVersion), s.SchemaVersion)
 }
@@ -555,12 +555,12 @@ func compareCommand(ctx context.Context, c *cache.Cache, f probeFlags, pathA, pa
 	var infos [2]cacheInfo
 	for i, o := range outs {
 		if o.Err != nil {
-			fmt.Fprintf(stderr, "frankenmux: probe %s: %v\n", strconv.Quote(o.Path), o.Err)
+			fmt.Fprintf(stderr, "frankenmux: probe %s: %v\n", quoteText(o.Path), o.Err)
 			return 1
 		}
 		warnCache(stderr, o)
 		if len(o.Result.Source.Video) == 0 {
-			fmt.Fprintf(stderr, "frankenmux: %s has no video stream\n", strconv.Quote(o.Path))
+			fmt.Fprintf(stderr, "frankenmux: %s has no video stream\n", quoteText(o.Path))
 			return 1
 		}
 		colors[i] = o.Result.Source.Video[0].Color
@@ -576,7 +576,7 @@ func compareCommand(ctx context.Context, c *cache.Cache, f probeFlags, pathA, pa
 		}
 		return 0
 	}
-	fmt.Fprintf(stdout, "A  %s\nB  %s\n(first video stream of each)\n\n", strconv.Quote(pathA), strconv.Quote(pathB))
+	fmt.Fprintf(stdout, "A  %s\nB  %s\n(first video stream of each)\n\n", quoteText(pathA), quoteText(pathB))
 	for _, fr := range res.Fields {
 		fmt.Fprintf(stdout, "%-16s %s\n    A: %s\n    B: %s\n    %s\n", fr.Field, strings.ToUpper(string(fr.Verdict)), fr.A, fr.B, fr.Why)
 	}

@@ -397,3 +397,128 @@ func TestForeignDatabaseIsNotSwitchedToWAL(t *testing.T) {
 		})
 	}
 }
+
+// swapFile replaces path with a different file of the same size and mtime, the
+// way an editor or a sync client would (write a sibling, rename over).
+func swapFile(t *testing.T, path string, content []byte, mtime time.Time) {
+	t.Helper()
+	tmp := path + ".swap"
+	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readHook runs fn once, on the first read of the file, then reads normally.
+type readHook struct {
+	fpFile
+	fn   func()
+	done bool
+}
+
+func (h *readHook) ReadAt(p []byte, off int64) (int, error) {
+	if !h.done {
+		h.done = true
+		h.fn()
+	}
+	return h.fpFile.ReadAt(p, off)
+}
+
+func (h *readHook) Read(p []byte) (int, error) {
+	if !h.done {
+		h.done = true
+		h.fn()
+	}
+	return h.fpFile.Read(p)
+}
+
+func TestFingerprintRejectsFileReplacedMidRead(t *testing.T) {
+	for _, algo := range []string{AlgoPartial, AlgoFull} {
+		p := randomFile(t, 1<<20)
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := make([]byte, st.Size())
+		ops := osOps
+		ops.open = func(path string) (fpFile, error) {
+			f, err := osOps.open(path)
+			if err != nil {
+				return nil, err
+			}
+			// Same size and mtime: only the file's identity differs.
+			return &readHook{fpFile: f, fn: func() { swapFile(t, p, other, st.ModTime()) }}, nil
+		}
+		_, _, err = computeFingerprint(context.Background(), p, algo, ops)
+		if !errors.Is(err, ErrChangedDuringRead) {
+			t.Errorf("%s: replaced mid-read: got %v, want ErrChangedDuringRead", algo, err)
+		}
+	}
+}
+
+// The pathname is swapped before the open and put back before the end: the
+// bytes came from the other file, and the old pathname-stat checks passed.
+func TestFingerprintRejectsPathSwappedAroundOpen(t *testing.T) {
+	for _, algo := range []string{AlgoPartial, AlgoFull} {
+		p := randomFile(t, 1<<20)
+		orig := mustRead(t, p)
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		impostor := make([]byte, len(orig))
+		ops := osOps
+		ops.open = func(path string) (fpFile, error) {
+			swapFile(t, p, impostor, st.ModTime())
+			f, err := osOps.open(path)
+			swapFile(t, p, orig, st.ModTime()) // restored: same size, same mtime
+			return f, err
+		}
+		v, _, err := computeFingerprint(context.Background(), p, algo, ops)
+		if !errors.Is(err, ErrChangedDuringRead) || v != "" {
+			t.Errorf("%s: swapped around open: got %q, %v; want no value and ErrChangedDuringRead", algo, v, err)
+		}
+	}
+}
+
+func TestFingerprintFromHandleMatchesUntouchedFile(t *testing.T) {
+	p := randomFile(t, 5<<20)
+	want := sha256.Sum256(mustRead(t, p))
+	v, id, err := computeFingerprint(context.Background(), p, AlgoFull, osOps)
+	st, _ := os.Stat(p)
+	if err != nil || v != hex.EncodeToString(want[:]) || id != identityOf(st) {
+		t.Fatalf("untouched file: %q %+v %v", v, id, err)
+	}
+}
+
+// A changed file records nothing in the cache.
+func TestCacheFingerprintRecordsNothingForChangedFile(t *testing.T) {
+	p := randomFile(t, 1<<20)
+	st, _ := os.Stat(p)
+	other := make([]byte, st.Size())
+	saved := osOps
+	t.Cleanup(func() { osOps = saved })
+	osOps.open = func(path string) (fpFile, error) {
+		f, err := saved.open(path)
+		if err != nil {
+			return nil, err
+		}
+		return &readHook{fpFile: f, fn: func() { swapFile(t, p, other, st.ModTime()) }}, nil
+	}
+	c, _, _ := openTest(t, filepath.Join(t.TempDir(), "cache"))
+	if _, err := c.Fingerprint(context.Background(), p, AlgoPartial); !errors.Is(err, ErrChangedDuringRead) {
+		t.Fatalf("got %v, want ErrChangedDuringRead", err)
+	}
+	osOps = saved
+	var n int
+	if err := c.read(context.Background(), func(q querier) error {
+		return q.QueryRowContext(context.Background(), `SELECT count(*) FROM fingerprint`).Scan(&n)
+	}); err != nil || n != 0 {
+		t.Fatalf("fingerprint rows = %d, %v; want 0", n, err)
+	}
+}

@@ -170,6 +170,42 @@ func TestPrintSourceEscapesFileText(t *testing.T) {
 	}
 }
 
+// Human output keeps a Windows path's backslashes single; JSON stays escaped.
+func TestPrintSourceKeepsBackslashesSingle(t *testing.T) {
+	const path = `C:\Users\me\media\a "b".mkv`
+	s := media.Source{
+		Path:      path,
+		Chapters:  []media.Chapter{{Title: media.Some(`Act\1`)}},
+		Warnings:  []string{`odd \ tag`},
+		Subtitles: []media.SubtitleStream{{StreamBase: media.StreamBase{Index: 2, Language: media.Some(`x\y`)}}},
+	}
+	var out bytes.Buffer
+	printSource(&out, s)
+	got := out.String()
+	for _, want := range []string{`"` + path + `"`, `"Act\1"`, `"odd \ tag"`, `"x\y"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, `\\`) {
+		t.Errorf("doubled backslashes in human output:\n%s", got)
+	}
+
+	var info cacheInfo
+	info.FingerprintError = `open ` + path + `: boom`
+	info.MovedFrom = []string{path}
+	out.Reset()
+	printCache(&out, info)
+	if strings.Contains(out.String(), `\\`) || !strings.Contains(out.String(), `"`+path+`"`) {
+		t.Errorf("printCache: %s", out.String())
+	}
+
+	j, err := json.Marshal(s)
+	if err != nil || !strings.Contains(string(j), `C:\\Users`) {
+		t.Errorf("JSON must stay escaped: %s %v", j, err)
+	}
+}
+
 func TestProbeFailureWithoutFFprobe(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	p := filepath.Join(t.TempDir(), "x.mkv")

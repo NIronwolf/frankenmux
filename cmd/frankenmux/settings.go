@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
@@ -170,7 +169,7 @@ func display(k *settings.Key, v any) string {
 	switch k.Kind {
 	case settings.KindPath:
 		if s := v.(string); s != "" {
-			return strconv.Quote(s)
+			return quoteText(s)
 		}
 		return "(OS default)"
 	case settings.KindPaths:
@@ -180,7 +179,7 @@ func display(k *settings.Key, v any) string {
 		}
 		q := make([]string, len(l))
 		for i, p := range l {
-			q[i] = strconv.Quote(p)
+			q[i] = quoteText(p)
 		}
 		return strings.Join(q, ", ")
 	case settings.KindLanguages:
@@ -281,7 +280,7 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 		settings.StatePartial: "  (some values are invalid; the defaults are in use for those keys only, the file is untouched)",
 		settings.StateNewer:   "  (newer schema; read-only, the defaults are in use)",
 	}[res.State]
-	fmt.Fprintf(stdout, "file         %s%s\n", strconv.Quote(res.Path), state)
+	fmt.Fprintf(stdout, "file         %s%s\n", quoteText(res.Path), state)
 	fmt.Fprintf(stdout, "schema       %d\n", settings.Schema)
 	pv := s.Preferences()
 	fmt.Fprintf(stdout, "preferences  revision %d, hash %s\n", pv.Revision, pv.Hash)
@@ -309,9 +308,9 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 			line := fmt.Sprintf("  %s = %s  (%s)", k.Name, display(k, v), mark)
 			if e, ok, err := effective(s, k); ok && k.Kind == settings.KindPath {
 				if err != nil {
-					line += fmt.Sprintf("\n      NOT USABLE: %s", strconv.Quote(err.Error()))
+					line += fmt.Sprintf("\n      NOT USABLE: %s", quoteText(err.Error()))
 				} else {
-					line += fmt.Sprintf("\n      in use: %s", strconv.Quote(e))
+					line += fmt.Sprintf("\n      in use: %s", quoteText(e))
 				}
 			}
 			fmt.Fprintln(stdout, line)
@@ -413,7 +412,7 @@ func reportUnusable(stderr io.Writer, ps []settings.Problem) {
 // reportMoved says where a damaged file was kept, when a write had to move it.
 func reportMoved(stdout io.Writer, info settings.SaveInfo) {
 	if info.MovedTo != "" {
-		fmt.Fprintf(stdout, "the damaged settings file was kept as %s and a new settings file was written\n", strconv.Quote(info.MovedTo))
+		fmt.Fprintf(stdout, "the damaged settings file was kept as %s and a new settings file was written\n", quoteText(info.MovedTo))
 	}
 }
 

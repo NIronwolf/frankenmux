@@ -104,26 +104,66 @@ func fullSum(ctx context.Context, r io.Reader, size int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// ComputeFingerprint hashes the file at path. It stats the file before and
-// after and rejects the result (ErrChangedDuringRead) if size or modification
-// time changed. It returns the identity it was computed at. Cancelling ctx stops
-// the hashing within one 1 MiB read and returns ctx's error.
+// fpFile is the part of an open file the fingerprint needs.
+type fpFile interface {
+	io.Reader
+	io.ReaderAt
+	io.Closer
+	Stat() (os.FileInfo, error)
+}
+
+// fpOps is how ComputeFingerprint reaches the file system. Tests replace it to
+// change the file while it is being read.
+type fpOps struct {
+	open func(path string) (fpFile, error)
+	stat func(path string) (os.FileInfo, error)
+}
+
+var osOps = fpOps{
+	open: func(path string) (fpFile, error) { return os.Open(path) },
+	stat: os.Stat,
+}
+
+func identityOf(fi os.FileInfo) Identity {
+	mt := fi.ModTime()
+	return Identity{Size: fi.Size(), MTimeSec: mt.Unix(), MTimeNsec: int64(mt.Nanosecond())}
+}
+
+// ComputeFingerprint hashes the file at path. The identity belongs to the bytes
+// read: it is taken from the open handle (not the pathname) before and after
+// hashing, and the result is rejected (ErrChangedDuringRead) if size or
+// modification time changed, or if path no longer names the file that was
+// opened (it was replaced, even if later put back). It returns the identity it
+// was computed at. Cancelling ctx stops the hashing within one 1 MiB read and
+// returns ctx's error.
 func ComputeFingerprint(ctx context.Context, path, algo string) (value string, id Identity, err error) {
+	return computeFingerprint(ctx, path, algo, osOps)
+}
+
+func computeFingerprint(ctx context.Context, path, algo string, ops fpOps) (value string, id Identity, err error) {
 	if algo != AlgoPartial && algo != AlgoFull {
 		return "", Identity{}, fmt.Errorf("unknown fingerprint algorithm %q", algo)
 	}
-	id, regular, err := statIdentity(path)
-	if err != nil {
+	// Look at the pathname first only so that opening a FIFO or device cannot
+	// block; the identity is taken from the handle below.
+	if pre, err := ops.stat(path); err != nil {
 		return "", Identity{}, err
-	}
-	if !regular {
+	} else if !pre.Mode().IsRegular() {
 		return "", Identity{}, errors.New("not a regular file")
 	}
-	f, err := os.Open(path)
+	f, err := ops.open(path)
 	if err != nil {
 		return "", Identity{}, err
 	}
 	defer f.Close()
+	before, err := f.Stat()
+	if err != nil {
+		return "", Identity{}, err
+	}
+	if !before.Mode().IsRegular() {
+		return "", Identity{}, errors.New("not a regular file")
+	}
+	id = identityOf(before)
 	if algo == AlgoPartial {
 		value, err = PartialSum(ctx, f, id.Size)
 	} else {
@@ -132,11 +172,18 @@ func ComputeFingerprint(ctx context.Context, path, algo string) (value string, i
 	if err != nil {
 		return "", Identity{}, err
 	}
-	after, _, err := statIdentity(path)
+	after, err := f.Stat()
 	if err != nil {
 		return "", Identity{}, err
 	}
-	if after != id {
+	if identityOf(after) != id {
+		return "", Identity{}, ErrChangedDuringRead
+	}
+	named, err := ops.stat(path)
+	if err != nil {
+		return "", Identity{}, err
+	}
+	if !os.SameFile(after, named) {
 		return "", Identity{}, ErrChangedDuringRead
 	}
 	return value, id, nil
