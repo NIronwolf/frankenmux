@@ -44,6 +44,23 @@ selected side until release, then stays paused. The side is captured at press;
 release or focus loss stops the hold. Backward holds retain repeated stepping.
 Independent controls pause normal comparison and show ALIGNING (UNVALIDATED).
 Space resumes comparison using the selected pair as the new alignment.
+Enter sets the anchor without resuming: step A and B to the same picture, press
+Enter, and that pair becomes the anchor of the active sync mode (the two anchor
+pictures in an anchored mode, B's content offset in timestamp mode). It acts only
+while paused. M switches the sync mode in the order timestamp, anchored
+same-cadence, anchored unequal-cadence. The pair on screen becomes the new
+mode's anchor, so the switch itself never moves a picture, and B is then
+re-followed under the new mapping; it works paused, playing (playback resumes)
+and at EOF. Anchored modes need the packet index: each source's rate is the
+constant rate its packets sit on (a standard rate is chosen when every packet
+start is within 1.1 ms of its grid), and a source that is not at one constant
+rate must be given a rate. R (Shift+R for B) cycles the rate used for A (B):
+from the index, then 23.976, 24, 25, 29.97, 30, 50, 59.94, 60. In
+same-cadence mode both sides take the rate together. In an anchored mode, a rate
+that does not fit the packets is skipped. A mode or rate that cannot be
+validated leaves the current relation unchanged and prints the reason
+(`control warning: sync unchanged ...`). Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
+app in an anchored mode and count as rate overrides.
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
 H or ? prints the hotkey list to stdout and points to the

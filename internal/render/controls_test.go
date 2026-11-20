@@ -100,11 +100,34 @@ func TestModifierDispatch(t *testing.T) {
 }
 
 func TestRateStatus(t *testing.T) {
-	if displayRate(1, false) != " RATE ?" || displayRate(math.NaN(), true) != " RATE ?" {
-		t.Fatal("unknown rate hidden")
+	if got := displayRate(25, false, 1, false); got != " 25.000 FPS PLAYING ?" {
+		t.Fatalf("unknown rate hidden: %q", got)
 	}
-	if displayRate(1, true) != " RATE 1.00000x" || displayRate((24000.0/1001)/25, true) != " RATE 0.95904x" {
-		t.Fatal("rate precision")
+	if got := displayRate(math.NaN(), false, math.NaN(), true); got != " ? FPS PLAYING ?" {
+		t.Fatalf("unknown rate hidden: %q", got)
+	}
+	if got := displayRate(0, false, 1, true); got != " ? FPS PLAYING 1.000x" {
+		t.Fatalf("unknown native rate guessed: %q", got)
+	}
+	if got := displayRate(24000.0/1001, false, 1, true); got != " 23.976 FPS PLAYING 1.000x (= 23.976)" {
+		t.Fatalf("A readout: %q", got)
+	}
+	if got := displayRate(25, false, (24000.0/1001)/25, true); got != " 25.000 FPS PLAYING 0.959x (= 23.976)" {
+		t.Fatalf("B readout: %q", got)
+	}
+	// Packets not at one constant rate: the figure is an average and says so.
+	if got := displayRate(24.7, true, 1, true); got != " 24.700 MEAN FPS PLAYING 1.000x (= 24.700)" {
+		t.Fatalf("mean readout: %q", got)
+	}
+	if got := displayRate(0, true, 1, true); got != " ? FPS PLAYING 1.000x" {
+		t.Fatalf("unknown mean labelled: %q", got)
+	}
+	// The issue's example form, in the window title.
+	if got := titleRate("B", 25, false, (24000.0/1001)/25, true); got != "B 25.000 fps · playing 0.959x (= 23.976)" {
+		t.Fatalf("title readout: %q", got)
+	}
+	if got := titleRate("B", 24.7, true, 1, true); got != "B 24.700 mean fps · playing 1.000x (= 24.700)" {
+		t.Fatalf("title mean readout: %q", got)
 	}
 }
 
@@ -173,6 +196,7 @@ func TestHelpKeys(t *testing.T) {
 	bound := map[int]string{
 		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
+		keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R",
 	}
 	for k := 48; k <= 57; k++ {
 		bound[k] = "digit"
@@ -201,7 +225,7 @@ func TestHelpText(t *testing.T) {
 	if !strings.Contains(text, glossaryPath) {
 		t.Fatal("help does not point to the glossary")
 	}
-	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q or Esc", "fullscreen", "mpv options"} {
+	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q or Esc", "fullscreen", "mpv options", "Enter", "sync anchor", "M ", "unequal-cadence", "R / Shift+R"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help is missing %q", want)
 		}
@@ -322,6 +346,36 @@ func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
 	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit} {
 		if isUIKey(key) {
 			t.Errorf("key %d is frame-affecting or quit and must not jump the backlog", key)
+		}
+	}
+}
+
+// The sync keys must not share a code with each other or with any other bound key,
+// and none may be a UI key (they change what the pair shows, so they must wait in
+// the backlog behind a pause transaction).
+func TestSyncKeys(t *testing.T) {
+	taken := map[int]string{
+		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 72: "H", 47: "slash", 81: "Q", 256: "Escape",
+		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
+	}
+	for k := 48; k <= 57; k++ {
+		taken[k] = "digit"
+	}
+	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R"} {
+		if other, clash := taken[k]; clash {
+			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
+		}
+		if !isSyncKey(k) || isUIKey(k) || isHelpKey(k) {
+			t.Fatalf("sync key %s misclassified", name)
+		}
+		taken[k] = name
+	}
+	if key, side := decodeInput(keyRateChoice | 0x10000); key != keyRateChoice || side != 1 {
+		t.Fatalf("Shift+R decoded to key=%d side=%d", key, side)
+	}
+	for k := range taken {
+		if isSyncKey(k) && k != keySetAnchor && k != keySyncMode && k != keyRateChoice {
+			t.Fatalf("key %d is not a sync key", k)
 		}
 	}
 }

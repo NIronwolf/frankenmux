@@ -553,6 +553,12 @@ func run(o Options, startupOnly bool) error {
 	var holdGeneration C.ulong
 	holdSide := -1
 	holdSeen := false
+	// stopped records that a core was just paused out of playing by something
+	// other than pause(true) (a released or superseded forward hold). Its last
+	// queued picture can still land, and cs[i].playing is already false by then,
+	// so the next pause(true) must still treat it as a play->pause transition
+	// (settle, and on Windows quiesce) before anything reads the pair.
+	stopped := false
 	// A forward tap dispatched during playback steps the selected side, then
 	// resumes once every press is released without becoming a hold.
 	tapResume := false
@@ -573,6 +579,7 @@ func run(o Options, startupOnly bool) error {
 				onMain(func() { C.forward_detach() })
 			}
 			holdSide = -1
+			stopped = true
 			start := time.Now()
 			if e := cs[side].set("pause", "yes", false); e != nil {
 				return e
@@ -692,6 +699,7 @@ func run(o Options, startupOnly bool) error {
 	// still waits for the remainder of it: it must not count the late picture as
 	// its own, so it cannot be dispatched earlier without being wrong.
 	quiesce := func() error {
+		quiesceRuns++
 		start, last := time.Now(), time.Now()
 		serials := [2]int{cs[0].serial, cs[1].serial}
 		for {
@@ -786,12 +794,34 @@ func run(o Options, startupOnly bool) error {
 		}
 		return cs[1].mapping().Matches(ref+cs[0].offset, shown)
 	}
+	// The sync relation. A nil FrameAlignment is the timestamp policy with B's
+	// content offset. Mode, overrides and index rates belong to this goroutine,
+	// like the rest of the control state, and change only through setSync.
+	mode := alignmentMode(o.FrameAlignment)
+	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
+	var native [2]float64   // Picture rates read from the installed packet index.
+	var nativeConstant [2]bool
+	// nativeFPS is what the status shows as each source's own rate: the index
+	// rate once installed, mpv's container rate before. mean is true when the
+	// packets are not at one constant rate, so the figure is an average.
+	nativeFPS := func(i int) (fps float64, mean bool) {
+		if native[i] > 0 {
+			return native[i], !nativeConstant[i]
+		}
+		return timeline.SnapRate(cs[i].fps), false
+	}
+	// rateOf adapts nativeFPS for the readout helpers.
+	rateOf := func(i int) (float64, bool, float64, bool) {
+		fps, mean := nativeFPS(i)
+		return fps, mean, cs[i].speed, cs[i].speedKnown
+	}
 	if o.FrameAlignment != nil {
 		if e := o.FrameAlignment.Validate(sources()); e != nil {
 			return e
 		}
 		for i := range cs {
 			cs[i].alignedFPS = o.FrameAlignment.LocalFPS(i)
+			override[i] = cs[i].alignedFPS
 		}
 		if e := cs[1].set("speed", fmt.Sprint(o.FrameAlignment.Speed()), false); e != nil {
 			return e
@@ -815,6 +845,7 @@ func run(o Options, startupOnly bool) error {
 			if o.Measure {
 				fmt.Printf("index_transition core=%d ID=%d serial=%d anchorPTS=%.9f anchorSerial=%d before=%.9f after=%.9f\n", i, cs[i].id, cs[i].serial, cs[i].cursor.PTS, cs[i].cursor.Serial, before, cs[i].framePTS())
 			}
+			native[i], nativeConstant[i] = timeline.DetectRate(cs[i].src.Timeline)
 		}
 		if o.FrameAlignment != nil {
 			alignmentError = o.FrameAlignment.Validate(sources())
@@ -883,6 +914,25 @@ func run(o Options, startupOnly bool) error {
 		cs[1].rebase(actual)
 		return nil
 	}
+	// adoptPair declares the pictures A and B show now to be the corresponding
+	// pair: the anchors in an anchored mode, B's content offset in timestamp
+	// mode. A pair the declared cadences cannot support is refused and leaves the
+	// previous relation (and the manual-alignment state) as it was.
+	adoptPair := func() error {
+		actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+		if o.FrameAlignment != nil {
+			previous := o.FrameAlignment.Anchors
+			o.FrameAlignment.Anchors = actual
+			if e := o.FrameAlignment.Validate(sources()); e != nil {
+				o.FrameAlignment.Anchors = previous
+				return e
+			}
+		} else {
+			cs[1].offset = cs[0].offset + actual[0] - actual[1]
+		}
+		aligning = false
+		return nil
+	}
 	if o.Measure {
 		fmt.Printf("initial_before A=%s B=%s\n", cs[0].landingDiagnostic(), cs[1].landingDiagnostic())
 	}
@@ -924,16 +974,9 @@ func run(o Options, startupOnly bool) error {
 		// Finish asynchronous back-step/seek and align before releasing clocks.
 		if !v {
 			if aligning {
-				actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
-				if o.FrameAlignment != nil {
-					o.FrameAlignment.Anchors = actual
-					if e := o.FrameAlignment.Validate(sources()); e != nil {
-						return e
-					}
-				} else {
-					cs[1].offset = cs[0].offset + actual[0] - actual[1]
+				if e := adoptPair(); e != nil {
+					return e
 				}
-				aligning = false
 			}
 			if e := settle(); e != nil {
 				return e
@@ -949,7 +992,7 @@ func run(o Options, startupOnly bool) error {
 		if v {
 			s = "yes"
 		}
-		wasPlaying := false
+		wasPlaying := stopped
 		for i := range cs {
 			wasPlaying = wasPlaying || cs[i].playing
 			if e := cs[i].set("pause", s, false); e != nil {
@@ -957,6 +1000,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		if v {
+			stopped = false
 			if e := settle(); e != nil {
 				return e
 			}
@@ -994,13 +1038,9 @@ func run(o Options, startupOnly bool) error {
 		}()
 		wasPaused := paused
 		if aligning {
-			actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
-			if o.FrameAlignment != nil {
-				o.FrameAlignment.Anchors = actual
-			} else {
-				cs[1].offset = cs[0].offset + actual[0] - actual[1]
+			if e := adoptPair(); e != nil {
+				return e
 			}
-			aligning = false
 		}
 		if e := pause(true); e != nil {
 			return e
@@ -1113,6 +1153,122 @@ func run(o Options, startupOnly bool) error {
 			return nil
 		}
 		return seek(target)
+	}
+	// setSync tries each choice in order inside one pause and commits the first
+	// that validates, then re-follows B under it, so the pair on screen is the
+	// anchor pair of the new relation. It is a control like seek: it runs on the
+	// control goroutine through pause/follow/settle and never holds the render
+	// owner. A playing pair resumes afterwards; a pair paused (including at EOF)
+	// stays paused. If no choice is usable the old relation is untouched.
+	setSync := func(choices []syncChoice) error {
+		controlling = true
+		defer func() { controlling = false }()
+		wasPaused := paused
+		if e := pause(true); e != nil {
+			return e
+		}
+		pair := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+		var plan syncPlan
+		var chosen syncChoice
+		var skipped []string
+		found := false
+		for _, c := range choices {
+			var err error
+			if c.mode != syncTimestamp && !indexInstalled {
+				err = fmt.Errorf("anchored modes need the packet index (still indexing, or unavailable)")
+			} else {
+				plan, err = planSync(c.mode, c.override, native, nativeConstant, pair, func(a *timeline.FrameAlignment) error {
+					// Validate against the mapping the cores would have once committed.
+					src := sources()
+					for i := range src {
+						src[i].FPS = a.LocalFPS(i)
+					}
+					return a.Validate(src)
+				})
+			}
+			if err == nil {
+				chosen, found = c, true
+				break
+			}
+			skipped = append(skipped, fmt.Sprintf("%s (A %s, B %s): %v", c.mode, rateLabel(c.override[0]), rateLabel(c.override[1]), err))
+		}
+		if !found {
+			if !wasPaused {
+				if e := pause(false); e != nil {
+					return e
+				}
+			}
+			return fmt.Errorf("sync unchanged, nothing usable: %s", strings.Join(skipped, "; "))
+		}
+		for _, why := range skipped {
+			fmt.Printf("sync note: skipped %s\n", why)
+		}
+		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(plan.alignment)), false); e != nil {
+			return e
+		}
+		if plan.alignment == nil {
+			cs[1].offset = cs[0].offset + pair[0] - pair[1]
+		}
+		o.FrameAlignment, mode, override = plan.alignment, plan.mode, chosen.override
+		for i := range cs {
+			cs[i].alignedFPS = plan.rates[i]
+		}
+		aligning = false
+		if e := follow(); e != nil {
+			return e
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		fmt.Printf("sync_mode=%s A=%.9f B=%.9f speed=%.9f\n", mode, pair[0], pair[1], syncSpeed(plan.alignment))
+		if !wasPaused {
+			return pause(false)
+		}
+		return nil
+	}
+	// setAnchor is the one-key anchor: the pair shown now becomes the anchor of
+	// the active mode. It refuses during playback or a hold rather than anchoring
+	// whatever happened to be on screen. A hold released a moment ago is not at
+	// rest yet (its last picture may still be in flight), so the pair is read only
+	// after a settled pause that counts that release as a play->pause transition.
+	setAnchor := func() error {
+		// The main loop reads input before it services holds, so a release the
+		// native side has already acted on may not have reached holdSide yet.
+		if e := holdService(); e != nil {
+			return e
+		}
+		if !paused || holdSide >= 0 {
+			fmt.Println("control warning: set the anchor while paused, after stepping A and B to matching pictures")
+			return nil
+		}
+		controlling = true
+		defer func() { controlling = false }()
+		if e := pause(true); e != nil {
+			return e
+		}
+		if e := adoptPair(); e != nil {
+			return e
+		}
+		fmt.Printf("sync_anchor mode=%s A=%.9f B=%.9f\n", mode, cs[0].framePTS(), cs[1].framePTS())
+		return nil
+	}
+	// rateKey cycles the declared rate of one side (both in same-cadence mode).
+	// In an anchored mode, rates whose grid does not fit the packets are skipped
+	// so the cycle cannot stall on them; in timestamp mode it only records the
+	// choice for the next anchored mode.
+	rateKey := func(side int) error {
+		next := overrideAfterKey(mode, override, side)
+		if mode == syncTimestamp {
+			override = next
+			fmt.Printf("sync_rate_override A=%s B=%s (used when an anchored mode is chosen)\n", rateLabel(override[0]), rateLabel(override[1]))
+			return nil
+		}
+		choices := []syncChoice{{mode, next}}
+		for range timeline.StandardRates {
+			next = overrideAfterKey(mode, next, side)
+			choices = append(choices, syncChoice{mode, next})
+		}
+		return setSync(choices)
 	}
 	wantRef := -1
 	var samples, invalid, mismatch, positiveGap, missing int
@@ -1447,7 +1603,9 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			statusStart := time.Now()
-			status := displayStatus("A", cs[0].mapping(), frontPTS[0], cs[0].speed, cs[0].speedKnown) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], cs[1].speed, cs[1].speedKnown)
+			af, am, as, ak := rateOf(0)
+			bf, bm, bs, bk := rateOf(1)
+			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
 			if aligning {
 				status += " ALIGNING (UNVALIDATED)"
 			} else if pairWaiting {
@@ -1455,7 +1613,7 @@ func run(o Options, startupOnly bool) error {
 			} else if !valid {
 				status += " NO MATCH"
 			}
-			status += statusNote
+			status += statusNote + "\n" + syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
 			if status != lastStatus {
 				text := C.CString(status)
 				C.status_readout(text)
@@ -1517,6 +1675,16 @@ func run(o Options, startupOnly bool) error {
 			tapResume = resume && e == nil
 		case 266, 267:
 			e = chapter(key == 267)
+		case keySetAnchor:
+			e = setAnchor()
+		case keySyncMode:
+			choices := []syncChoice{}
+			for _, m := range modesAfter(mode) {
+				choices = append(choices, syncChoice{m, override})
+			}
+			e = setSync(choices)
+		case keyRateChoice:
+			e = rateKey(side)
 		case keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash:
 			uiControl(key)
 		}
@@ -1813,7 +1981,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented
@@ -1834,9 +2002,10 @@ func run(o Options, startupOnly bool) error {
 				state = "paused"
 			}
 			s := fmt.Sprintf("%s | A PTS %.3f | B PTS %.3f | decoder requested %s A %s/%s B %s/%s", state, cs[0].framePTS(), cs[1].framePTS(), o.HWDec, cs[0].decoder[0], cs[0].decoder[2], cs[1].decoder[0], cs[1].decoder[2])
-			if o.FrameAlignment != nil {
-				s += fmt.Sprintf(" | anchored %.6g/%.6g fps B speed %.6g", o.FrameAlignment.LocalFPS(0), o.FrameAlignment.LocalFPS(1), o.FrameAlignment.Speed())
-			}
+			s += " | " + syncTitle(mode, o.FrameAlignment, cs[1].offset)
+			af, am, as, ak := rateOf(0)
+			bf, bm, bs, bk := rateOf(1)
+			s += " | " + titleRate("A", af, am, as, ak) + " | " + titleRate("B", bf, bm, bs, bk)
 			if cs[0].src.HDR || cs[1].src.HDR || cs[0].isHDR || cs[1].isHDR {
 				s += " | SDR comparison only — brightness not trustworthy"
 			}

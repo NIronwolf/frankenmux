@@ -118,13 +118,13 @@ unsigned long readback_sequence(void) { return readback_seq; }
 
 // In-window diagnostics use a fixed bitmap strip outside the media viewport.
 // No font library, synchronous mpv query, callback work or media-texture writes.
-static char status_text[256];
+static char status_text[512];
 void status_readout(const char *text) {
   if (strncmp(status_text, text, sizeof(status_text)-1) == 0) return;
   snprintf(status_text, sizeof(status_text), "%s", text);
   redraw = 1;
 }
-static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHx";
+static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=";
 static const unsigned char status_glyphs[][7] = {
   {14,17,19,21,25,17,14}, // 0
   {4,12,4,4,4,4,14}, // 1
@@ -160,14 +160,29 @@ static const unsigned char status_glyphs[][7] = {
   {17,17,17,21,21,21,10}, // W
   {17,17,17,31,17,17,17}, // H
   {0,0,17,10,4,10,17}, // x
+  {14,17,16,23,17,17,15}, // G
+  {17,17,10,4,4,4,4}, // Y
+  {17,17,17,17,17,17,14}, // U
+  {14,17,17,17,21,18,13}, // Q
+  {17,17,17,17,17,10,4}, // V
+  {2,4,8,8,8,4,2}, // (
+  {8,4,2,2,2,4,8}, // )
+  {0,0,31,0,31,0,0}, // =
 };
+// Each status line is 14 pixels tall at 2x; with its 4-pixel gap two lines fill
+// the original 40-pixel strip, and every further line adds 18.
+static int status_lines(void) {
+  int lines = status_text[0] ? 1 : 0;
+  for (const char *c = status_text; *c; c++) if (*c == '\n') lines++;
+  return lines;
+}
 static void draw_status(int w) {
   const int pixel = 2;
-  int x = 8, y = 24;
+  int x = 8, y = 6 + 18 * (status_lines() - 1);
   glEnable(GL_SCISSOR_TEST);
   glClearColor(.85f,.85f,.85f,1);
   for (const char *c = status_text; *c; c++) {
-    if (*c == '\n') { x = 8; y = 6; continue; }
+    if (*c == '\n') { x = 8; y -= 18; continue; }
     const char *found = strchr(status_chars, *c);
     if (!found) found = strchr(status_chars, '?');
     const unsigned char *rows = status_glyphs[found-status_chars];
@@ -744,7 +759,7 @@ void composite(panel *a, panel *b) {
     last_w = w; last_h = h;
   }
   double started = perf_enabled ? glfwGetTime() : 0;
-  const int strip = status_text[0] ? 40 : 0;
+  const int strip = status_text[0] ? 4 + 18 * status_lines() : 0;
   int media_h = h > strip ? h-strip : 1;
   double scale = (double)w / a->w;
   if ((double)media_h / a->h < scale) scale = (double)media_h / a->h;

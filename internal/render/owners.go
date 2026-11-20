@@ -247,7 +247,11 @@ const refreshStalePresent = runtime.GOOS == "windows"
 
 // pauseQuiesce makes pause(true) wait for a play->pause transition's last
 // queued picture (see quiesce in run). Linux keeps returning after settle.
-const pauseQuiesce = runtime.GOOS == "windows"
+var pauseQuiesce = runtime.GOOS == "windows" // A variable so a test can exercise the Windows wait on Linux.
+
+// quiesceRuns counts quiesce waits, for the test that a released hold still gets one.
+var quiesceRuns int
+
 const pauseQuiesceWindow = 100 * time.Millisecond
 
 // holdDeferral: Windows steady playback may hold a frame until its target time

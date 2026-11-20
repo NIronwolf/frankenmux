@@ -315,3 +315,47 @@ canvas from the fixtures instead of the old fixed 1280×720.
 metadata still buffers JSON in a background worker; streaming/large-remux memory
 optimization is deferred. Missing PTS packets are skipped, and a missing final
 duration is estimated from the preceding interval. Indexing status is visible.
+
+## Anchors and sync modes in the app (#18)
+
+Enter, M and R set the anchor, switch the sync mode and choose the rates without
+relaunching (keys and behavior: [build.md](build.md); terms:
+[status-glossary.md](status-glossary.md)). Linux, Wayland, NVIDIA RTX 3090 Ti:
+
+- `TestAnchorsInApp` (`FRANKENMUX_GUI_SYNC=1 go test -tags mpvgl ./internal/render
+  -run TestAnchorsInApp -v -count=1`) steps A and B to a picture, injects the keys
+  through the native callback, and compares the composed identities after three
+  seeks with what the equivalent flags give. `retimed` (same pictures at 23.976 and
+  25 fps): rates 23.976/25 read from the packet index, same-cadence skipped as the
+  rates differ, anchors A ID 7 / B ID 10 (deliberately not the same picture, so a
+  missing anchor shows), seeks to 20/50/80% give B three pictures ahead of A, equal
+  to `--aligned-fps-a 24000/1001 --aligned-fps-b 25` with those anchors. The same
+  run switches mode at EOF (both directions, pair kept at 239/239) and during
+  playback (resumes, declared rates cleared, B speed back to 1). `mixed` (24 and 25
+  fps, one timeline): Enter in timestamp mode adopts A ID 24 / B ID 30 as an offset
+  of -0.199 s, equal to `--offset-b -0.199` and different from the default mapping.
+  `enter-alone` checks that Enter stores the anchors with nothing else adopting the
+  pair, and that it refuses during playback.
+- Review follow-up (PR #63): Enter now goes through a settled pause, and a forward
+  hold that was just released counts as a play->pause transition (so the Windows
+  quiesce wait runs even though the core no longer reports playing). New subtests:
+  `enter-after-hold` (pauseQuiesce switched on; hold released, A still running, Enter
+  at once: anchors equal the pair that stays on screen and the quiesce ran; it fails
+  with the old Enter, and with the transition flag ignored), `same-cadence` (trimmed
+  B, M picks same-cadence, equal to `--aligned-fps`), R / Shift+R checked against
+  the mpv speed property in unequal and same-cadence modes, `rollback` (packet timing
+  flagged incomplete: refused Enter and rate key keep the anchors, the declared rates
+  and the pending manual alignment), and both mpv `pause` properties checked at EOF.
+  The fps shown is labelled MEAN when the packets are not at one constant rate.
+- Disabling the adoption in Enter made `enter-alone` and `mixed` fail, so the test
+  does detect a missing anchor.
+- The status strip gained a third line, so its height is now computed from the
+  number of lines (still 40 px for two) and seven glyphs were added (G Y U Q V ( ) =).
+  `TestComposedSync` modes identical, bframes, mixed, missing, cadence,
+  cadence-trim, retimed-immediate and retimed-reverse passed. `retimed` and
+  `retimed-repair` failed intermittently with `composed_pair_stalled`, on origin/main
+  (2 of 12 runs) as well as on this branch (5 of 17). The counts cannot tell whether
+  this branch is worse; it was not investigated or fixed here.
+
+Not validated: how the three-line strip looks (the glyph set is unit-tested, not
+seen), a real PAL speed-up pair, Windows. Windows steps are in the PR for #18.
