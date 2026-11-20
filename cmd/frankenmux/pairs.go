@@ -329,6 +329,7 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	asJSON := fs.Bool("json", false, "print the pair and both probes as JSON")
 	noCache := fs.Bool("no-cache", false, "neither read nor write the probe cache")
 	cacheDir := fs.String("cache-dir", "", "cache directory (default: the OS per-user cache; env FRANKENMUX_CACHE_DIR)")
+	configDir := fs.String("config-dir", "", "config directory whose settings.json lists the media roots the cache must stay out of (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	pos, code, ok := parse(fs, args)
 	if !ok {
 		return code
@@ -364,7 +365,7 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	e := q[0]
 	var c *cache.Cache
 	if !*noCache {
-		if c = openCache(ctx, *cacheDir, stderr); c != nil {
+		if c = openCache(ctx, *cacheDir, *configDir, stderr); c != nil {
 			defer c.Close()
 		}
 	}

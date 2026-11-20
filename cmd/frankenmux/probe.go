@@ -33,6 +33,13 @@ time and the ffprobe and model versions are unchanged; --refresh re-probes and
 overwrites, --no-cache neither reads nor writes the cache. Each result says
 whether it came from the cache: hit, miss, refreshed or off.
 
+The cache is never put inside, equal to or around a directory listed in
+storage.media_roots of settings.json, whatever chose it (--cache-dir, the
+environment variable or the OS default): the run then continues with the cache
+off and says what to change. Damaged settings only produce a warning. The
+settings are read from --config-dir, else FRANKENMUX_CONFIG_DIR, else the OS
+per-user config directory, as 'frankenmux settings' does.
+
 --fingerprint also computes a content fingerprint of each file (partial-sha256-v1:
 three 1 MiB samples; --fingerprint=full hashes the whole file) and stores it. If
 a file with the same fingerprint was cached at another path that is now gone, it
@@ -116,11 +123,15 @@ func (f *fingerprintFlag) Set(s string) error {
 func (f *fingerprintFlag) IsBoolFlag() bool { return true }
 
 // openCache opens the cache, or returns nil after a warning when it cannot be
-// used: a cache problem never stops a probe.
-func openCache(ctx context.Context, dirFlag string, stderr io.Writer) *cache.Cache {
+// used: a cache problem never stops a probe. A directory that is inside, equal
+// to or around a media root of the settings is not used (see cacheDirAllowed).
+func openCache(ctx context.Context, dirFlag, configDirFlag string, stderr io.Writer) *cache.Cache {
 	dir, err := cache.ResolveDir(dirFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "frankenmux: warning: cache unavailable, continuing without it: %v\n", err)
+		return nil
+	}
+	if !cacheDirAllowed(dir, dirFlag, configDirFlag, stderr) {
 		return nil
 	}
 	c, err := cache.Open(ctx, dir, cache.Options{Warn: func(m string) { fmt.Fprintf(stderr, "frankenmux: warning: %s\n", m) }})
@@ -201,6 +212,7 @@ type probeFlags struct {
 	noCache     bool
 	refresh     bool
 	cacheDir    string
+	configDir   string
 	jobs        int
 	fingerprint fingerprintFlag
 }
@@ -214,6 +226,7 @@ func probeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs.BoolVar(&f.noCache, "no-cache", false, "neither read nor write the cache")
 	fs.BoolVar(&f.refresh, "refresh", false, "re-probe and overwrite the cached result")
 	fs.StringVar(&f.cacheDir, "cache-dir", "", "cache directory (default: the OS per-user cache; env FRANKENMUX_CACHE_DIR)")
+	fs.StringVar(&f.configDir, "config-dir", "", "config directory whose settings.json lists the media roots the cache must stay out of (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	fs.IntVar(&f.jobs, "jobs", 0, "files probed at once (default min(4, CPUs))")
 	fs.Var(&f.fingerprint, "fingerprint", "also compute and store a content fingerprint; =full hashes the whole file")
 	fs.Usage = func() { fmt.Fprint(stderr, probeUsage); fs.PrintDefaults() }
@@ -229,7 +242,7 @@ func probeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	var c *cache.Cache
 	if !f.noCache {
-		if c = openCache(ctx, f.cacheDir, stderr); c != nil {
+		if c = openCache(ctx, f.cacheDir, f.configDir, stderr); c != nil {
 			defer c.Close()
 		}
 	}

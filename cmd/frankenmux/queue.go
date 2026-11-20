@@ -247,6 +247,7 @@ func queueProbe(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	jobs := fs.Int("jobs", 0, "files probed at once (default min(4, CPUs))")
 	refresh := fs.Bool("refresh", false, "re-probe and overwrite the cached results")
 	cacheDir := fs.String("cache-dir", "", "cache directory (default: the OS per-user cache; env FRANKENMUX_CACHE_DIR)")
+	configDir := fs.String("config-dir", "", "config directory whose settings.json lists the media roots the cache must stay out of (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	pos, code, ok := parse(fs, args)
 	if !ok {
 		return code
@@ -291,7 +292,7 @@ func queueProbe(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			}
 		}
 	}
-	c := openCache(setup, *cacheDir, stderr)
+	c := openCache(setup, *cacheDir, *configDir, stderr)
 	if c == nil {
 		fmt.Fprintln(stderr, "frankenmux: queue probe: the probe cache is the whole point of this command and it is unavailable")
 		return 1

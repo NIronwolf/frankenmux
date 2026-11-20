@@ -39,11 +39,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return queueCommand(ctx, args[1:], stdout, stderr)
 		}
 	}
+	if len(args) > 0 && args[0] == "settings" {
+		return settingsCommand(ctx, args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("frankenmux", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	version := fs.Bool("version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B\n       frankenmux export [--data-dir DIR] [--out FILE]\n       frankenmux db path|check [--data-dir DIR]\n       frankenmux pair add|ls|show|open|archive|unarchive ...\n       frankenmux queue [next|probe] ...")
+		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B\n       frankenmux export [--data-dir DIR] [--out FILE]\n       frankenmux db path|check [--data-dir DIR]\n       frankenmux pair add|ls|show|open|archive|unarchive ...\n       frankenmux queue [next|probe] ...\n       frankenmux settings path|show|get|set|reset|validate (see 'frankenmux settings help')")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
