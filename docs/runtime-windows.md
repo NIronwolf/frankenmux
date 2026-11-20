@@ -174,6 +174,8 @@ CPU in measure mode rose (1 ms control loop now runs at full rate).
 **Owner-verified** at 4f3fc13 on the GTX build, with a real retimed pair
 (23.976/25, explicit anchors): smooth playback, color, HDR warning, aspect,
 wipe, fullscreen and modal resize. Horizontal tearing is visible because the
-swap interval is 0 (no vsync); that predates 533587f and is a follow-up.
+swap interval is 0 (no vsync); that predates 533587f. #20 adds `--vsync`
+(default `auto`: interval 1 on Windows); its Windows validation is open, see
+[vsync.md](vsync.md).
 Not verified: physical scanout timing, 4K PQ, `--hwdec=auto`, and the Intel
 measure-mode starvation fix.

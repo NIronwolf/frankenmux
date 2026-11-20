@@ -451,6 +451,11 @@ func run(o Options, startupOnly bool) error {
 	if o.Measure && !o.Visible {
 		visible = 0
 	}
+	vsync, e := vsyncMode(o.VSync)
+	if e != nil {
+		return e
+	}
+	onMain(func() { C.set_vsync(C.int(vsync)) })
 	onMain(func() { C.set_measurement(0) })
 	if o.Measure {
 		onMain(func() { C.set_measurement(1) })

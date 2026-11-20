@@ -42,6 +42,10 @@ const codeOn, codeOff = "0x999999", "0x666666"
 // cached fixtures are never reused.
 const generatorVersion = "4"
 
+// MotionFrames is how many pictures a Motion bar takes to cross the width. At
+// 60 fps it crosses a 1920 px picture in 1.33 s (24 px per picture).
+const MotionFrames = 80
+
 // ErrUnsupported identifies an optional capability absent from the local ffmpeg.
 var ErrUnsupported = errors.New("unsupported ffmpeg capability")
 
@@ -53,6 +57,11 @@ type Spec struct {
 	StartOffset, CutStart, CutEnd         int
 	Range, Matrix, Primaries, Transfer    string
 	HDR10, RealPQ, VisualSync             bool
+	// Motion replaces the picture with a black field and one full-height white
+	// bar that crosses the width in MotionFrames pictures, wrapping around. It
+	// is for judging tearing by eye: a swap that lands mid-scanout shows the
+	// bar split into two offset pieces.
+	Motion bool
 	// NoStaticMetadata omits the mastering display and content light level
 	// from an HDR10 variant, which leaves bare PQ or HLG signaling. HDR10Plus
 	// embeds per-frame HDR10+ dynamic metadata (needs libx265 with HDR10+).
@@ -178,6 +187,9 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	if s.VisualSync {
 		vf += ",drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='eq(mod(n,2),0)',drawbox=x=0:y=0:w=iw:h=ih:color=yellow:t=fill:enable='eq(mod(n,2),1)',drawbox=x=0:y=ih/2:w=iw:h=ih/2:color=red:t=fill:enable='eq(mod(floor(t),2),1)'"
 	}
+	if s.Motion {
+		vf += fmt.Sprintf(",drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill,drawbox=x=0:y=0:w=iw/32:h=ih:color=white:t=fill,scroll=horizontal=%.6f", -1.0/MotionFrames)
+	}
 	if s.RealPQ {
 		vf += ",drawbox=x=0:y=ih*3/4:w=iw/4:h=ih/4:color=white:t=fill,zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:matrix=2020_ncl:transfer=smpte2084:primaries=2020:range=limited:npl=203,format=yuv420p10le,drawbox=x=iw*3/4:y=ih*3/4:w=iw/8:h=ih/8:color=0xbfbfbf:t=fill"
 	}
@@ -296,6 +308,7 @@ func fixtureName(s Spec, key string) string {
 		{s.NoStaticMetadata, "nostatic"},
 		{s.HDR10Plus, "hdr10plus"},
 		{s.VisualSync, "vsync"},
+		{s.Motion, "pan"},
 	} {
 		if f.on {
 			name += "-" + f.tag

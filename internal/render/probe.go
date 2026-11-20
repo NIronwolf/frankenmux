@@ -4,6 +4,7 @@ package render
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"math"
 	"os/exec"
@@ -13,6 +14,25 @@ import (
 	"strconv"
 	"strings"
 )
+
+// vsyncMode maps the --vsync value to native.c's mode: 0 off, 1 on, 2 adaptive,
+// 3 auto. Empty means the default, auto.
+func vsyncMode(s string) (int, error) {
+	switch s {
+	case "", "auto":
+		return 3, nil
+	case "off":
+		return 0, nil
+	case "on":
+		return 1, nil
+	case "adaptive":
+		return 2, nil
+	}
+	return 0, fmt.Errorf("--vsync must be auto, on, off or adaptive, not %q", s)
+}
+
+// ValidateVSync reports whether v is an accepted --vsync value.
+func ValidateVSync(v string) error { _, err := vsyncMode(v); return err }
 
 type source struct {
 	Timeline         timeline.Timeline
@@ -95,7 +115,8 @@ type Options struct {
 	CanvasWidth, CanvasHeight                       int
 	Visible, Fullscreen, ResizeStress, RepairStress bool
 	Profile, FullscreenStress, StartPaused          bool
-	ReadbackEvery                                   int // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
+	VSync                                           string // "auto" (default), "on", "off" or "adaptive": window swap interval.
+	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 }
 
 // displaySize reads only stream headers; it does not wait for the packet index.

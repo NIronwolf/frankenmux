@@ -47,6 +47,7 @@ void panel_commit(panel *);
 
 int composed_identity(int);
 void set_readback_period(int);
+void set_vsync(int); // 0 off, 1 on, 2 adaptive; before window_open
 unsigned long readback_sequence(void);
 
 void measurement_key(int key, int action, int mods);

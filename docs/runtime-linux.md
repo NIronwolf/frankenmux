@@ -241,7 +241,8 @@ The pure repair and cursor policies are unit-tested, including VFR intervals.
 `make check`, tagged native tests/vet and the Linux native build passed.
 
 The loop no longer waits 16 ms after mpv target-time pacing; it polls at 1 ms,
-and swap interval is zero. Normal playback performs neither readback nor
+and swap interval is zero (still the Linux default under `--vsync auto`; interval 1
+parks the render owner about 20 ms per swap here, see [vsync.md](vsync.md)). Normal playback performs neither readback nor
 synchronous GPU timing queries. Both resize/refresh callbacks render while
 GLFW dispatches events, including modal resize loops. Platform-specific window
 position queries are skipped on Wayland.

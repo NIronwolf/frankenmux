@@ -106,6 +106,13 @@ static int composed_ids[2] = {-1, -1};
 // sample every Nth present so synchronous readbacks do not starve the owner.
 static int readback_period = 1;
 static unsigned long readback_tick, readback_seq;
+// Presentation synchronization. The render owner also services both libmpv
+// contexts and every control, so a blocking swap is a stall candidate: vsync is
+// configured at startup and its cost is profiled (see profile_report).
+enum { vsync_off, vsync_on, vsync_adaptive, vsync_auto };
+static const char *const vsync_name[] = {"off", "on", "adaptive", "auto"};
+static int vsync_mode = vsync_auto, vsync_interval;
+void set_vsync(int mode) { vsync_mode = mode >= vsync_off && mode <= vsync_auto ? mode : vsync_auto; }
 void set_readback_period(int n) { readback_period = n < 1 ? 1 : n; readback_tick = 0; }
 unsigned long readback_sequence(void) { return readback_seq; }
 
@@ -184,6 +191,13 @@ static int uniform_a, uniform_b, uniform_wipe, uniform_size, uniform_origin, uni
 static _Atomic int perf_enabled;
 static _Atomic int canvas_w, canvas_h;
 static double profile_draw, profile_swap, profile_swap_max, profile_panel, profile_panel_max;
+// Every swap duration of a profiled run, kept for percentiles (bounded; a
+// 15-minute run at 120 swaps/s fits). Past the cap, swaps still feed the totals,
+// the maximum and the threshold counts; only percentiles stop (see swap_stats.h).
+#include "swap_stats.h"
+enum { swap_sample_cap = 1 << 17 };
+static float swap_sample_buf[swap_sample_cap];
+static swap_stats swap = SWAP_STATS_INIT(swap_sample_buf, swap_sample_cap);
 static unsigned long profile_presents, profile_renders;
 static double profile_poll_last, profile_poll_max, profile_resize_max;
 static _Atomic double profile_resize_at;
@@ -238,9 +252,25 @@ void profile_reset(void) {
   memset(gpu_samples,0,sizeof(gpu_samples));
   gpu_skipped=commit_count=commit_bytes=0; commit_submit=0;
   profile_draw = profile_swap = profile_swap_max = profile_panel = 0;
+  swap_stats_reset(&swap);
   profile_presents = profile_renders = 0; profile_panel_max=0;
   profile_resize_at = profile_resize_max = 0;
   profile_resizes = 0;
+}
+// Swap durations as the render owner experiences them. A blocking swap parks the
+// owner (it also services both mpv contexts and every control), so the tail
+// matters more than the mean. Percentiles are nearest-rank over the stored
+// samples; swap_over* count every swap.
+static void swap_report(void) {
+  if (!swap.count) {
+    printf("profile swap_samples=0 swap_overflow=%lu vsync_mode=%s interval=%d\n", swap.overflow, vsync_name[vsync_mode], vsync_interval);
+    return;
+  }
+  swap_stats_sort(&swap);
+  printf("profile swap_samples=%lu swap_overflow=%lu swap_p50_ms=%.3f swap_p95_ms=%.3f swap_p99_ms=%.3f swap_over4ms=%lu swap_over8_5ms=%lu swap_over16_9ms=%lu swap_over33_4ms=%lu vsync_mode=%s interval=%d\n",
+         swap.count, swap.overflow, swap_stats_percentile(&swap, 50) * 1000.0,
+         swap_stats_percentile(&swap, 95) * 1000.0, swap_stats_percentile(&swap, 99) * 1000.0,
+         swap.over[0], swap.over[1], swap.over[2], swap.over[3], vsync_name[vsync_mode], vsync_interval);
 }
 void profile_report(void) {
   gpu_resolve();
@@ -254,6 +284,7 @@ void profile_report(void) {
   printf("profile presents=%lu native_renders=%lu panel_ms=%.3f panel_max_ms=%.3f compose_submit_ms=%.3f swap_ms=%.3f swap_max_ms=%.3f\n",
          profile_presents, profile_renders, profile_panel * 1000, profile_panel_max*1000,
          profile_draw * 1000, profile_swap * 1000, profile_swap_max * 1000);
+  swap_report();
   fflush(stdout);
 }
 #include "input_queue.h"
@@ -364,6 +395,30 @@ void enable_refresh(void) {
  glfwSetFramebufferSizeCallback(window,on_size);
 }
 void resize_window(int w,int h) { glfwSetWindowSize(window,w,h); }
+// Interval 1 waits for a vertical blank (WGL/GLX/EGL). Adaptive (-1) presents a
+// late frame immediately, tearing instead of waiting a whole refresh, but exists
+// only where the swap-control-tear extension does (WGL/GLX): elsewhere it is
+// interval 1. Note GLFW's WGL backend already waits in DwmFlush with DWM active.
+// Auto: interval 1 on Windows, where windowed OpenGL tears; 0 elsewhere. Wayland
+// compositors present each committed buffer atomically, so a client cannot tear,
+// and interval 1 there only parks the render owner (measured: ~20 ms per swap on
+// NVIDIA EGL Wayland and under XWayland, see docs/vsync.md).
+static void apply_vsync(void) {
+  int interval = 0;
+  if (vsync_mode == vsync_auto)
+#ifdef _WIN32
+    interval = 1;
+#else
+    interval = 0;
+#endif
+  else if (vsync_mode == vsync_on) interval = 1;
+  else if (vsync_mode == vsync_adaptive)
+    interval = glfwExtensionSupported("WGL_EXT_swap_control_tear") ||
+               glfwExtensionSupported("GLX_EXT_swap_control_tear") ? -1 : 1;
+  glfwSwapInterval(interval);
+  vsync_interval = interval;
+  fprintf(stderr, "vsync: mode=%s swap_interval=%d\n", vsync_name[vsync_mode], interval);
+}
 int window_open(int w, int h, int visible) {
   if (!on_startup_thread()) return -4;
   redraw = 1;
@@ -403,7 +458,7 @@ int window_open(int w, int h, int visible) {
   framebuffer_w = w; framebuffer_h = h;
   glfwMakeContextCurrent(window);
   fprintf(stderr, "GL renderer: %s\n", glGetString(GL_RENDERER));
-  glfwSwapInterval(0);
+  apply_vsync();
   unsigned v =
       compile(GL_VERTEX_SHADER, "#version 330\nvoid main(){vec2 "
                                 "p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_"
@@ -759,6 +814,7 @@ void composite(panel *a, panel *b) {
     double elapsed = glfwGetTime() - swap_start;
     profile_swap += elapsed;
     if (elapsed > profile_swap_max) profile_swap_max = elapsed;
+    swap_stats_add(&swap, elapsed);
     profile_presents++;
     if (profile_resize_at) {
       double latency = glfwGetTime() - profile_resize_at;

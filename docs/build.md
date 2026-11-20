@@ -276,6 +276,11 @@ bin/frankenmux-wipe --profile --fullscreen-stress --auto-exit 12 'fixture.mkv' '
 bin/frankenmux-wipe --profile --fullscreen-stress --start-paused --auto-exit 12 'fixture.mkv' 'fixture.mkv'
 ```
 
+`--vsync auto|on|off|adaptive` selects the window swap interval (default `auto`:
+interval 1 on Windows, 0 elsewhere). `--profile` also prints swap-time percentiles
+(`swap_p50/p95/p99_ms`) and the interval actually applied. `--fixture pan` shows a
+fast moving bar for judging tearing by eye. See [vsync.md](vsync.md).
+
 `--fullscreen-stress` toggles every three seconds and ignores keyboard input
 except Escape. `--start-paused` preserves the initial paused state with
 `--auto-exit`; ordinary launches without an exit duration already start paused.

@@ -30,7 +30,7 @@ func run() error {
 	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
 	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
 	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
-	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps)")
+	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), pan (60 fps, a fast white bar on black for judging tearing by eye; without --measure it opens an interactive window, press Space to play), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps)")
 	flag.Float64Var(&minutes, "fixture-minutes", 30, "length of the long and long2398 fixtures in minutes (at most 180)")
 	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
 	flag.IntVar(&o.ReadbackEvery, "readback-every", 1, "measurement: read back identities every N presents during timed playback (controls always read back)")
@@ -41,6 +41,7 @@ func run() error {
 	flag.BoolVar(&o.Fullscreen, "fullscreen", false, "start fullscreen")
 	flag.BoolVar(&o.ResizeStress, "resize-stress", false, "resize periodically during playback")
 	flag.BoolVar(&o.RepairStress, "repair-stress", false, "measurement: inject one follower offset to exercise repair")
+	flag.StringVar(&o.VSync, "vsync", "auto", "window swap interval: auto (on for Windows, off elsewhere), on (wait for vertical blank; parks the render owner per swap), off (does not request a vertical-blank wait; may tear) or adaptive (tear only when late; on where unsupported)")
 	flag.BoolVar(&o.Profile, "profile", false, "print aggregate render-loop timings on exit")
 	flag.BoolVar(&o.FullscreenStress, "fullscreen-stress", false, "toggle fullscreen every three playback seconds")
 	flag.BoolVar(&o.StartPaused, "start-paused", false, "keep paused with --auto-exit")
@@ -82,8 +83,11 @@ func run() error {
 	if o.Duration < 0 {
 		return fmt.Errorf("auto-exit must be nonnegative")
 	}
-	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" && fixture != "long" && fixture != "long2398" {
+	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" && fixture != "pan" && fixture != "long" && fixture != "long2398" {
 		return fmt.Errorf("unknown fixture %q", fixture)
+	}
+	if err := render.ValidateVSync(o.VSync); err != nil {
+		return err
 	}
 	if o.ReadbackEvery < 1 {
 		return fmt.Errorf("--readback-every must be at least 1")
@@ -100,7 +104,7 @@ func run() error {
 	if scratch != "" && !o.Measure {
 		return fmt.Errorf("--scratch requires --measure")
 	}
-	if o.Measure && flag.NArg() == 0 {
+	if (o.Measure || fixture == "pan") && flag.NArg() == 0 {
 		dir, e := os.MkdirTemp("", "frankenmux-measure-")
 		if e != nil {
 			return e
@@ -145,6 +149,9 @@ func run() error {
 		if fixture == "visual_sync" {
 			s.VisualSync = true
 		}
+		if fixture == "pan" {
+			s = testmedia.Spec{Width: 1920, Height: 1080, FPSNum: 60, FPSDen: 1, Frames: 3600, Motion: true}
+		}
 		if fixture == "retimed" {
 			s.FPSNum, s.FPSDen = 24000, 1001
 		}
@@ -175,7 +182,7 @@ func run() error {
 				o.FrameAlignment = &timeline.FrameAlignment{Cadences: [2]float64{24000.0 / 1001, 25}}
 			}
 		}
-		if o.Duration == 0 {
+		if o.Duration == 0 && o.Measure {
 			o.Duration = 60
 		}
 	} else if flag.NArg() == 2 {
