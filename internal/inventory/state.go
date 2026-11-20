@@ -20,7 +20,9 @@ const (
 	// StateDecided: a decision was saved and still holds.
 	StateDecided State = "decided"
 	// StateNeedsReconsideration: a decision was saved but its sources or the
-	// preferences it relied on changed since.
+	// preferences it relied on changed since. (A pair whose source file is gone
+	// shows StateSourceMissing instead, and carries the same flag: see
+	// Entry.Verdict.)
 	StateNeedsReconsideration State = "needs reconsideration"
 	// StateSourceMissing: a source file is gone.
 	StateSourceMissing State = "source missing"
@@ -42,19 +44,39 @@ const (
 	NeedsReconsideration
 )
 
-// Decider says whether a pair has a decision. The decisions work implements it
-// over frankenmux.db; it is given the already-checked sources so it can compare
-// a decision's recorded evidence with what is on disk now.
-type Decider interface {
-	Decide(ctx context.Context, p store.Pair, a, b SourceStatus) (DecisionState, error)
+// Verdict is what a Decider says about one pair.
+type Verdict struct {
+	// State is NoDecision, Decided or NeedsReconsideration.
+	State DecisionState
+	// DecisionID and Seq name the pair's current saved decision; zero when there
+	// is none. Outcome and Target are its outcome and, for restore-candidate and
+	// removal-candidate, the side the label is about ("A" or "B"). They are set
+	// even when State is NoDecision, for a decision that leaves the pair open
+	// (an unresolved one), so the queue can still show it.
+	DecisionID int64
+	Seq        int
+	Outcome    string
+	Target     string
+	// Reasons say why State is NeedsReconsideration, in plain words, one per
+	// cause. They are worked out on every run and never stored.
+	Reasons []string
 }
 
-// NoDecisions is the Decider while decisions do not exist: nothing is decided.
+// Decider says whether a pair has a decision. internal/decision implements it
+// over frankenmux.db; it is given the already-checked sources so it can compare
+// a decision's recorded evidence with what is on disk now. It is a flag only: a
+// Decider never changes a decision, a pair or a file.
+type Decider interface {
+	Decide(ctx context.Context, p store.Pair, a, b SourceStatus) (Verdict, error)
+}
+
+// NoDecisions is the Decider for callers that do not read decisions: nothing is
+// decided.
 type NoDecisions struct{}
 
 // Decide implements Decider.
-func (NoDecisions) Decide(context.Context, store.Pair, SourceStatus, SourceStatus) (DecisionState, error) {
-	return NoDecision, nil
+func (NoDecisions) Decide(context.Context, store.Pair, SourceStatus, SourceStatus) (Verdict, error) {
+	return Verdict{}, nil
 }
 
 // StateOf is the queue state of one pair. Precedence, highest first:

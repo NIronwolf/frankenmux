@@ -121,14 +121,14 @@ func TestStateOfPrecedence(t *testing.T) {
 // decideByID is a Decider standing in for the decisions work.
 type decideByID map[int64]DecisionState
 
-func (d decideByID) Decide(_ context.Context, p store.Pair, _, _ SourceStatus) (DecisionState, error) {
-	return d[p.ID], nil
+func (d decideByID) Decide(_ context.Context, p store.Pair, _, _ SourceStatus) (Verdict, error) {
+	return Verdict{State: d[p.ID]}, nil
 }
 
 type failingDecider struct{}
 
-func (failingDecider) Decide(context.Context, store.Pair, SourceStatus, SourceStatus) (DecisionState, error) {
-	return 0, errors.New("boom")
+func (failingDecider) Decide(context.Context, store.Pair, SourceStatus, SourceStatus) (Verdict, error) {
+	return Verdict{}, errors.New("boom")
 }
 
 // fixture makes n pairs of two real files each, 10 files shared nowhere.

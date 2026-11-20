@@ -46,15 +46,16 @@ func open(t *testing.T, dir string) *Store {
 	return s
 }
 
-// testV2 is a version-2 migration that exists only in tests: it adds a column
-// and a table, and can fail after changing things.
-func testV2(minReader, minWriter int, fail bool) []migration {
+// testNext is a migration, one version past the newest real one, that exists
+// only in tests: it adds a column and a table, and can fail after changing
+// things.
+func testNext(minReader, minWriter int, fail bool) []migration {
 	return append(append([]migration{}, migrations...), migration{
-		version: 2, minReader: minReader, minWriter: minWriter,
+		version: SchemaVersion() + 1, minReader: minReader, minWriter: minWriter,
 		apply: func(ctx context.Context, tx *sql.Tx) error {
 			for _, stmt := range []string{
 				`ALTER TABLE pairs ADD COLUMN note TEXT NOT NULL DEFAULT 'migrated'`,
-				`CREATE TABLE decisions (id INTEGER PRIMARY KEY, pair INTEGER NOT NULL REFERENCES pairs(id))`,
+				`CREATE TABLE extra (id INTEGER PRIMARY KEY, pair INTEGER NOT NULL REFERENCES pairs(id))`,
 			} {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return err
@@ -68,7 +69,7 @@ func testV2(minReader, minWriter int, fail bool) []migration {
 	})
 }
 
-func openV2(t *testing.T, dir string, migs []migration) (*Store, error) {
+func openMigrated(t *testing.T, dir string, migs []migration) (*Store, error) {
 	t.Helper()
 	s, err := openWith(ctx, dir, Options{}, migs)
 	if err == nil {
@@ -177,10 +178,10 @@ func TestOpenCreatesV1(t *testing.T) {
 		}
 	}
 	m := metaOf(t, s.Path())
-	if m["schema_version"] != 1 || m["min_reader"] != 1 || m["min_writer"] != 1 || m["write_seq"] != 1 {
+	if m["schema_version"] != 2 || m["min_reader"] != 1 || m["min_writer"] != 2 || m["write_seq"] != 1 {
 		t.Fatalf("meta: %v", m)
 	}
-	if SchemaVersion() != 1 {
+	if SchemaVersion() != 2 {
 		t.Fatalf("SchemaVersion %d", SchemaVersion())
 	}
 	if _, err := os.Stat(s.BackupDir()); !os.IsNotExist(err) {
@@ -331,7 +332,7 @@ func TestRefusalNamesTheLatestBackup(t *testing.T) {
 	dir := t.TempDir()
 	populate(t, dir)
 	// A migration leaves a backup; the refusal must name it.
-	s, err := openV2(t, dir, testV2(1, 1, false))
+	s, err := openMigrated(t, dir, testNext(1, 1, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,14 +367,14 @@ func TestMinReaderAndMinWriterRules(t *testing.T) {
 	t.Run("newer min_reader is refused and untouched", func(t *testing.T) {
 		dir := t.TempDir()
 		populate(t, dir)
-		s, err := openV2(t, dir, testV2(2, 2, false))
+		s, err := openMigrated(t, dir, testNext(SchemaVersion()+1, SchemaVersion()+1, false))
 		if err != nil {
 			t.Fatal(err)
 		}
 		s.Close()
 		path := filepath.Join(dir, DBName)
 		before, list := readAll(t, path), listing(t, dir)
-		_, err = Open(ctx, dir, Options{}) // this binary knows schema 1 only
+		_, err = Open(ctx, dir, Options{}) // this binary knows schema 2 only
 		if !errors.Is(err, ErrTooNew) {
 			t.Fatalf("got %v, want ErrTooNew", err)
 		}
@@ -384,7 +385,7 @@ func TestMinReaderAndMinWriterRules(t *testing.T) {
 	t.Run("newer min_writer opens read-only", func(t *testing.T) {
 		dir := t.TempDir()
 		populate(t, dir)
-		s, err := openV2(t, dir, testV2(1, 2, false))
+		s, err := openMigrated(t, dir, testNext(1, SchemaVersion()+1, false))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -414,7 +415,7 @@ func TestMinReaderAndMinWriterRules(t *testing.T) {
 		dir := t.TempDir()
 		populate(t, dir)
 		old := open(t, dir)
-		newer, err := openV2(t, dir, testV2(2, 2, false))
+		newer, err := openMigrated(t, dir, testNext(SchemaVersion()+1, SchemaVersion()+1, false))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -430,17 +431,17 @@ func TestMinReaderAndMinWriterRules(t *testing.T) {
 
 // --- migration framework -----------------------------------------------------
 
-func TestMigrationV1ToV2TakesVerifiedBackup(t *testing.T) {
+func TestMigrationTakesVerifiedBackup(t *testing.T) {
 	dir := t.TempDir()
 	populate(t, dir)
 	before := metaOf(t, filepath.Join(dir, DBName))
 
-	s, err := openV2(t, dir, testV2(1, 2, false))
+	s, err := openMigrated(t, dir, testNext(1, SchemaVersion()+1, false))
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := metaOf(t, s.Path())
-	if m["schema_version"] != 2 || m["min_reader"] != 1 || m["min_writer"] != 2 || m["write_seq"] != before["write_seq"]+1 {
+	if m["schema_version"] != 3 || m["min_reader"] != 1 || m["min_writer"] != 3 || m["write_seq"] != before["write_seq"]+1 {
 		t.Fatalf("meta after migration: %v (before %v)", m, before)
 	}
 	var note string
@@ -453,12 +454,12 @@ func TestMigrationV1ToV2TakesVerifiedBackup(t *testing.T) {
 		t.Fatalf("backups: %v %v", bks, err)
 	}
 	b := bks[0]
-	if b.Schema != 1 || filepath.Dir(b.Path) != s.BackupDir() || !strings.HasPrefix(filepath.Base(b.Path), "frankenmux-v1-") ||
+	if b.Schema != 2 || filepath.Dir(b.Path) != s.BackupDir() || !strings.HasPrefix(filepath.Base(b.Path), "frankenmux-v2-") ||
 		time.Since(b.Time) > time.Minute || b.Time.After(time.Now().Add(time.Minute)) {
 		t.Fatalf("backup name or time: %+v", b)
 	}
 	bm := metaOf(t, b.Path)
-	if bm["schema_version"] != 1 || bm["write_seq"] != before["write_seq"] {
+	if bm["schema_version"] != 2 || bm["write_seq"] != before["write_seq"] {
 		t.Fatalf("the backup must hold the pre-migration state: %v", bm)
 	}
 	bdb, err := sql.Open("sqlite", "file:"+filepath.ToSlash(b.Path)+"?mode=ro")
@@ -476,7 +477,7 @@ func TestMigrationV1ToV2TakesVerifiedBackup(t *testing.T) {
 
 	// Opening again: already current, no second backup.
 	s.Close()
-	s2, err := openV2(t, dir, testV2(1, 2, false))
+	s2, err := openMigrated(t, dir, testNext(1, SchemaVersion()+1, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +496,7 @@ func TestMigrationFailureLeavesOriginalByteForByteAndKeepsBackup(t *testing.T) {
 		t.Fatal("setup: a cleanly closed database has no WAL file")
 	}
 
-	_, err := openV2(t, dir, testV2(1, 1, true))
+	_, err := openMigrated(t, dir, testNext(1, 1, true))
 	if err == nil || !strings.Contains(err.Error(), "injected failure") {
 		t.Fatalf("got %v", err)
 	}
@@ -512,7 +513,7 @@ func TestMigrationFailureLeavesOriginalByteForByteAndKeepsBackup(t *testing.T) {
 	if !strings.Contains(err.Error(), bks[0].Path) {
 		t.Fatalf("the error must name the backup: %v", err)
 	}
-	if m := metaOf(t, path); m["schema_version"] != 1 {
+	if m := metaOf(t, path); m["schema_version"] != 2 {
 		t.Fatalf("meta: %v", m)
 	}
 	// The database still opens with the binary that knows v1, and nothing is lost.
@@ -529,7 +530,7 @@ func TestOpenCreatesPrivateDirectories(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "data")
 	populate(t, dir)
-	s, err := openV2(t, dir, testV2(1, 1, false))
+	s, err := openMigrated(t, dir, testNext(1, 1, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +585,7 @@ func TestExportRoundTripOfFields(t *testing.T) {
 	if err := dec.Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ExportSchemaVersion != 1 || got.Database.SchemaVersion != 1 || got.Database.WriteSeq != 7 {
+	if got.ExportSchemaVersion != 1 || got.Database.SchemaVersion != 2 || got.Database.WriteSeq != 7 {
 		t.Fatalf("header: %+v", got)
 	}
 	wantA := ExportSource{ID: a, Path: "/média/a — ü.mkv", Size: 1 << 40, MTimeSec: 1700000000, MTimeNsec: 123456789,
@@ -643,7 +644,7 @@ func TestCheckReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.OK() || r.Schema != 1 || r.BinarySchema != 1 || r.Sources != 2 || r.Pairs != 1 || r.JournalMode != "wal" ||
+	if !r.OK() || r.Schema != 2 || r.BinarySchema != 2 || r.Decisions != 0 || r.Sources != 2 || r.Pairs != 1 || r.JournalMode != "wal" ||
 		r.ApplicationID != sqlitex.AppID || r.Synchronous != "FULL" || r.Backups != 0 {
 		t.Fatalf("%+v", r)
 	}

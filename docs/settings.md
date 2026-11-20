@@ -134,7 +134,7 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   changes the content of the `preservation` group. `preferences_hash` is the SHA-256 of the
   group's canonical JSON (`Preservation.Canonical`: compact, fields in declaration order,
   lists sorted). Editing the file by hand is detected through the hash and counts as one
-  change. M4 records both with every decision (`Settings.Preferences()`).
+  change. `frankenmux decide` records both, and a snapshot of the group, with every decision (`Settings.Preferences()`; see [schema.md](schema.md), version 2), and `queue` flags decided pairs whose proposal a later change of this group would alter.
 
 ## Languages
 

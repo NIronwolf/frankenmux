@@ -63,7 +63,7 @@ func TestDBCheckCreatesAndReports(t *testing.T) {
 	if code != 0 || errb != "" {
 		t.Fatalf("%d %q", code, errb)
 	}
-	for _, want := range []string{"schema          1 (this frankenmux writes 1)", "journal_mode    wal", "synchronous     FULL", "integrity_check ok", "result          ok", filepath.Join(dir, store.DBName)} {
+	for _, want := range []string{"schema          2 (this frankenmux writes 2)", "decisions       0", "journal_mode    wal", "synchronous     FULL", "integrity_check ok", "result          ok", filepath.Join(dir, store.DBName)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
@@ -89,7 +89,7 @@ func TestExportStdoutAndFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "out.json")
 	os.WriteFile(file, []byte("old"), 0o600)
 	code, out2, errb := invoke(t, ctx, "export", "--out", file)
-	if code != 0 || out2 != "" || !strings.Contains(errb, "exported 2 sources and 1 pairs") {
+	if code != 0 || out2 != "" || !strings.Contains(errb, "exported 2 sources, 1 pairs and 0 decisions") {
 		t.Fatalf("%d %q %q", code, out2, errb)
 	}
 	got, _ := os.ReadFile(file)

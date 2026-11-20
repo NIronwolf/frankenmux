@@ -14,7 +14,15 @@ type Entry struct {
 	Pair  store.Pair
 	A, B  SourceStatus
 	State State
+	// Verdict is what the Decider said. Its State can be NeedsReconsideration
+	// while State is source missing: a missing file wins the queue state, and
+	// the reconsideration flag is carried alongside it.
+	Verdict Verdict
 }
+
+// Reconsider reports whether the pair carries the reconsideration flag, whatever
+// its queue state is.
+func (e Entry) Reconsider() bool { return e.Verdict.State == NeedsReconsideration }
 
 // Queue is every pair, archived ones included, in the order they were added.
 type Queue []Entry
@@ -52,14 +60,14 @@ func Build(ctx context.Context, pairs []store.Pair, c Checker, d Decider) (Queue
 		if err != nil {
 			return nil, err
 		}
-		ds := NoDecision
+		var v Verdict
 		if !p.Archived {
 			var err error
-			if ds, err = d.Decide(ctx, p, a, b); err != nil {
+			if v, err = d.Decide(ctx, p, a, b); err != nil {
 				return nil, fmt.Errorf("pair %d: %w", p.ID, err)
 			}
 		}
-		q = append(q, Entry{Pair: p, A: a, B: b, State: StateOf(p, a, b, ds)})
+		q = append(q, Entry{Pair: p, A: a, B: b, State: StateOf(p, a, b, v.State), Verdict: v})
 	}
 	return q, nil
 }
@@ -68,6 +76,9 @@ func Build(ctx context.Context, pairs []store.Pair, c Checker, d Decider) (Queue
 // decided. "12 of 40 decided" is Decided of Total.
 type Progress struct {
 	Decided, Total int
+	// Reconsider counts the non-archived pairs that carry the reconsideration
+	// flag, including those whose queue state is source missing.
+	Reconsider int
 	// ByState counts the non-archived pairs by state.
 	ByState map[State]int
 }
@@ -81,6 +92,9 @@ func (q Queue) Progress() Progress {
 		}
 		p.Total++
 		p.ByState[e.State]++
+		if e.Reconsider() {
+			p.Reconsider++
+		}
 		if e.State == StateDecided {
 			p.Decided++
 		}

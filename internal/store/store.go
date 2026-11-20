@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package store is frankenmux.db (ADR 0003): the per-user database that holds
-// pairs, and later decisions, notes and evidence. Unlike cache.db it is
+// pairs, decisions, notes and evidence. Unlike cache.db it is
 // irreplaceable, so the rules differ in one way that matters:
 //
 //	A damaged or foreign frankenmux.db is NEVER renamed aside, recreated or
@@ -169,6 +169,10 @@ type migration struct {
 // extend Export (bumping ExportSchemaVersion if the document's shape changes).
 var migrations = []migration{
 	{version: 1, minReader: 1, minWriter: 1, apply: migrateV1},
+	// Version 2 only adds tables. An older binary can still read everything it
+	// knows (min_reader 1), but it must not write: it cannot see the decisions
+	// that its own writes would sit beside (min_writer 2).
+	{version: 2, minReader: 1, minWriter: 2, apply: migrateV2},
 }
 
 // migrateV1 creates the first schema. Timestamps are Unix seconds (UTC). A

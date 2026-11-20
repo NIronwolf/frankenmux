@@ -32,26 +32,43 @@ type SourceJSON struct {
 	Why         string           `json:"why,omitempty"`
 }
 
-// PairJSON is one pair. State and Actionable appear only where states were
-// worked out (not in `pair ls`).
+// DecisionJSON is a pair's current saved decision as the queue sees it.
+// NeedsReconsideration and Reasons are the flag: it is worked out on every run
+// from the files and the preferences, never stored, and it changes nothing.
+type DecisionJSON struct {
+	ID                   int64    `json:"id"`
+	Seq                  int      `json:"seq"`
+	Outcome              string   `json:"outcome"`
+	Target               string   `json:"target,omitempty"`
+	NeedsReconsideration bool     `json:"needs_reconsideration"`
+	Reasons              []string `json:"reconsideration_reasons,omitempty"`
+}
+
+// PairJSON is one pair. State, Actionable and Decision appear only where states
+// were worked out (not in `pair ls`); Decision only when the pair has a saved
+// decision.
 type PairJSON struct {
-	ID         int64      `json:"id"`
-	Title      string     `json:"title"`
-	Created    string     `json:"created"`
-	LastOpened string     `json:"last_opened,omitempty"`
-	Archived   bool       `json:"archived"`
-	State      State      `json:"state,omitempty"`
-	Actionable *bool      `json:"actionable,omitempty"`
-	A          SourceJSON `json:"a"`
-	B          SourceJSON `json:"b"`
+	ID         int64         `json:"id"`
+	Title      string        `json:"title"`
+	Created    string        `json:"created"`
+	LastOpened string        `json:"last_opened,omitempty"`
+	Archived   bool          `json:"archived"`
+	State      State         `json:"state,omitempty"`
+	Actionable *bool         `json:"actionable,omitempty"`
+	Decision   *DecisionJSON `json:"decision,omitempty"`
+	A          SourceJSON    `json:"a"`
+	B          SourceJSON    `json:"b"`
 }
 
 // ProgressJSON is the queue's progress line as numbers.
 type ProgressJSON struct {
-	Decided int           `json:"decided"`
-	Total   int           `json:"total"`
-	Line    string        `json:"line"`
-	ByState map[State]int `json:"by_state"`
+	Decided int `json:"decided"`
+	Total   int `json:"total"`
+	// NeedsReconsideration counts the pairs that carry the flag, whatever their
+	// queue state.
+	NeedsReconsideration int           `json:"needs_reconsideration"`
+	Line                 string        `json:"line"`
+	ByState              map[State]int `json:"by_state"`
 }
 
 // QueueJSON is the --json output of `queue`. Pairs is ordered as the pairs were
@@ -94,13 +111,17 @@ func (e Entry) JSON() PairJSON {
 	j := pairJSON(e.Pair)
 	act := e.State.Actionable()
 	j.State, j.Actionable = e.State, &act
+	if v := e.Verdict; v.DecisionID != 0 {
+		j.Decision = &DecisionJSON{ID: v.DecisionID, Seq: v.Seq, Outcome: v.Outcome, Target: v.Target,
+			NeedsReconsideration: v.State == NeedsReconsideration, Reasons: v.Reasons}
+	}
 	j.A, j.B = e.A.json(), e.B.json()
 	return j
 }
 
 // JSON is the view of a progress count.
 func (p Progress) JSON() ProgressJSON {
-	return ProgressJSON{Decided: p.Decided, Total: p.Total, Line: p.String(), ByState: p.ByState}
+	return ProgressJSON{Decided: p.Decided, Total: p.Total, NeedsReconsideration: p.Reconsider, Line: p.String(), ByState: p.ByState}
 }
 
 // JSON is the --json document of a queue view: the progress of the whole queue

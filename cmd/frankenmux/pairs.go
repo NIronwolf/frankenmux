@@ -80,7 +80,12 @@ queue    List the pairs with their state, and the progress ("12 of 40 decided").
          source unavailable. A pair whose file is gone shows that even if it was
          decided. Archived pairs are hidden unless --all. --actionable also
          hides decided pairs. Progress counts every pair that is not archived.
-         Decisions are not built yet: until then no pair is decided.
+         A pair is decided once 'frankenmux decide' saved a decision other than
+         unresolved. It is flagged 'needs reconsideration', with the reasons, when
+         a source's identity changed or the file is missing, or when the
+         preferences changed and the proposal for that pair is now different. A
+         pair with a missing file shows 'source missing' and carries the same
+         flag. The flag is worked out on every run and changes nothing.
 next     Print the next actionable pair after the one opened most recently
          (resuming across runs), wrapping to the start. Pairs whose files are
          missing or unavailable are skipped, since they cannot be opened.
@@ -90,7 +95,8 @@ probe    Probe every source of every queued pair through the probe cache, with a
          skipped. Ctrl-C stops promptly (exit 130); running it again continues,
          because finished probes are cached.
 
-All three accept --data-dir. Media files are only read.
+All three accept --data-dir; queue and queue next accept --config-dir (the
+preferences decisions are checked against). Media files are only read.
 `
 
 // parseInterleaved parses flags and returns the positional arguments in order,
@@ -373,7 +379,11 @@ func pairShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		return 1
 	}
-	q, err := inventory.Build(ctx, []store.Pair{p}, inventory.Checker{}, inventory.NoDecisions{})
+	dec, ok := openDecider(ctx, s, *configDir, "pair show", stderr)
+	if !ok {
+		return 1
+	}
+	q, err := inventory.Build(ctx, []store.Pair{p}, inventory.Checker{}, dec)
 	if err != nil {
 		fmt.Fprintf(stderr, "frankenmux: pair show: %v\n", err)
 		return 1
@@ -493,7 +503,9 @@ func printShow(w io.Writer, e inventory.Entry, probes [2]showProbe) {
 	} else {
 		fmt.Fprint(w, "   never opened")
 	}
-	fmt.Fprintf(w, "\n\nA  %s\nB  %s\n\n", quoteText(p.A.Path), quoteText(p.B.Path))
+	fmt.Fprintln(w)
+	printDecisionLines(w, e)
+	fmt.Fprintf(w, "\nA  %s\nB  %s\n\n", quoteText(p.A.Path), quoteText(p.B.Path))
 	cols := [2][]string{sideLines(e.A, probes[0]), sideLines(e.B, probes[1])}
 	width := 0
 	for _, l := range cols[0] {

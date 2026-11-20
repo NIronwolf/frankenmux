@@ -28,6 +28,7 @@ type Report struct {
 	WALBytes      int64
 	Sources       int
 	Pairs         int
+	Decisions     int // 0 on a schema 1 database
 	Backups       int
 	LatestBackup  string
 	LatestBackupV int
@@ -66,7 +67,10 @@ func (s *Store) Check(ctx context.Context) (*Report, error) {
 		for _, c := range []struct {
 			table string
 			into  *int
-		}{{"sources", &snap.Sources}, {"pairs", &snap.Pairs}} {
+		}{{"sources", &snap.Sources}, {"pairs", &snap.Pairs}, {"decisions", &snap.Decisions}} {
+			if c.table == "decisions" && snap.Schema < 2 {
+				continue // a database this binary has not migrated (read-only open) has no such table
+			}
 			if err := q.QueryRowContext(ctx, `SELECT count(*) FROM `+c.table).Scan(c.into); err != nil {
 				return err
 			}
@@ -80,7 +84,7 @@ func (s *Store) Check(ctx context.Context) (*Report, error) {
 		}
 		snap.ForeignKeyProblems = len(fk)
 		r.Schema, r.MinReader, r.MinWriter, r.WriteSeq = snap.Schema, snap.MinReader, snap.MinWriter, snap.WriteSeq
-		r.ApplicationID, r.Sources, r.Pairs = snap.ApplicationID, snap.Sources, snap.Pairs
+		r.ApplicationID, r.Sources, r.Pairs, r.Decisions = snap.ApplicationID, snap.Sources, snap.Pairs, snap.Decisions
 		r.Integrity, r.ForeignKeyProblems = snap.Integrity, snap.ForeignKeyProblems
 		return nil
 	})
@@ -134,6 +138,7 @@ func (r *Report) String() string {
 	w("wal_bytes", itoa(int(r.WALBytes)))
 	w("sources", itoa(r.Sources))
 	w("pairs", itoa(r.Pairs))
+	w("decisions", itoa(r.Decisions))
 	if r.Backups == 0 {
 		w("backups", "none")
 	} else {

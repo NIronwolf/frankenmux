@@ -11,7 +11,8 @@
 // to a media file: files are only statted and, when the user opens a pair,
 // read for their partial fingerprint. It has no UI imports.
 //
-// Whether a pair is "decided" or "needs reconsideration" comes from a Decider.
-// Decisions do not exist yet; NoDecisions says so for every pair, and the
-// decisions work plugs in its own Decider without touching the queue code.
+// Whether a pair is "decided" or "needs reconsideration" comes from a Decider
+// (internal/decision implements it over the saved decisions). The flag is
+// worked out on every run and is never stored; NoDecisions is the Decider for
+// callers that do not read decisions.
 package inventory

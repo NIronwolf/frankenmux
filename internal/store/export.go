@@ -28,6 +28,10 @@ type Export struct {
 	Database            ExportDatabase `json:"database"`
 	Sources             []ExportSource `json:"sources"`
 	Pairs               []ExportPair   `json:"pairs"`
+	// Decisions lists every saved decision of every pair, ordered by id, with
+	// its evidence (docs/schema.md, version 2). Absent from a document written
+	// before decisions existed.
+	Decisions []ExportDecision `json:"decisions"`
 }
 
 // ExportDatabase is the meta table: which schema the data came from.
@@ -73,6 +77,7 @@ func (s *Store) Export(ctx context.Context) (*Export, error) {
 		FrankenmuxVersion:   buildinfo.Version,
 		Sources:             []ExportSource{},
 		Pairs:               []ExportPair{},
+		Decisions:           []ExportDecision{},
 	}
 	err := s.read(ctx, func(q sqlitex.Querier) error {
 		var m ExportDatabase
@@ -131,12 +136,12 @@ func (s *Store) Export(ctx context.Context) (*Export, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var e ExportPair
 			var created, archived int64
 			var opened sql.NullInt64
 			if err := rows.Scan(&e.ID, &e.SourceA, &e.SourceB, &e.Title, &created, &opened, &archived); err != nil {
+				rows.Close()
 				return err
 			}
 			e.Created, e.Archived = ts(created), archived != 0
@@ -145,7 +150,20 @@ func (s *Store) Export(ctx context.Context) (*Export, error) {
 			}
 			ex.Pairs = append(ex.Pairs, e)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		ex.Decisions = ex.Decisions[:0]
+		all, err := allDecisions(ctx, q)
+		if err != nil {
+			return err
+		}
+		for _, d := range all {
+			ex.Decisions = append(ex.Decisions, d.Export(true))
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

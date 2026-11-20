@@ -20,8 +20,9 @@ const exportUsage = `usage: frankenmux export [--data-dir DIR] [--out FILE]
 
 Write everything in frankenmux.db as one JSON document: stdout by default, or
 FILE. The document has "export_schema_version" (the version of this layout, not
-of the database) and lists its pairs and sources ordered by id, so exporting the
-same database twice gives the same bytes. There is no export time in it.
+of the database) and lists its sources, pairs and decisions (with their evidence,
+probes included) ordered by id, so exporting the same database twice gives the
+same bytes. There is no export time in it.
 
 FILE is written whole and then moved into place, so an interrupted export never
 leaves half a file; an existing FILE is replaced. It must not be the database
@@ -124,7 +125,7 @@ func exportCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "frankenmux: write %s: %v\n", *out, err)
 		return 1
 	}
-	fmt.Fprintf(stderr, "frankenmux: exported %d sources and %d pairs to %s\n", len(ex.Sources), len(ex.Pairs), *out)
+	fmt.Fprintf(stderr, "frankenmux: exported %d sources, %d pairs and %d decisions to %s\n", len(ex.Sources), len(ex.Pairs), len(ex.Decisions), *out)
 	return 0
 }
 

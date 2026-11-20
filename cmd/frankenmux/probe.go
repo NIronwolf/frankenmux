@@ -175,10 +175,10 @@ func infoFor(c *cache.Cache, o cache.Outcome) cacheInfo {
 // that could not be stored. The result itself is still printed.
 func warnCache(stderr io.Writer, o cache.Outcome) {
 	if o.Result.CacheErr != nil {
-		fmt.Fprintf(stderr, "frankenmux: warning: cache for %s: %v\n", strconv.Quote(o.Path), o.Result.CacheErr)
+		fmt.Fprintf(stderr, "frankenmux: warning: cache for %s: %v\n", quoteText(o.Path), o.Result.CacheErr)
 	}
 	if o.FP != nil && o.FP.CacheErr != nil {
-		fmt.Fprintf(stderr, "frankenmux: warning: cache fingerprint for %s: %v\n", strconv.Quote(o.Path), o.FP.CacheErr)
+		fmt.Fprintf(stderr, "frankenmux: warning: cache fingerprint for %s: %v\n", quoteText(o.Path), o.FP.CacheErr)
 	}
 }
 

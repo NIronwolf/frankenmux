@@ -37,6 +37,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return pairCommand(ctx, args[1:], stdout, stderr)
 		case "queue":
 			return queueCommand(ctx, args[1:], stdout, stderr)
+		case "decide":
+			return decideCommand(ctx, args[1:], stdout, stderr)
+		case "decision":
+			return decisionCommand(ctx, args[1:], stdout, stderr)
 		}
 	}
 	if len(args) > 0 && args[0] == "recommend" {
@@ -49,7 +53,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	version := fs.Bool("version", false, "print version")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B\n       frankenmux export [--data-dir DIR] [--out FILE]\n       frankenmux db path|check [--data-dir DIR]\n       frankenmux pair add|ls|show|open|archive|unarchive ...\n       frankenmux queue [next|probe] ...\n       frankenmux recommend [--original-language L] [--json] A B\n       frankenmux settings path|show|get|set|reset|validate (see 'frankenmux settings help')")
+		fmt.Fprintln(stderr, "usage: frankenmux [--version]\n       frankenmux probe [options] FILE...\n       frankenmux probe --compare [options] A B\n       frankenmux export [--data-dir DIR] [--out FILE]\n       frankenmux db path|check [--data-dir DIR]\n       frankenmux pair add|ls|show|open|archive|unarchive ...\n       frankenmux queue [next|probe] ...\n       frankenmux decide [options] ID [OUTCOME]\n       frankenmux decision show|history [--json] ID\n       frankenmux recommend [--original-language L] [--json] A B\n       frankenmux settings path|show|get|set|reset|validate (see 'frankenmux settings help')")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

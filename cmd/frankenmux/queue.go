@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/decision"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/inventory"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/store"
 )
@@ -25,10 +26,29 @@ func queueCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return queueList(ctx, args, stdout, stderr)
 }
 
-// loadQueue reads the pairs and checks their files. Cancelling ctx stops it
-// before the next source is checked. With skipArchived the archived pairs are
-// left out, and so are their files.
-func loadQueue(ctx context.Context, s *store.Store, skipArchived bool) (inventory.Queue, error) {
+// openDecider reads the preferences in use now (settings.json from --config-dir,
+// else the environment or the OS default; warnings on stderr, nothing changed)
+// and the current decision of every pair. It prints the reason and returns false
+// when it cannot.
+func openDecider(ctx context.Context, s *store.Store, configDir, cmd string, stderr io.Writer) (inventory.Decider, bool) {
+	prefs, err := loadPreferences(configDir, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: %s: %v\n", cmd, err)
+		return nil, false
+	}
+	d, err := decision.NewDecider(ctx, s, prefs)
+	if err != nil {
+		fmt.Fprintf(stderr, "frankenmux: %s: %v\n", cmd, err)
+		return nil, false
+	}
+	return d, true
+}
+
+// loadQueue reads the pairs and checks their files; d says which are decided and
+// which need reconsideration. Cancelling ctx stops it before the next source is
+// checked. With skipArchived the archived pairs are left out, and so are their
+// files.
+func loadQueue(ctx context.Context, s *store.Store, skipArchived bool, d inventory.Decider) (inventory.Queue, error) {
 	pairs, err := s.ListPairs(ctx)
 	if err != nil {
 		return nil, err
@@ -42,8 +62,7 @@ func loadQueue(ctx context.Context, s *store.Store, skipArchived bool) (inventor
 		}
 		pairs = live
 	}
-	// NoDecisions until decisions exist; the decisions work passes its Decider here.
-	return inventory.Build(ctx, pairs, sourceChecker, inventory.NoDecisions{})
+	return inventory.Build(ctx, pairs, sourceChecker, d)
 }
 
 // queueFailed reports a failed queue load: exit 130 if it was cancelled.
@@ -56,8 +75,30 @@ func queueFailed(ctx context.Context, cmd string, err error, stderr io.Writer) i
 	return 1
 }
 
+// printDecisionLines prints a pair's saved decision and, if it carries the
+// reconsideration flag, why. A pair with no saved decision prints nothing.
+func printDecisionLines(w io.Writer, e inventory.Entry) {
+	v := e.Verdict
+	if v.DecisionID == 0 {
+		return
+	}
+	what := v.Outcome
+	if v.Target != "" {
+		what += " " + v.Target
+	}
+	line := fmt.Sprintf("      decision  %s (number %d for this pair)", what, v.Seq)
+	if v.Outcome == "removal-candidate" || v.Outcome == "restore-candidate" {
+		line += "; a label only, no file is touched"
+	}
+	fmt.Fprintln(w, line)
+	for _, r := range v.Reasons {
+		fmt.Fprintf(w, "      needs reconsideration: %s\n", r)
+	}
+}
+
 func printEntry(w io.Writer, e inventory.Entry) {
 	printPairHeader(w, e.Pair, string(e.State))
+	printDecisionLines(w, e)
 	for _, st := range []struct {
 		role string
 		s    inventory.SourceStatus
@@ -73,6 +114,7 @@ func queueList(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	actionable := fs.Bool("actionable", false, "hide decided pairs")
 	all := fs.Bool("all", false, "include archived pairs")
 	asJSON := fs.Bool("json", false, "print the progress and the pairs as JSON")
+	configDir := fs.String("config-dir", "", "config directory with settings.json, whose preferences decisions are checked against (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	pos, code, ok := parse(fs, args)
 	if !ok {
 		return code
@@ -86,7 +128,11 @@ func queueList(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	defer s.Close()
-	q, err := loadQueue(ctx, s, false)
+	dec, ok := openDecider(ctx, s, *configDir, "queue", stderr)
+	if !ok {
+		return 1
+	}
+	q, err := loadQueue(ctx, s, false, dec)
 	if err != nil {
 		return queueFailed(ctx, "queue", err, stderr)
 	}
@@ -100,6 +146,13 @@ func queueList(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	prog := q.Progress()
 	line := prog.String()
+	if prog.Reconsider > 0 {
+		verb := "needs"
+		if prog.Reconsider > 1 {
+			verb = "need"
+		}
+		line += fmt.Sprintf(", %d %s reconsideration", prog.Reconsider, verb)
+	}
 	if *actionable {
 		line += fmt.Sprintf(", %d actionable", len(shown))
 	}
@@ -113,6 +166,7 @@ func queueList(ctx context.Context, args []string, stdout, stderr io.Writer) int
 func queueNext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs, dataDir := newFlags("queue next", stderr, queueUsage)
 	asJSON := fs.Bool("json", false, "print the pair as JSON (null when nothing is actionable)")
+	configDir := fs.String("config-dir", "", "config directory with settings.json, whose preferences decisions are checked against (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	pos, code, ok := parse(fs, args)
 	if !ok {
 		return code
@@ -126,7 +180,11 @@ func queueNext(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	defer s.Close()
-	q, err := loadQueue(ctx, s, false)
+	dec, ok := openDecider(ctx, s, *configDir, "queue next", stderr)
+	if !ok {
+		return 1
+	}
+	q, err := loadQueue(ctx, s, false, dec)
 	if err != nil {
 		return queueFailed(ctx, "queue next", err, stderr)
 	}
@@ -265,7 +323,9 @@ func queueProbe(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	defer s.Close()
-	q, err := loadQueue(ctx, s, true)
+	// Which pairs are decided is not what a probe run needs; only archived pairs
+	// are left out.
+	q, err := loadQueue(ctx, s, true, inventory.NoDecisions{})
 	if err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(stdout, "cancelled while checking the source files; nothing was probed. Run it again to continue.")
