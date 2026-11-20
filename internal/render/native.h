@@ -73,3 +73,10 @@ int forward_take_error(void);
 
 void bind_startup_thread(void);
 int on_startup_thread(void);
+
+#ifdef FRANKENMUX_IMGUI
+void overlay_lock_take(void);
+void overlay_lock_drop(void);
+void overlay_state(int frames, int kb, int mouse);
+void *native_window(void);
+#endif

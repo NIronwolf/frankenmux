@@ -94,12 +94,33 @@ static _Thread_local int startup_thread;
 void bind_startup_thread(void) {startup_thread=1;}
 int on_startup_thread(void) {return startup_thread;}
 static GLFWwindow *window;
+#ifdef FRANKENMUX_IMGUI
+// Dear ImGui spike (#51), compiled only with -tags imgui. The overlay is drawn by
+// Go (imgui_overlay.go) on the render owner right before the swap. Events arrive on
+// the startup thread and ImGui is not thread-safe, so glfwPollEvents and the
+// overlay's CPU frame share overlay_lock.
+#include <pthread.h>
+static pthread_mutex_t overlay_lock = PTHREAD_MUTEX_INITIALIZER;
+extern void frankenmuxOverlayFrame(int, int);
+static _Atomic int overlay_frames, overlay_kb, overlay_mouse;
+static double overlay_last;
+void overlay_lock_take(void) { pthread_mutex_lock(&overlay_lock); }
+void overlay_lock_drop(void) { pthread_mutex_unlock(&overlay_lock); }
+void overlay_state(int frames, int kb, int mouse) { overlay_frames = frames; overlay_kb = kb; overlay_mouse = mouse; }
+void *native_window(void) { return window; }
+void overlay_make_main_current(void) { glfwMakeContextCurrent(window); }
+void *overlay_context_save(void) { return glfwGetCurrentContext(); }
+void overlay_context_restore(void *c) { glfwMakeContextCurrent((GLFWwindow *)c); }
+#endif
 static unsigned program, vao;
 static int measuring, injecting_key, test_input;
 void set_test_input(int enabled) {test_input=enabled;}
 void set_measurement(int enabled) { measuring = enabled; }
 static _Atomic float wipe = .5;
 static _Atomic int redraw = 1;
+#ifdef FRANKENMUX_IMGUI
+static void overlay_dirty(void) { atomic_store(&redraw, 1); }
+#endif
 static _Atomic int framebuffer_w, framebuffer_h;
 static int composed_ids[2] = {-1, -1};
 // Measurement readback cadence: 1 reads every composed present. Larger values
@@ -214,6 +235,10 @@ enum { swap_sample_cap = 1 << 17 };
 static float swap_sample_buf[swap_sample_cap];
 static swap_stats swap = SWAP_STATS_INIT(swap_sample_buf, swap_sample_cap);
 static unsigned long profile_presents, profile_renders;
+#ifdef FRANKENMUX_IMGUI
+static double profile_panel_overlay, profile_panel_overlay_max;
+static unsigned long profile_overlays;
+#endif
 static double profile_poll_last, profile_poll_max, profile_resize_max;
 static _Atomic double profile_resize_at;
 static unsigned long profile_polls, profile_poll_over16, profile_resizes;
@@ -269,6 +294,9 @@ void profile_reset(void) {
   profile_draw = profile_swap = profile_swap_max = profile_panel = 0;
   swap_stats_reset(&swap);
   profile_presents = profile_renders = 0; profile_panel_max=0;
+#ifdef FRANKENMUX_IMGUI
+  profile_panel_overlay = profile_panel_overlay_max = 0; profile_overlays = 0;
+#endif
   profile_resize_at = profile_resize_max = 0;
   profile_resizes = 0;
 }
@@ -300,6 +328,9 @@ void profile_report(void) {
          profile_presents, profile_renders, profile_panel * 1000, profile_panel_max*1000,
          profile_draw * 1000, profile_swap * 1000, profile_swap_max * 1000);
   swap_report();
+#ifdef FRANKENMUX_IMGUI
+  printf("profile overlay_frames=%lu overlay_ms=%.3f overlay_max_ms=%.3f\n", profile_overlays, profile_panel_overlay * 1000, profile_panel_overlay_max * 1000);
+#endif
   fflush(stdout);
 }
 #include "input_queue.h"
@@ -336,6 +367,10 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   last_key = key; last_action = action; last_mods = mods; last_injected = injecting_key;
   if (measuring && !injecting_key) fprintf(stderr, "measurement ignores physical callback: key=%d scancode=%d action=%d mods=%d queue=%d/%d\n", key, scancode, action, mods, key_head, key_tail);
   (void)scancode;
+#ifdef FRANKENMUX_IMGUI
+  overlay_dirty();
+  if (overlay_kb && !measuring) return; // a focused widget owns the keyboard
+#endif
   // Automated measurements own their inputs. Physical events still poll for
   // window/configure responsiveness but cannot alter the scripted queue.
   if (measuring && !injecting_key) return;
@@ -362,7 +397,13 @@ void measurement_physical_key(int key, int action, int mods) {
 }
 int poll_events(void) {
   profile_dispatch();
+#ifdef FRANKENMUX_IMGUI
+  pthread_mutex_lock(&overlay_lock);
+#endif
   glfwPollEvents();
+#ifdef FRANKENMUX_IMGUI
+  pthread_mutex_unlock(&overlay_lock);
+#endif
   if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
   return glfwWindowShouldClose(window);
 }
@@ -434,6 +475,14 @@ static void apply_vsync(void) {
   vsync_interval = interval;
   fprintf(stderr, "vsync: mode=%s swap_interval=%d\n", vsync_name[vsync_mode], interval);
 }
+#ifdef FRANKENMUX_IMGUI
+// Input that only the overlay consumes still has to wake the (otherwise retained)
+// compositor. Installed before ImGui's own chained callbacks.
+static void ov_cursor(GLFWwindow *w, double x, double y) { (void)w; (void)x; (void)y; overlay_dirty(); }
+static void ov_button(GLFWwindow *w, int b, int a, int m) { (void)w; (void)b; (void)a; (void)m; overlay_dirty(); }
+static void ov_scroll(GLFWwindow *w, double x, double y) { (void)w; (void)x; (void)y; overlay_dirty(); }
+static void ov_char(GLFWwindow *w, unsigned c) { (void)w; (void)c; overlay_dirty(); }
+#endif
 int window_open(int w, int h, int visible) {
   if (!on_startup_thread()) return -4;
   redraw = 1;
@@ -446,6 +495,13 @@ int window_open(int w, int h, int visible) {
   // border resizing and the full-resolution EGL surface; X11/Win32 are unchanged.
   // GLFW before 3.4 has no libdecor integration or corresponding init hint.
   glfwInitHint(GLFW_WAYLAND_LIBDECOR, GLFW_WAYLAND_DISABLE_LIBDECOR);
+#endif
+#ifdef FRANKENMUX_IMGUI
+  {
+    const char *p = getenv("FRANKENMUX_IMGUI_PLATFORM");
+    if (p && !strcmp(p, "x11")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+    else if (p && !strcmp(p, "wayland")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_WAYLAND);
+  }
 #endif
   if (!glfwInit())
     return -1;
@@ -469,6 +525,12 @@ int window_open(int w, int h, int visible) {
   composed_ids[0] = composed_ids[1] = -1;
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
+#ifdef FRANKENMUX_IMGUI
+  glfwSetCursorPosCallback(window, ov_cursor);
+  glfwSetMouseButtonCallback(window, ov_button);
+  glfwSetScrollCallback(window, ov_scroll);
+  glfwSetCharCallback(window, ov_char);
+#endif
   glfwGetFramebufferSize(window, &w, &h);
   framebuffer_w = w; framebuffer_h = h;
   glfwMakeContextCurrent(window);
@@ -525,7 +587,11 @@ int input(void) {
   int result = 0;
   result=forward_dequeue();if (!result) result=dequeue_key();
   if (measuring && result) fprintf(stderr, "key_dequeue encoded=%d queue=%d/%d\n", result, key_head, key_tail);
+#ifdef FRANKENMUX_IMGUI
+  if (!measuring && !overlay_mouse && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
+#else
   if (!measuring && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
+#endif
     double x, y;
     int w, h;
     glfwGetCursorPos(window, &x, &y);
@@ -747,6 +813,11 @@ void composite(panel *a, panel *b) {
   static int last_w, last_h;
   static unsigned long last_a, last_b;
   static float last_wipe;
+#ifdef FRANKENMUX_IMGUI
+  // While the overlay is active it asks for frames, capped near 60 Hz so a busy UI
+  // cannot spin the owner; any input event also marks the window dirty.
+  if (overlay_frames && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
+#endif
   // Retain the front buffer until video, split, geometry or an expose changes.
   if (!redraw && w == last_w && h == last_h && a->front_revision == last_a &&
       b->front_revision == last_b && wipe == last_wipe) return;
@@ -823,6 +894,15 @@ void composite(panel *a, panel *b) {
     }
   }
   if (strip) draw_status(w);
+#ifdef FRANKENMUX_IMGUI
+  {
+    double overlay_start = perf_enabled ? glfwGetTime() : 0;
+    overlay_last = glfwGetTime();
+    frankenmuxOverlayFrame(w, h);
+    glfwMakeContextCurrent(window);
+    if (perf_enabled) { double d = glfwGetTime() - overlay_start; profile_panel_overlay += d; if (d > profile_panel_overlay_max) profile_panel_overlay_max = d; profile_overlays++; }
+  }
+#endif
   double swap_start = perf_enabled ? glfwGetTime() : 0;
   glfwSwapBuffers(window);
   if (perf_enabled) {
@@ -871,3 +951,28 @@ long peak_memory_kib(void) {
 #endif
   return -1;
 }
+#ifdef FRANKENMUX_IMGUI
+// Spike evidence: dump the back buffer (video, status strip and overlay, before the
+// swap) as a binary PPM. Rows are flipped to top-down order.
+int overlay_screenshot(const char *path, int w, int h) {
+  unsigned char *px = malloc((size_t)w * h * 3);
+  if (!px) return -1;
+  // Leave the pack alignment and read buffer as found: the readback must not change
+  // what the normal path does next.
+  GLint pack = 4, readbuf = GL_BACK;
+  glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
+  glGetIntegerv(GL_READ_BUFFER, &readbuf);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadBuffer(GL_BACK);
+  glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px);
+  glPixelStorei(GL_PACK_ALIGNMENT, pack);
+  glReadBuffer((GLenum)readbuf);
+  FILE *f = fopen(path, "wb");
+  if (!f) { free(px); return -2; }
+  fprintf(f, "P6\n%d %d\n255\n", w, h);
+  for (int y = h - 1; y >= 0; y--) fwrite(px + (size_t)y * w * 3, 1, (size_t)w * 3, f);
+  fclose(f);
+  free(px);
+  return 0;
+}
+#endif

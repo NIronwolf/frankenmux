@@ -3,6 +3,7 @@ module gitea.nironwolf.com/nironwolf/frankenmux
 go 1.27
 
 require (
+	github.com/AllenDang/cimgui-go v1.6.1
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.62.0
 )
