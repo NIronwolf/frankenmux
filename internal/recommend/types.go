@@ -67,6 +67,8 @@ const (
 	KindChapters Kind = "chapters"
 )
 
+func (k Kind) String() string { return string(k) }
+
 // Role is what a component is for. It is empty for video and chapters.
 type Role string
 

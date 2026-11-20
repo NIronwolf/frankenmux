@@ -66,6 +66,7 @@ func audioCodecName(a media.AudioStream) string {
 	if !ok {
 		return "unknown codec"
 	}
+	codec = clean(codec)
 	lc := strings.ToLower(codec)
 	switch {
 	case lc == "truehd":

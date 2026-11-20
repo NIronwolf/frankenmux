@@ -564,3 +564,43 @@ func TestJSONShape(t *testing.T) {
 		t.Errorf("empty lists: %s", b)
 	}
 }
+
+func TestFileSourcedNamesAreCleaned(t *testing.T) {
+	a := audio(1, "x\x1b[2Jcodec", "eng", 2)
+	v := video(0, "h\x1b264", 1920, 1080)
+	v.Profile = media.Some("Hi\x07gh")
+	s := src("a.mkv", []media.VideoStream{v}, []media.AudioStream{a}, []media.SubtitleStream{sub(2, "su\x1bb", "eng")})
+	s.Container.Format = media.Some("mat\x1broska")
+	r := mustPropose(t, Input{A: s, B: s, Prefs: prefs(), OriginalLanguage: "eng"})
+	var all []string
+	for _, c := range r.Components {
+		all = append(all, c.Summary, c.Decision)
+		for _, rs := range c.Reasons {
+			all = append(all, rs.Text)
+		}
+	}
+	for _, row := range r.Advisory.Rows {
+		all = append(all, row.A, row.B, row.Note)
+	}
+	for _, x := range all {
+		if strings.ContainsAny(x, "\x1b\x07") {
+			t.Errorf("control character in %q", x)
+		}
+	}
+}
+
+func TestNameLabelThatTheFileContradictsIsNoted(t *testing.T) {
+	in := examplePair() // A is hevc, B is h264
+	in.A.Path = "Film.2001.1080p.WEB-DL.x264-GRP.mkv"
+	in.B.Path = "Film.2001.1080p.BluRay.x265-GRP.mkv"
+	n := row(t, mustPropose(t, in), "file-name labels").Note
+	for _, want := range []string{"name of A says x264, but the file declares hevc", "name of B says x265, but the file declares h264"} {
+		if !strings.Contains(n, want) {
+			t.Errorf("note lacks %q: %s", want, n)
+		}
+	}
+	in.A.Path, in.B.Path = "Film.x265-GRP.mkv", "Film.x264-GRP.mkv"
+	if n := row(t, mustPropose(t, in), "file-name labels").Note; strings.Contains(n, "but the file declares") {
+		t.Errorf("matching labels noted: %s", n)
+	}
+}

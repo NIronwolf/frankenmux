@@ -134,9 +134,9 @@ func (d decider) video(side Side, v media.VideoStream) Component {
 		Decision: "Your preferences do not rank videos. Compare them and choose."}
 	var parts []string
 	if codec, ok := v.Codec.Get(); ok {
-		name := codec
+		name := clean(codec)
 		if p, ok := v.Profile.Get(); ok {
-			name += " " + p
+			name += " " + clean(p)
 		}
 		parts = append(parts, name)
 		c.Reasons = append(c.Reasons, Reason{TagFact, "codec " + name})

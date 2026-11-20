@@ -26,7 +26,7 @@ func subtitleCodecName(codec string) string {
 	case "mov_text":
 		return "mov_text"
 	}
-	return codec
+	return clean(codec)
 }
 
 func (d decider) subtitle(side Side, t media.SubtitleStream) Component {

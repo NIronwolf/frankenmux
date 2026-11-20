@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
@@ -77,14 +78,25 @@ func advisory(a, b media.Source) Advisory {
 	add("overall bit rate", rate(a.Container.BitRate), rate(b.Container.BitRate), TagFact, "")
 	add("file size", size(a.Container.Size), size(b.Container.Size), TagFact, "")
 	add("duration", dur(a.Container.Duration), dur(b.Container.Duration), TagFact, durationNote(a, b))
-	add("container", a.Container.Format.Or(""), b.Container.Format.Or(""), TagFact, "")
+	add("container", clean(a.Container.Format.Or("")), clean(b.Container.Format.Or("")), TagFact, "")
 
 	la, ga := nameLabels(a.Path)
 	lb, gb := nameLabels(b.Path)
 	add("file-name labels", strings.Join(la, " "), strings.Join(lb, " "), TagHeuristic,
-		"Guessed from the file name; not checked against the file."+dtsESNote(la, lb))
+		"Guessed from the file name; not checked against the file."+dtsESNote(la, lb)+codecLabelNote("A", la, va)+codecLabelNote("B", lb, vb))
 	add("release group", ga, gb, TagHeuristic, "Guessed from the file name; not a quality statement.")
 	return adv
+}
+
+// clean replaces control characters, so a name taken from a file cannot carry
+// an escape sequence into output.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func orNotStated(s string) string {
@@ -112,7 +124,7 @@ func videoCodec(v *media.VideoStream) string {
 	if p, ok := v.Profile.Get(); ok {
 		c += " " + p
 	}
-	return c
+	return clean(c)
 }
 
 func pictureSize(v *media.VideoStream) string {
@@ -230,4 +242,28 @@ func dtsESNote(la, lb []string) string {
 		return ""
 	}
 	return fmt.Sprintf(" The name of %s says DTS-ES. A name is not proof of a discrete extra channel; see the declared channel counts of the audio streams.", strings.Join(who, " and "))
+}
+
+// codecLabelNote points out a file-name codec label that the file's own video
+// stream does not bear out, which shows why a name is only context.
+func codecLabelNote(side string, labels []string, v *media.VideoStream) string {
+	if v == nil {
+		return ""
+	}
+	codec, ok := v.Codec.Get()
+	if !ok {
+		return ""
+	}
+	codec = strings.ToLower(codec)
+	for _, l := range labels {
+		switch {
+		case l == "x265" && codec != "hevc":
+			return fmt.Sprintf(" The name of %s says x265, but the file declares %s.", side, clean(codec))
+		case l == "x264" && codec != "h264":
+			return fmt.Sprintf(" The name of %s says x264, but the file declares %s.", side, clean(codec))
+		case l == "AV1" && codec != "av1":
+			return fmt.Sprintf(" The name of %s says AV1, but the file declares %s.", side, clean(codec))
+		}
+	}
+	return ""
 }
