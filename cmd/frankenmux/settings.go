@@ -48,14 +48,23 @@ key it resets just those. Reset removes the keys from the file, so a later
 release's better default reaches you.
 
 Every change is written under a lock, keeps the previous file as settings.json.bak,
-and keeps keys this version does not know. A damaged file (not valid JSON, or a
-value that fails its check) never stops the program: it runs on the defaults and
-says what is wrong, and reading (show, get, validate, path) never changes the
-file. 'set' and 'reset' keep a damaged file as settings.json.broken-<time> and
-write a new one. A file that cannot be read, or that names a path that cannot be
-resolved, is reported and left where it is. A file written by a newer frankenmux
-(schema too high) is read-only: nothing is moved or rewritten. 'validate' exits 1
-for any of these.
+and keeps keys this version does not know. No file stops the program, and
+reading (show, get, validate, path) never changes the file.
+
+A file that is readable but has invalid values (an unknown language, a staging
+directory inside a media root, a media root that cannot be reached) is never
+moved or reset. Every valid key is used; only the invalid keys fall back to their
+defaults, and each is named. To fix one, run 'set KEY VALUE' or 'reset KEY'
+(for example 'reset storage.media_roots' drops a media root that is gone). A
+'set' or 'reset' of some other key writes the invalid value back exactly as it
+was and warns, so nothing you typed is lost.
+
+A file that cannot be decoded (not valid JSON, not an object, or a value of a type
+no key takes, such as text for a true/false key) runs on the defaults, and 'set'
+or 'reset' keeps it as settings.json.broken-<time> and writes a new one. A file
+that cannot be opened is reported and left where it is. A file written by a newer
+frankenmux (schema too high) is read-only: nothing is moved or rewritten.
+'validate' exits 1 for any of these.
 
 Preservation preferences carry a revision number and a content hash; both are
 shown, and are recorded with decisions.
@@ -123,9 +132,14 @@ func settingsCommand(ctx context.Context, args []string, stdout, stderr io.Write
 // warnLoad tells the user, on stderr, that the settings in use are not the file's.
 func warnLoad(stderr io.Writer, res settings.LoadResult) {
 	switch res.State {
+	case settings.StatePartial:
+		fmt.Fprintf(stderr, "frankenmux: warning: %s has invalid values; using the defaults for those keys only, every other key is as in the file. The file is not changed or moved. To fix a key: frankenmux settings set KEY VALUE, or frankenmux settings reset KEY:\n", res.Path)
+		for _, p := range res.Problems {
+			fmt.Fprintf(stderr, "  %s\n", p.Error())
+		}
 	case settings.StateInvalid:
 		if res.ContentDamaged() {
-			fmt.Fprintf(stderr, "frankenmux: warning: %s is not valid; using the defaults. Reading does not change the file; 'set' or 'reset' keeps it as settings.json.broken-<time> and writes a new one:\n", res.Path)
+			fmt.Fprintf(stderr, "frankenmux: warning: %s cannot be read as settings; using the defaults. Reading does not change the file; 'set' or 'reset' keeps it as settings.json.broken-<time> and writes a new one:\n", res.Path)
 		} else {
 			fmt.Fprintf(stderr, "frankenmux: warning: %s cannot be fully checked; using the defaults. The file is not changed or moved:\n", res.Path)
 		}
@@ -192,14 +206,22 @@ type keyJSON struct {
 	Default   any      `json:"default"`
 	IsDefault bool     `json:"is_default"`
 	Explicit  bool     `json:"in_file"`
-	Effective string   `json:"effective_path,omitempty"`
-	Help      string   `json:"help"`
+	// Invalid is why the file's value for this key is not in use; the default is.
+	Invalid   string `json:"invalid_in_file,omitempty"`
+	Effective string `json:"effective_path,omitempty"`
+	Help      string `json:"help"`
 }
 
 func describe(s *settings.Settings, k *settings.Key) keyJSON {
 	v, _ := s.Value(k.ID)
 	e, _ := effective(s, k)
-	return keyJSON{Key: k.ID, Group: k.Group, Name: k.Name, Kind: string(k.Kind), Allowed: k.Values,
+	var invalid string
+	for _, p := range s.Invalid() {
+		if p.Key == k.ID {
+			invalid = p.Message
+		}
+	}
+	return keyJSON{Invalid: invalid, Key: k.ID, Group: k.Group, Name: k.Name, Kind: string(k.Kind), Allowed: k.Values,
 		Value: v, Default: k.Default(), IsDefault: s.IsDefault(k.ID), Explicit: s.IsExplicit(k.ID), Effective: e, Help: k.Help}
 }
 
@@ -239,6 +261,7 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 		settings.StateOK:      "",
 		settings.StateMissing: "  (no file yet; the defaults are in use)",
 		settings.StateInvalid: "  (NOT VALID; the defaults are in use, the file is untouched)",
+		settings.StatePartial: "  (some values are invalid; the defaults are in use for those keys only, the file is untouched)",
 		settings.StateNewer:   "  (newer schema; read-only, the defaults are in use)",
 	}[res.State]
 	fmt.Fprintf(stdout, "file         %s%s\n", strconv.Quote(res.Path), state)
@@ -259,6 +282,9 @@ func settingsShow(st settings.Store, asJSON bool, stdout, stderr io.Writer) int 
 			mark := "default"
 			if !s.IsDefault(k.ID) {
 				mark = "changed; default " + display(k, k.Default())
+			}
+			if s.IsInvalid(k.ID) {
+				mark = "INVALID in the file, default in use"
 			}
 			line := fmt.Sprintf("  %s = %s  (%s)", k.Name, display(k, v), mark)
 			if e, ok := effective(s, k); ok && k.Kind == settings.KindPath {
@@ -328,7 +354,19 @@ func settingsSet(ctx context.Context, st settings.Store, id, text string, stdout
 	reportMoved(stdout, info)
 	fmt.Fprintf(stdout, "%s = %s\n", id, display(k, v))
 	reportSave(stdout, info)
+	reportKept(stderr, st, info)
 	return 0
+}
+
+// reportKept warns about invalid values a write left in the file as they were.
+func reportKept(stderr io.Writer, st settings.Store, info settings.SaveInfo) {
+	if len(info.Kept) == 0 {
+		return
+	}
+	fmt.Fprintf(stderr, "frankenmux: warning: %s still holds invalid values; they were kept exactly as they were and are not in use (the defaults are). To fix a key: frankenmux settings set KEY VALUE, or frankenmux settings reset KEY:\n", st.Path())
+	for _, p := range info.Kept {
+		fmt.Fprintf(stderr, "  %s\n", p.Error())
+	}
 }
 
 // reportMoved says where a damaged file was kept, when a write had to move it.
@@ -354,7 +392,7 @@ func settingsReset(ctx context.Context, st settings.Store, target string, stdout
 	info, err := st.Modify(ctx, func(s *settings.Settings) error {
 		// Note which keys the file set before Reset removes them.
 		for _, k := range settings.Keys() {
-			if s.IsExplicit(k.ID) && (target == "" || target == k.Group || target == k.ID) {
+			if (s.IsExplicit(k.ID) || s.IsInvalid(k.ID)) && (target == "" || target == k.Group || target == k.ID) {
 				was = append(was, k.ID)
 			}
 		}
@@ -375,6 +413,7 @@ func settingsReset(ctx context.Context, st settings.Store, target string, stdout
 		fmt.Fprintf(stdout, "reset to the defaults: %s\n", strings.Join(was, ", "))
 	}
 	reportSave(stdout, info)
+	reportKept(stderr, st, info)
 	return 0
 }
 
@@ -401,7 +440,11 @@ func settingsValidate(st settings.Store, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, (&settings.ReadOnlyError{Path: res.Path, FileSchema: res.FileSchema}).Error())
 		return 1
 	}
-	fmt.Fprintf(stderr, "%s: not valid:\n", res.Path)
+	if res.State == settings.StatePartial {
+		fmt.Fprintf(stderr, "%s: some values are invalid; the defaults are in use for those keys only, every other key is as in the file:\n", res.Path)
+	} else {
+		fmt.Fprintf(stderr, "%s: not valid:\n", res.Path)
+	}
 	for _, p := range res.Problems {
 		fmt.Fprintf(stderr, "  %s\n", p.Error())
 	}

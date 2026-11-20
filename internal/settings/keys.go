@@ -167,6 +167,7 @@ func (s *Settings) SetValue(id string, v any) error {
 	c := s.clone()
 	k.put(c, nv)
 	c.explicit[id] = true
+	delete(c.invalid, id) // the new value replaces what the file held
 	if ps := c.crossProblems(); len(ps) > 0 {
 		return ps[0]
 	}
@@ -267,6 +268,7 @@ func (s *Settings) Reset(target string) ([]string, error) {
 	for _, k := range ks {
 		k.put(c, k.def)
 		delete(c.explicit, k.ID)
+		delete(c.invalid, k.ID)
 		ids = append(ids, k.ID)
 	}
 	if ps := c.crossProblems(); len(ps) > 0 {
@@ -280,10 +282,23 @@ func keyError(id string, err error) Problem { return Problem{Key: id, Message: e
 
 // --- validators ---
 
+// typeError is a value of the wrong JSON type for its key (a string where a
+// list is wanted). It differs from a value error, a right-typed value the key
+// does not allow (an unknown language): a file with a type error cannot be
+// decoded, a file with a value error can.
+type typeError struct{ msg string }
+
+func (e *typeError) Error() string { return e.msg }
+
+func isTypeError(err error) bool {
+	var te *typeError
+	return errors.As(err, &te)
+}
+
 func toBool(v any) (bool, error) {
 	b, ok := v.(bool)
 	if !ok {
-		return false, errors.New("want true or false")
+		return false, &typeError{"want true or false"}
 	}
 	return b, nil
 }
@@ -291,7 +306,7 @@ func toBool(v any) (bool, error) {
 func toString(v any) (string, error) {
 	s, ok := v.(string)
 	if !ok {
-		return "", errors.New("want a string")
+		return "", &typeError{"want a string"}
 	}
 	return s, nil
 }
@@ -305,13 +320,13 @@ func toStrings(v any) ([]string, error) {
 		for i, e := range x {
 			s, ok := e.(string)
 			if !ok {
-				return nil, errors.New("want a list of strings")
+				return nil, &typeError{"want a list of strings"}
 			}
 			out[i] = s
 		}
 		return out, nil
 	}
-	return nil, errors.New("want a list of strings")
+	return nil, &typeError{"want a list of strings"}
 }
 
 // --- key constructors ---

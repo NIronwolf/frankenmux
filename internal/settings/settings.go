@@ -11,13 +11,16 @@
 //
 // Rules this package enforces:
 //
-//   - Reading never changes anything. A damaged file (not JSON, or a value that
-//     fails its validator) never stops the app: Load reports the problems, with
-//     the key named, and the caller runs on defaults. Only a write (Store.Modify:
-//     set, reset) moves the damaged file aside, as settings.json.broken-<UTC
-//     time>, and writes a new one (ADR 0003 item 5). A file that cannot be read,
-//     or names a path that cannot be resolved, is a problem with the machine,
-//     not the file: it is reported and never moved.
+//   - Reading never changes anything, and no file stops the app. A file that
+//     cannot be read (not JSON, not an object, a JSON type that no key can take)
+//     runs on the defaults; only a write (Store.Modify: set, reset) moves it
+//     aside, as settings.json.broken-<UTC time>, and writes a new one (ADR 0003
+//     item 5). A readable file with invalid values (an unknown language, a
+//     staging directory inside a media root, a media root that cannot be
+//     resolved) is never moved: every valid key is used, only the invalid keys
+//     fall back to their defaults, and a write keeps each invalid value exactly
+//     as the user typed it until that key is set or reset. A file that cannot be
+//     opened is a problem with the machine, not the file: reported, never moved.
 //   - A file with a newer schema than this binary knows is read-only:
 //     defaults are used, nothing is downgraded or rewritten.
 //   - Every save is a read-modify-write under an exclusive lock on
@@ -67,6 +70,35 @@ type Settings struct {
 	explicit   map[string]bool                       // key IDs present in the file
 	extraTop   map[string]json.RawMessage            // unknown top-level entries
 	extraGroup map[string]map[string]json.RawMessage // unknown keys inside known groups
+	// invalid holds the keys whose value in the file was rejected. The key itself
+	// is at its default; the raw value is kept so a save writes it back unchanged.
+	invalid map[string]invalidValue
+}
+
+// invalidValue is a rejected value from the file: what the user typed, and why
+// it is not in use.
+type invalidValue struct {
+	raw     json.RawMessage
+	problem Problem
+}
+
+// Invalid lists, sorted by key, the keys whose value in the file was rejected.
+// Each is at its default in s; the file's text for it is kept as it is until the
+// key is set or reset.
+func (s *Settings) Invalid() []Problem {
+	var out []Problem
+	for _, k := range keys {
+		if iv, ok := s.invalid[k.ID]; ok {
+			out = append(out, iv.problem)
+		}
+	}
+	return out
+}
+
+// IsInvalid reports whether the file holds a rejected value for the key.
+func (s *Settings) IsInvalid(id string) bool {
+	_, ok := s.invalid[id]
+	return ok
 }
 
 // Comparison has no keys in schema 1: comparison settings are added when a
@@ -158,6 +190,7 @@ func (s *Settings) clone() *Settings {
 	c.Storage.MediaRoots = slices.Clone(s.Storage.MediaRoots)
 	c.explicit = maps.Clone(s.explicit)
 	c.extraTop = maps.Clone(s.extraTop)
+	c.invalid = maps.Clone(s.invalid)
 	if s.extraGroup != nil {
 		c.extraGroup = make(map[string]map[string]json.RawMessage, len(s.extraGroup))
 		for g, m := range s.extraGroup {

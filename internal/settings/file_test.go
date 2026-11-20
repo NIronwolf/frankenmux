@@ -222,6 +222,8 @@ func TestFileWithoutRevisionOrHash(t *testing.T) {
 	}
 }
 
+// A type error ("yes" for a true/false key) makes the whole file undecodable, so
+// the value problems beside it are reported and the file is judged as a whole.
 func TestInvalidValuesNameTheKeyAndNothingIsOverwritten(t *testing.T) {
 	st := testStore(t)
 	content := `{
@@ -270,6 +272,9 @@ func TestInvalidValuesNameTheKeyAndNothingIsOverwritten(t *testing.T) {
 	}
 }
 
+// A file that cannot be decoded is StateInvalid: the defaults are in use for all of it
+// and a write keeps it as .broken. (A readable file with invalid values is
+// StatePartial; see invalid_test.go.)
 func TestStructuralProblems(t *testing.T) {
 	for name, tc := range map[string]struct{ content, key, mention string }{
 		"not json":           {`{"schema": 1,`, "", "not a valid JSON object"},
@@ -285,10 +290,6 @@ func TestStructuralProblems(t *testing.T) {
 		"list not strings":   {`{"schema": 1, "preservation": {"subtitle_languages": [1]}}`, "preservation.subtitle_languages", "list of strings"},
 		"revision negative":  {`{"schema": 1, "preferences_revision": -1}`, "preferences_revision", "0 or more"},
 		"hash malformed":     {`{"schema": 1, "preferences_hash": "abc"}`, "preferences_hash", "hex"},
-		"und in rule":        {`{"schema": 1, "preservation": {"subtitle_languages": ["und"]}}`, "preservation.subtitle_languages", "held for review"},
-		"empty main audio":   {`{"schema": 1, "preservation": {"main_audio_languages": []}}`, "preservation.main_audio_languages", "at least one"},
-		"staging in root":    {`{"schema": 1, "storage": {"media_roots": ["/m"], "staging_dir": "/m/out"}}`, "storage.staging_dir", "overlaps the media root"},
-		"cache in root":      {`{"schema": 1, "storage": {"media_roots": ["/m"], "cache_dir": "/m"}}`, "storage.cache_dir", "overlaps the media root"},
 		"huge schema number": {`{"schema": 99999999999999999999}`, "schema", "whole number"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -352,9 +353,10 @@ func TestWriteQuarantinesDamagedFileAndStartsFresh(t *testing.T) {
 		t.Fatalf("valid file: %+v %v", info, err)
 	}
 	// Reading a damaged file never moves it, however often.
-	// Invalid values, valid JSON: the old revision is still readable.
+	// A JSON type no key takes (a number in a language list): the file cannot be
+	// decoded, and the old revision is still readable.
 	good := readRaw(t, st.Path())
-	bad := strings.Replace(good, `"fre"`, `"klingon"`, 1)
+	bad := strings.Replace(good, `"fre"`, `7`, 1)
 	if bad == good {
 		t.Fatalf("test edit did not apply:\n%s", good)
 	}

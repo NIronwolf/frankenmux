@@ -18,22 +18,50 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
 
 ## Rules
 
-- **Damaged file** (not JSON, a wrong shape, a value fails its validator, staging inside a
-  media root): reading (`show`, `get`, `validate`, `path`, and `Store.Load`) reports each
-  problem with the key named, runs on the defaults, and never changes or moves the file.
-  A write (`set`, `reset`; `Store.Modify`) applies the change to the defaults and, only if
-  that succeeds, moves the damaged file to `settings.json.broken-<UTC time>` and writes a
-  new one, as ADR 0003 item 5 says. The move happens under the lock, after checking that
-  the file still has the content that was judged damaged. The preferences revision
-  continues from the old file's when it can be read, plus one. The lock is advisory: an
-  editor that does not take it can still change the file between that check and the move.
-- **Problems with the machine are not damage.** A settings file that cannot be read, or a
-  configured path whose real location cannot be resolved (an error other than "does not
-  exist": access denied, a stale network handle, a path through a file), is reported and
-  the file is never moved for it. Overlap between staging, cache and the media roots is
-  not certified for an unresolved path: it is a validation error that names the key. Path
-  checks never walk to a parent after such an error. A hung network mount can still block
-  the operating system call itself; staging (M5) must check again before it writes.
+- **Invalid values are not damage.** A file that is valid JSON, an object, with the right
+  JSON types for its keys, but with a value a key does not allow (an unknown language, an
+  unknown enum value) or that breaks a cross-key rule (staging or cache inside a media
+  root, staging inside the cache), or that names a path whose real location cannot be
+  resolved (access denied, a stale network handle, a path through a file), is read as
+  far as it goes (`Store.Load` gives `StatePartial`): every valid key is used, each
+  invalid key is at its default, and each is named in the problems. Nothing is moved or
+  reset. A cross-key conflict is laid on the key from the file it names (the staging
+  directory that is inside a media root, the media root that cannot be resolved); if the
+  conflict is with a default (a media root that contains the OS default staging
+  directory), the media root is the key that gives way.
+  - A write that changes some other key **keeps each invalid value in the file exactly as
+    the user typed it** (whitespace inside the value may be compacted; every token is
+    kept) and warns, naming the keys and the fix. We chose keep-and-warn over refusing
+    the write: a refusal would make an unrelated preference change wait on a repair, and
+    the raw text is already in hand, so nothing needs to be guessed.
+  - `set KEY VALUE` or `reset KEY` (or `reset GROUP`, `reset`) on an invalid key replaces
+    what the file held, so the user never has to edit the file by hand. A media root that
+    is gone is removed with `settings set storage.media_roots ""` or
+    `settings reset storage.media_roots`.
+  - The preferences revision and hash are those of the settings in use (defaults for the
+    invalid keys), so an invalid key never changes them by itself. An invalid key outside
+    the `preservation` group cannot; one inside it counts as the default, which is what
+    decisions are made under.
+  - While a media root is invalid it is not in use, so the overlap check that protects
+    the media inputs does not know about it. Staging (M5) must check again before it
+    writes, as below.
+- **Damaged file** (ADR 0003 item 5: "a file that cannot be read"): not JSON, not an
+  object, no usable `schema`, a group that is not an object, or a JSON type no key takes
+  (text for a true/false key, a number in a list of languages), or larger than 1 MiB.
+  Reading (`show`, `get`, `validate`, `path`, and `Store.Load`, `StateInvalid`) reports
+  each problem with the key named, runs on the defaults, and never changes or moves the
+  file. A write (`set`, `reset`; `Store.Modify`) applies the change to the defaults and,
+  only if that succeeds, moves the damaged file to `settings.json.broken-<UTC time>` and
+  writes a new one. The move happens under the lock, after checking that the file still
+  has the content that was judged damaged. The preferences revision continues from the
+  old file's when it can be read, plus one. The lock is advisory: an editor that does not
+  take it can still change the file between that check and the move.
+- **Problems with the machine are not damage.** A settings file that cannot be opened is
+  reported and never moved. A path that cannot be resolved is an invalid value (above):
+  overlap between staging, cache and the media roots is not certified for it, so it is
+  not accepted. Path checks never walk to a parent after such an error. A hung network
+  mount can still block the operating system call itself; staging (M5) must check again
+  before it writes.
 - **Newer `schema`**: defaults are used, the file is read-only (no set, no reset, nothing
   moved aside), and nothing is rewritten. Only `schema` is read for this decision, so a
   future file is never judged by today's rules.

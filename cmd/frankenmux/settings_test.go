@@ -191,14 +191,15 @@ func TestSettingsResetVariants(t *testing.T) {
 func TestSettingsDamagedFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	bad := `{"schema": 1, "preservation": {"subtitle_languages": ["klingon"]}}`
+	// A value of a type no key takes cannot be decoded: the whole file is damaged.
+	bad := `{"schema": 1, "preservation": {"subtitle_languages": [7]}}`
 	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The app still runs on defaults, says what is wrong, and does not touch the file.
 	code, out, errb := settingsRun(t, dir, "show")
 	if code != 0 || !strings.Contains(out, "subtitle_languages = eng  (default)") || !strings.Contains(out, "NOT VALID") ||
-		!strings.Contains(errb, "preservation.subtitle_languages") || !strings.Contains(errb, "klingon") {
+		!strings.Contains(errb, "preservation.subtitle_languages") || !strings.Contains(errb, "list of strings") {
 		t.Errorf("show: %d\n%s\n%s", code, out, errb)
 	}
 	code, out, errb = settingsRun(t, dir, "validate")
@@ -318,5 +319,122 @@ func TestSettingsSetListForms(t *testing.T) {
 	}
 	if _, out, _ := settingsRun(t, dir, "get", "preservation.subtitle_languages"); out != "\n" {
 		t.Errorf("%q", out)
+	}
+}
+
+// A readable file with invalid values keeps its valid keys and is never moved;
+// set and reset fix the invalid keys, and other writes keep them as typed.
+func TestSettingsInvalidValuesAreKeptNotQuarantined(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	content := `{
+  "schema": 1,
+  "preservation": {"subtitle_languages": ["fre"], "main_audio_languages": ["klingon"]},
+  "storage": {"media_roots": ["/frankenmux-test-media"], "staging_dir": "/frankenmux-test-media/out"},
+  "output": {"write_manifest": false}
+}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noBroken := func(when string) {
+		t.Helper()
+		if left, _ := filepath.Glob(path + ".broken-*"); len(left) != 0 {
+			t.Fatalf("%s: the file was moved aside: %v", when, left)
+		}
+	}
+
+	// Reading: the valid keys are in use, the invalid ones are named and at their defaults.
+	code, out, errb := settingsRun(t, dir, "show")
+	flat := strings.ReplaceAll(out, "\n      ", " ")
+	for _, want := range []string{"subtitle_languages = fre  (changed", "write_manifest = false  (changed", "main_audio_languages = eng,original  (INVALID in the file, default in use)",
+		"staging_dir = (OS default)  (INVALID in the file, default in use)", "defaults are in use for those keys only"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if code != 0 || !strings.Contains(errb, "preservation.main_audio_languages") || !strings.Contains(errb, "klingon") ||
+		!strings.Contains(errb, "storage.staging_dir") || !strings.Contains(errb, "settings reset KEY") {
+		t.Errorf("show warning: %d %q", code, errb)
+	}
+	code, out, errb = settingsRun(t, dir, "validate")
+	if code != 1 || out != "" || !strings.Contains(errb, "storage.staging_dir") || !strings.Contains(errb, "every other key is as in the file") {
+		t.Errorf("validate: %d %q %q", code, out, errb)
+	}
+	if code, out, _ := settingsRun(t, dir, "show", "--json"); code != 0 || !strings.Contains(out, `"state": "partial"`) || !strings.Contains(out, `"invalid_in_file"`) {
+		t.Errorf("show --json: %d %s", code, out)
+	}
+	noBroken("reads")
+	if b, _ := os.ReadFile(path); string(b) != content {
+		t.Fatal("a read-only command changed the file")
+	}
+
+	// Setting another key keeps every other key, keeps the invalid values as typed and warns.
+	code, out, errb = settingsRun(t, dir, "set", "output.write_container_tags", "false")
+	if code != 0 || !strings.Contains(out, "output.write_container_tags = false") || strings.Contains(out, "broken") {
+		t.Errorf("set: %d %q %q", code, out, errb)
+	}
+	if !strings.Contains(errb, "still holds invalid values") || !strings.Contains(errb, "klingon") || !strings.Contains(errb, "storage.staging_dir") {
+		t.Errorf("set did not warn: %q", errb)
+	}
+	noBroken("set of another key")
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), `["klingon"]`) || !strings.Contains(string(b), `"/frankenmux-test-media/out"`) || !strings.Contains(string(b), `"fre"`) {
+		t.Errorf("file after set:\n%s", b)
+	}
+
+	// Fixing an invalid key with set works, and the other invalid key is still reported.
+	code, out, errb = settingsRun(t, dir, "set", "preservation.main_audio_languages", "eng,fre")
+	if code != 0 || !strings.Contains(out, "main_audio_languages = eng,fre") || strings.Contains(errb, "klingon") || !strings.Contains(errb, "storage.staging_dir") {
+		t.Errorf("fix by set: %d %q %q", code, out, errb)
+	}
+	// Reset fixes the other, and the file is whole again.
+	code, out, errb = settingsRun(t, dir, "reset", "storage.staging_dir")
+	if code != 0 || !strings.Contains(out, "reset to the defaults: storage.staging_dir") || errb != "" {
+		t.Errorf("fix by reset: %d %q %q", code, out, errb)
+	}
+	if code, out, errb := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, "ok") {
+		t.Errorf("validate: %d %q %q", code, out, errb)
+	}
+	if code, out, _ := settingsRun(t, dir, "get", "preservation.subtitle_languages"); code != 0 || out != "fre\n" {
+		t.Errorf("a valid key was lost: %d %q", code, out)
+	}
+	noBroken("fixes")
+}
+
+// A media root that cannot be resolved is removable through the CLI.
+func TestSettingsUnresolvableMediaRootIsRemovable(t *testing.T) {
+	for _, fix := range [][]string{{"set", "storage.media_roots", ""}, {"reset", "storage.media_roots"}, {"reset", "storage"}} {
+		t.Run(strings.Join(fix, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "settings.json")
+			file := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			broken := filepath.ToSlash(filepath.Join(file, "gone"))
+			content := `{"schema": 1, "preservation": {"preserve_chapters": true}, "storage": {"media_roots": ["` + broken + `"]}}`
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, _, errb := settingsRun(t, dir, "validate")
+			if code != 1 || !strings.Contains(errb, "storage.media_roots") || !strings.Contains(errb, "cannot resolve") {
+				t.Fatalf("validate: %d %q", code, errb)
+			}
+			if code, _, errb := settingsRun(t, dir, "set", "output.write_manifest", "false"); code != 0 || !strings.Contains(errb, "storage.media_roots") {
+				t.Fatalf("an unrelated set: %d %q", code, errb)
+			}
+			if b, _ := os.ReadFile(path); !strings.Contains(string(b), broken) {
+				t.Fatalf("the root was dropped:\n%s", b)
+			}
+			if code, out, errb := settingsRun(t, dir, fix...); code != 0 || errb != "" {
+				t.Fatalf("%v: %d %q %q", fix, code, out, errb)
+			}
+			if code, out, errb := settingsRun(t, dir, "validate"); code != 0 || !strings.Contains(out, "ok") {
+				t.Errorf("validate after the fix: %d %q %q", code, out, errb)
+			}
+			if left, _ := filepath.Glob(path + ".broken-*"); len(left) != 0 {
+				t.Errorf("moved aside: %v", left)
+			}
+		})
 	}
 }

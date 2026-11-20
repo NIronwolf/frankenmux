@@ -240,24 +240,16 @@ func TestUnresolvedPathIsNotCertified(t *testing.T) {
 	if !errors.As(err, &p) || p.Key != "storage.media_roots" || !p.Environment {
 		t.Errorf("media root: %#v", err)
 	}
-	// A file that names such a path is invalid for the machine's sake, and is
-	// reported without being moved by a write.
+	// A file that names such a path has an invalid value, not a damaged file: it
+	// is reported and never moved (invalid_test.go covers the writes).
 	st := Store{Dir: filepath.Join(t.TempDir(), "config"), env: env}
 	content := `{"schema": 1, "storage": {"media_roots": ["` + strings.ReplaceAll(broken, `\`, `\\`) + `"]}}`
 	writeRaw(t, st, content)
 	res := st.Load()
-	if res.State != StateInvalid || res.ContentDamaged() || !res.Problems[0].Environment {
+	if res.State != StatePartial || res.ContentDamaged() || !res.Problems[0].Environment || res.Problems[0].Key != "storage.media_roots" {
 		t.Fatalf("%+v", res)
 	}
-	_, err = st.Modify(context.Background(), func(s *Settings) error { return s.Set("output.write_manifest", "false") })
-	var inv *InvalidError
-	if !errors.As(err, &inv) {
-		t.Fatalf("err %v", err)
-	}
 	if readRaw(t, st.Path()) != content {
-		t.Error("the file was changed")
-	}
-	if left, _ := filepath.Glob(st.Path() + ".*"); len(left) != 0 {
-		t.Errorf("stray %v", left)
+		t.Error("Load changed the file")
 	}
 }

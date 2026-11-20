@@ -36,20 +36,28 @@ const (
 	// StateNewer: the file's schema is newer than this binary knows. The
 	// defaults are in use and the file is read-only here.
 	StateNewer State = "newer-schema"
-	// StateInvalid: the file could not be read or parsed, or a value failed its
-	// validator, or a configured path could not be resolved. The defaults are in
-	// use. Load leaves the file as it is; a write moves a file whose content is
-	// damaged aside (see Store.Modify).
+	// StateInvalid: the file cannot be read: it could not be opened, is not JSON,
+	// is not an object, lacks a usable schema, or gives a known key a JSON type
+	// it cannot take. The defaults are in use. Load leaves the file as it is; a
+	// write moves a file whose content cannot be decoded aside (see Store.Modify).
 	StateInvalid State = "invalid"
+	// StatePartial: the file was read, but some values are invalid (not an
+	// allowed value, or against a cross-key rule such as a staging directory
+	// inside a media root, or a path that cannot be resolved). Every valid key
+	// is in use; each invalid key is at its default and is named in Problems.
+	// The file is never moved for this: a write keeps the invalid values as they
+	// are until the key is set or reset.
+	StatePartial State = "partial"
 )
 
 // LoadResult is what Load found. Settings is never nil; it holds the defaults
-// unless State is StateOK.
+// unless State is StateOK or StatePartial.
 type LoadResult struct {
 	Path     string
 	State    State
 	Settings *Settings
-	// Problems says what is wrong, key by key, when State is StateInvalid.
+	// Problems says what is wrong, key by key, when State is StateInvalid or
+	// StatePartial.
 	Problems []Problem
 	// FileSchema is the file's schema when State is StateNewer.
 	FileSchema int
@@ -72,10 +80,11 @@ func (a fingerprint) equal(b fingerprint) bool {
 	return a.size == b.size && bytes.Equal(a.head, b.head)
 }
 
-// ContentDamaged reports whether the file itself is damaged (not JSON, a wrong
-// shape, a value that fails its validator): a write will keep it as
+// ContentDamaged reports whether the file cannot be decoded (not JSON, a wrong
+// shape, a JSON type no key can take): a write will keep it as
 // settings.json.broken-<time>. It is false when the problem is with the machine
-// (the file cannot be read, a path cannot be resolved), and for every other state.
+// (the file cannot be opened), and for every other state, StatePartial included:
+// a file with invalid values is read, and kept.
 func (r LoadResult) ContentDamaged() bool {
 	return r.State == StateInvalid && !onlyEnvironment(r.Problems)
 }
@@ -90,11 +99,11 @@ func (e *ReadOnlyError) Error() string {
 	return fmt.Sprintf("%s has schema %d, newer than the %d this frankenmux understands: it is read-only here (defaults are in use); update frankenmux, or edit the file by hand", e.Path, e.FileSchema, Schema)
 }
 
-// InvalidError is returned by a write when the existing file is damaged and
-// cannot be moved aside because the problem is with the machine, not the file's
-// content (the file cannot be read, or a configured path cannot be resolved).
-// Nothing is touched. (A file whose content is damaged is moved aside by the
-// write instead; see Store.Modify.)
+// InvalidError is returned by a write when the existing file cannot be checked
+// because the problem is with the machine, not the file's content (the file
+// cannot be opened, or a default path cannot be resolved). Nothing is touched.
+// (A file whose content cannot be decoded is moved aside by the write instead,
+// and a file with invalid values is written around them; see Store.Modify.)
 type InvalidError struct {
 	Path     string
 	Problems []Problem
@@ -154,7 +163,7 @@ func (st Store) Load() LoadResult {
 	res.raw = raw
 	s, state, problems, notes, schema := decode(raw, st.env)
 	res.State, res.Problems, res.Notes, res.FileSchema = state, problems, notes, schema
-	if state == StateOK {
+	if state == StateOK || state == StatePartial {
 		res.Settings = s
 	}
 	return res
@@ -213,11 +222,17 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 	}
 
 	s = newSettings(env)
+	// Two kinds of problem. A fatal one means the file cannot be decoded (a
+	// wrong shape, a JSON type no key can take): the defaults are used for the
+	// whole file. A value problem is a right-typed value that is not allowed:
+	// that key alone falls back to its default and its text is kept.
+	fatal := false
 	var recordedHash string
 	if rv, ok := top["preferences_revision"]; ok {
 		n, err := parseInt(rv)
 		if err != nil || n < 0 {
 			problems = append(problems, Problem{Key: "preferences_revision", Message: "want a whole number of 0 or more"})
+			fatal = true
 		}
 		s.revision = n
 	}
@@ -225,9 +240,11 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		var h string
 		if json.Unmarshal(hv, &h) != nil || !hashPattern.MatchString(h) {
 			problems = append(problems, Problem{Key: "preferences_hash", Message: "want 64 lower-case hex digits"})
+			fatal = true
 		}
 		recordedHash = h
 	}
+	fileRaw := map[string]json.RawMessage{} // known key ID -> the file's value
 
 	for _, g := range Groups {
 		gv, ok := top[g]
@@ -237,6 +254,7 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		var members map[string]json.RawMessage
 		if err := json.Unmarshal(gv, &members); err != nil || members == nil {
 			problems = append(problems, Problem{Key: g, Message: "want an object of settings"})
+			fatal = true
 			continue
 		}
 		for name, rv := range members {
@@ -252,14 +270,22 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 				notes = append(notes, fmt.Sprintf("unknown key %s.%s is kept but not used", g, name))
 				continue
 			}
+			fileRaw[k.ID] = rv
 			var v any
 			if err := json.Unmarshal(rv, &v); err != nil {
 				problems = append(problems, Problem{Key: k.ID, Message: "not valid JSON"})
+				fatal = true
 				continue
 			}
 			nv, err := k.norm(v)
 			if err != nil {
-				problems = append(problems, Problem{Key: k.ID, Message: err.Error()})
+				p := Problem{Key: k.ID, Message: err.Error()}
+				problems = append(problems, p)
+				if isTypeError(err) {
+					fatal = true
+				} else {
+					s.setAside(k, rv, p)
+				}
 				continue
 			}
 			k.put(s, nv)
@@ -277,11 +303,16 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		notes = append(notes, fmt.Sprintf("unknown entry %q is kept but not used", name))
 	}
 	slices.Sort(notes)
-	if len(problems) == 0 {
-		problems = s.crossProblems()
+	if !fatal {
+		var left []Problem
+		problems, left = s.setAsideCrossProblems(fileRaw, problems)
+		if len(left) > 0 {
+			problems = append(problems, left...)
+			fatal = true
+		}
 	}
-	if len(problems) > 0 {
-		slices.SortStableFunc(problems, func(a, b Problem) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortStableFunc(problems, func(a, b Problem) int { return strings.Compare(a.Key, b.Key) })
+	if fatal {
 		return invalid(problems...)
 	}
 
@@ -296,7 +327,72 @@ func decode(raw []byte, env pathEnv) (s *Settings, state State, problems []Probl
 		s.revision++
 	}
 	s.loadedHash = s.Preservation.Hash()
+	if len(problems) > 0 {
+		return s, StatePartial, problems, notes, ver
+	}
 	return s, StateOK, nil, notes, ver
+}
+
+// setAside takes a key's invalid file value out of use: the key goes back to its
+// default and the file's text is kept for the next save.
+func (s *Settings) setAside(k *Key, raw json.RawMessage, p Problem) {
+	k.put(s, k.def)
+	delete(s.explicit, k.ID)
+	if s.invalid == nil {
+		s.invalid = map[string]invalidValue{}
+	}
+	s.invalid[k.ID] = invalidValue{raw: raw, problem: p}
+}
+
+// crossBlame orders the keys a cross-key problem is laid on when the key it
+// names has no value from the file to give up (its default conflicts).
+var crossBlame = []string{"storage.media_roots", "storage.staging_dir", "storage.cache_dir"}
+
+// setAsideCrossProblems applies the cross-key rules to the values that passed
+// their own checks. Each problem is laid on the key from the file it names (a
+// staging directory inside a media root is the staging directory's fault; a
+// media root that cannot be resolved is the media root's), and that key is set
+// aside, until the rest agree. It returns problems with the set-aside keys added,
+// and any problem that no key from the file could be blamed for.
+func (s *Settings) setAsideCrossProblems(fileRaw map[string]json.RawMessage, problems []Problem) (all, unattributed []Problem) {
+	all = problems
+	for range crossBlame {
+		ps := s.crossProblems()
+		if len(ps) == 0 {
+			return all, nil
+		}
+		progressed := false
+		done := map[string]bool{} // one key can be named by several problems
+		for _, p := range ps {
+			if done[p.Key] {
+				continue
+			}
+			id := ""
+			if _, ok := fileRaw[p.Key]; ok && s.explicit[p.Key] {
+				id = p.Key
+			} else {
+				for _, c := range crossBlame {
+					if _, ok := fileRaw[c]; ok && s.explicit[c] {
+						id = c
+						break
+					}
+				}
+			}
+			if id == "" {
+				continue
+			}
+			k, _ := LookupKey(id)
+			q := Problem{Key: id, Message: p.Message, Environment: p.Environment}
+			s.setAside(k, fileRaw[id], q)
+			done[id] = true
+			all = append(all, q)
+			progressed = true
+		}
+		if !progressed {
+			return all, ps
+		}
+	}
+	return all, s.crossProblems()
 }
 
 // parseInt reads a JSON integer that fits an int without loss.
@@ -379,6 +475,8 @@ func (s *Settings) encode() []byte {
 		for _, k := range KeysIn(g) {
 			if s.explicit[k.ID] {
 				members = append(members, kv{key: k.Name, val: marshalValue(k.get(s))})
+			} else if iv, ok := s.invalid[k.ID]; ok {
+				members = append(members, kv{key: k.Name, val: iv.raw}) // what the user typed
 			}
 		}
 		extra := s.extraGroup[g]
@@ -417,6 +515,10 @@ type SaveInfo struct {
 	Before, After PreferencesVersion
 	// Notes are non-fatal facts from reading the file.
 	Notes []string
+	// Kept lists the keys whose invalid value is still in the file, written back
+	// exactly as it was: not in use, the key at its default, until it is set or
+	// reset. Empty when the file had none, or the change fixed them.
+	Kept []Problem
 	// MovedTo is where a damaged file was kept (settings.json.broken-<UTC
 	// time>) before the new file was written; empty if nothing was damaged.
 	MovedTo string
@@ -440,16 +542,25 @@ type SaveInfo struct {
 // matter, they are stored sorted, and reordering one is not a change.
 //
 // It refuses, writing nothing, when the file has a newer schema
-// (*ReadOnlyError), and when the file cannot be read or a path in it cannot be
-// resolved (*InvalidError): those are problems with the machine, not
-// with the file, and the file is not moved. When the file's content is damaged (not
-// JSON, a value fails its validator), Modify applies change to the defaults,
-// and only if that succeeds moves the damaged file to settings.json.broken-<UTC
-// time> (after checking, still under the lock, that it still has the content
-// that was judged damaged) and writes the new file; the preferences revision
-// continues from the old file's when that can be read, plus one. SaveInfo.MovedTo
-// names the kept file. The lock is advisory: an editor that does not take it can
-// still change the file between the check and the move.
+// (*ReadOnlyError), and when the file cannot be opened or a default path cannot
+// be resolved (*InvalidError): those are problems with the machine, not with the
+// file, and the file is not moved.
+//
+// Only a file that cannot be decoded (not JSON, not an object, a JSON type no key
+// can take) is damaged. Modify then applies change to the defaults, and only if
+// that succeeds moves the damaged file to settings.json.broken-<UTC time> (after
+// checking, still under the lock, that it still has the content that was judged
+// damaged) and writes the new file; the preferences revision continues from the
+// old file's when that can be read, plus one. SaveInfo.MovedTo names the kept
+// file. The lock is advisory: an editor that does not take it can still change
+// the file between the check and the move.
+//
+// A readable file with invalid values (StatePartial) is never moved and none of
+// its valid keys is lost. change runs on the settings in use (defaults for the
+// invalid keys); a Set or Reset of an invalid key replaces what the file held,
+// and every invalid key change does not touch is written back exactly as the user
+// typed it (SaveInfo.Kept names them). The preferences revision and hash are
+// those of the settings in use, so an invalid key does not change them.
 //
 // It creates the directory (mode 0700) if needed, and does not create a file for
 // a change that leaves the defaults as the only content.
@@ -518,7 +629,7 @@ func (st Store) modifyLocked(res LoadResult, change func(*Settings) error) (Save
 		s.revision++
 		s.loadedHash = h
 	}
-	info := SaveInfo{Settings: s, Before: before, After: s.Preferences(), Notes: res.Notes}
+	info := SaveInfo{Settings: s, Before: before, After: s.Preferences(), Notes: res.Notes, Kept: s.Invalid()}
 
 	data := s.encode()
 	if !damaged {
