@@ -815,6 +815,16 @@ func run(o Options, startupOnly bool) error {
 		fps, mean := nativeFPS(i)
 		return fps, mean, cs[i].speed, cs[i].speedKnown
 	}
+	// budgetGate reports whether steady playback is gated by the content-time
+	// budget. A pair at two different picture rates (timestamp mode, packet
+	// intervals known) is: the follower is committed whenever a picture a correct
+	// display could show with the reference picture is ready, so it changes at its
+	// own instants instead of waiting for the next reference change
+	// (timeline.BudgetGate). Every other pair, and every paused or controlled
+	// landing, keeps the strict rule of pairMatches. See internal/sync/budget.go.
+	budgetGate := func() bool {
+		return o.FrameAlignment == nil && len(cs[0].src.Timeline) > 0 && len(cs[1].src.Timeline) > 0 && timeline.MixedRates(native[0], native[1])
+	}
 	if o.FrameAlignment != nil {
 		if e := o.FrameAlignment.Validate(sources()); e != nil {
 			return e
@@ -886,6 +896,19 @@ func run(o Options, startupOnly bool) error {
 		return alignmentError
 	}
 	var repair timeline.Repair
+	// pairHealth is the repair controller's health input for a mixed-rate pair:
+	// presented-time lag, not interval overlap, so a persistently late follower
+	// is repaired even though the permissive gate keeps showing it.
+	var pairHealth timeline.PairHealth
+	// Recent health observations of a mixed-rate pair, dumped around each repair
+	// so the owner can tell whether it was needed.
+	var healthTrace timeline.HealthTrace
+	holdMark := 0
+	traceRepair := func(label string, rows []timeline.TraceRow) {
+		for _, r := range rows {
+			fmt.Println(timeline.TraceLine(label, r.Now, r.Sample, r.Candidate, r.Committed))
+		}
+	}
 	followerTarget := math.NaN()
 	follow := func() error {
 		ref := cs[0].pts()
@@ -963,6 +986,7 @@ func run(o Options, startupOnly bool) error {
 		controlling = true
 		defer func() { controlling = wasControlling }()
 		repair = timeline.Repair{}
+		pairHealth.Reset()
 		if holdDeferral && v {
 			// Publish "no deferred waits" to the render owner before mpv is
 			// paused, not with the first settle pump afterwards.
@@ -1278,6 +1302,17 @@ func run(o Options, startupOnly bool) error {
 	lastMismatch := 0.0
 	var mismatchStart time.Time
 	maxMismatchDuration := 0.0
+	// Timed playback of a pair at two different picture rates is scored by
+	// the content-time budget (internal/sync/budget.go), not by the strict
+	// identity rule: a sample between the two grids' change instants can show
+	// either follower picture. Every other phase, and same-rate playback,
+	// keeps the strict rule; strictMismatch is reported next to the budget.
+	budgetScoring := false
+	var budget timeline.BudgetTally
+	var strictMismatch int
+	var lateDecoderAhead int           // Late samples where the follower was decoded but unpublished.
+	var followerDecoderAhead bool      // Set by sampleComposed for the sample it scores.
+	seenRef, seenAt := -2, time.Time{} // First sample's reference picture ID, and when it first appeared.
 	repairs := 0
 	episodeRepairs := 0
 	var episodeDurations []float64
@@ -1306,7 +1341,44 @@ func run(o Options, startupOnly bool) error {
 			missing++
 			return
 		}
-		if followerID != n || (wantRef >= 0 && cs[0].id != wantRef) {
+		bad := followerID != n || (wantRef >= 0 && cs[0].id != wantRef)
+		if followerID != n {
+			strictMismatch++
+		}
+		if !o.IdentityCorrespondence && o.FrameAlignment == nil && followerID >= 0 && followerID < len(truth[1].Timeline) {
+			// Reference interval in B's local time, as the strict rule maps it.
+			r := truth[0].Timeline[refID]
+			shift := cs[0].offset - cs[1].offset
+			// How long this reference picture has been on screen: dated from the
+			// sample that first saw it, so the picture already showing when
+			// playback began is undated.
+			elapsed := -1.0
+			if budgetScoring {
+				if refID != seenRef {
+					if seenRef != -2 {
+						seenAt, elapsed = time.Now(), 0
+					}
+					seenRef = refID
+				} else if !seenAt.IsZero() {
+					elapsed = time.Since(seenAt).Seconds()
+				}
+			}
+			lateBefore := budget.Late
+			off, scored := budget.Add(truth[1].Timeline, timeline.Frame{Start: r.Start + shift, End: r.End + shift}, followerID, elapsed)
+			if budget.Late > lateBefore {
+				// Diagnostic only: a decoder ahead of the composite means the
+				// follower was ready but not published.
+				if followerDecoderAhead {
+					lateDecoderAhead++
+				}
+			}
+			if budgetScoring && scored {
+				// A late follower is judged by its share at report time; only a pair
+				// no content instant explains is a mismatch of its own.
+				bad = off > 0 || (wantRef >= 0 && cs[0].id != wantRef)
+			}
+		}
+		if bad {
 			mismatch++
 			if o.IdentityCorrespondence && mismatch <= 3 {
 				fmt.Printf("identity_mismatch_detail A=%d B=%d want=%d refPTS=%g bPTS=%g\n", cs[0].id, cs[1].id, wantRef, cs[0].framePTS(), cs[1].framePTS())
@@ -1340,6 +1412,13 @@ func run(o Options, startupOnly bool) error {
 	}
 	report := func(phase string) {
 		measurementFailures += invalid + mismatch
+		if budgetScoring {
+			measurementFailures += budget.ExcessLate()
+			if budget.Verdict() == timeline.VerdictInsufficient && o.RequireBudgetEvidence {
+				measurementFailures++
+				fmt.Printf("phase=%s budget_insufficient_evidence=dated %d of the %d needed\n", phase, budget.Dated, timeline.MinDatedForLate)
+			}
+		}
 		if !mismatchStart.IsZero() {
 			maxMismatchDuration = math.Max(maxMismatchDuration, time.Since(mismatchStart).Seconds())
 		}
@@ -1358,6 +1437,14 @@ func run(o Options, startupOnly bool) error {
 		maxMismatchDuration = 0
 		fmt.Printf("phase=%s samples=%d invalid_ID=%d identity_mismatch=%d max_clock_offset_ms=%.3f max_interval_gap_ms=%.3f positive_gap_samples=%d last_mismatch_s=%.3f\n", phase, samples, invalid, mismatch, clock*1000, gap*1000, positiveGap, lastMismatch)
 		fmt.Printf("phase=%s no_matching_frame_samples=%d\n", phase, missing)
+		if budget.Samples > 0 {
+			verdict := "n/a_strict_rule"
+			if budgetScoring {
+				verdict = strings.ReplaceAll(budget.Verdict(), " ", "_")
+			}
+			fmt.Printf("phase=%s budget_scored=%t budget_samples=%d budget_outside=%d budget_max_frames_off=%d budget_marginal=%d budget_min_overlap_ms=%.3f budget_dated=%d budget_late_over_%.0fms=%d budget_instant_error_ms_p50=%.3f_p95=%.3f_p99=%.3f_max=%.3f budget_held_undetermined=%d budget_held_follower_moved=%d budget_verdict=%s budget_violations=%d late_decoder_ahead=%d strict_exact=%d strict_mismatch=%d\n", phase, budgetScoring, budget.Samples, budget.Outside, budget.MaxFramesOff, budget.Marginal, budget.MinOverlap*1000, budget.Dated, timeline.InstantSlack*1000, budget.Late, budget.Percentile(.5)*1000, budget.Percentile(.95)*1000, budget.Percentile(.99)*1000, budget.MaxInstant*1000, budget.Held, budget.HeldMoved, verdict, budget.Violations(), lateDecoderAhead, budget.Exact, strictMismatch)
+		}
+		budget, strictMismatch, lateDecoderAhead = timeline.BudgetTally{}, 0, 0
 		missing = 0
 		positiveGap = 0
 		lastMismatch = 0
@@ -1498,9 +1585,22 @@ func run(o Options, startupOnly bool) error {
 			for i := range cs {
 				settled = settled && repairRestart[i] >= 0 && cs[i].restarts > repairRestart[i] && cs[i].serial > repairSerial[i]
 			}
-			matched, valid := pairMatches(a, b)
-			if oldMatched, _ := pairMatches(a, frontPTS[1]); oldMatched {
-				matched = true
+			var matched, valid bool
+			if budgetGate() {
+				// Mixed rates: the gate shows any pair inside the overlap budget, so
+				// repair health must not be overlap alone. PairHealth adds the
+				// smoothed distance between the follower picture on screen (the
+				// committed one, which the gate may keep older than the candidate) and
+				// the reference's presented time; the candidate pair still has to
+				// overlap in content time.
+				matched, valid = pairHealth.Observe(now, cs[0].mapping(), cs[1].mapping(), [2]float64{a, b}, frontPTS)
+				healthTrace.Add(timeline.TraceRow{Now: now, Sample: pairHealth.Last(), Candidate: [2]float64{a, b}, Committed: frontPTS})
+			} else {
+				pairHealth.Reset()
+				matched, valid = pairMatches(a, b)
+				if oldMatched, _ := pairMatches(a, frontPTS[1]); oldMatched {
+					matched = true
+				}
 			}
 			cs[1].noMatch = !valid
 			if !valid && timeline.Finite(a) && !followerHeld {
@@ -1531,6 +1631,15 @@ func run(o Options, startupOnly bool) error {
 					}
 				}
 				fmt.Printf("repair_hold_s=%.6f reference=%.6f follower=%.6f\n", now, a, b)
+				if budgetGate() {
+					reason := "candidate_outside_overlap"
+					if pairHealth.Lag() > timeline.LagLimit {
+						reason = "smoothed_distance_over_limit"
+					}
+					fmt.Printf("repair_trace reason=%s smoothed_ms=%.3f limit_ms=%.1f elapsed_ms=%.2f distance_ms=%.2f\n", reason, pairHealth.Lag()*1000, timeline.LagLimit*1000, pairHealth.Last().Elapsed*1000, pairHealth.Last().Distance*1000)
+					traceRepair("before", healthTrace.Last(40))
+					holdMark = healthTrace.Len()
+				}
 			case timeline.RepairSeek:
 				// Both clocks have stopped and their last queued frames were pumped.
 				targets := repairTargets(sources(), o.FrameAlignment, cs[0].pts())
@@ -1547,6 +1656,7 @@ func run(o Options, startupOnly bool) error {
 					}
 				}
 			case timeline.RepairRelease:
+				pairHealth.Reset()
 				for i := range cs {
 					cs[i].p.unpaced = 0
 					if settled {
@@ -1557,6 +1667,9 @@ func run(o Options, startupOnly bool) error {
 					}
 				}
 				fmt.Printf("repair_release_s=%.6f settled=%t\n", now, settled)
+				if budgetGate() {
+					traceRepair("during", healthTrace.Since(holdMark))
+				}
 				if o.Measure {
 					for i := range cs {
 						fmt.Printf("repair_landing core=%d ID=%d serial=%d PTS=%.9f mapped=%.9f completion=%t\n", i, cs[i].id, cs[i].serial, cs[i].cursor.PTS, cs[i].framePTS(), cs[i].completionPending)
@@ -1573,26 +1686,33 @@ func run(o Options, startupOnly bool) error {
 	present := func() {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
-			matched, valid := pairMatches(a, b)
-			useFrontB := false
-			if !matched {
-				useFrontB, _ = pairMatches(a, frontPTS[1])
+			var matched, valid, useFrontB, useFrontA bool
+			if !paused && !controlling && !aligning && budgetGate() {
+				// useFrontA keeps the reference picture on screen, useFrontB the follower's.
+				matched, valid, useFrontA, useFrontB = timeline.BudgetGate(cs[0].mapping(), cs[1].mapping(), [2]float64{a, b}, frontPTS)
+			} else {
+				matched, valid = pairMatches(a, b)
+				if !matched {
+					useFrontB, _ = pairMatches(a, frontPTS[1])
+				}
+				matched = matched || useFrontB
 			}
-			matched = matched || useFrontB
 			busy := controlling || cs[0].completionPending || cs[1].completionPending || cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
 			// Missing coverage must progress with its explicit no-match status. A
 			// covered but mismatched pair stays private while pumps/repair continue.
 			pairWaiting = busy || (!aligning && valid && !matched)
 			if aligning {
-				useFrontB = false
+				useFrontB, useFrontA = false, false
 			}
 			if !busy && (aligning || matched || !valid) {
-				if cs[0].serial != frontSerial[0] {
-					pairPresented[0]++
-					frontSerial[0] = cs[0].serial
+				if !useFrontA {
+					if cs[0].serial != frontSerial[0] {
+						pairPresented[0]++
+						frontSerial[0] = cs[0].serial
+					}
+					C.panel_commit(cs[0].p)
+					frontPTS[0] = a
 				}
-				C.panel_commit(cs[0].p)
-				frontPTS[0] = a
 				if !useFrontB {
 					if cs[1].serial != frontSerial[1] {
 						pairPresented[1]++
@@ -1639,7 +1759,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		latest := [2]int{cs[0].id, cs[1].id}
 		cs[0].id, cs[1].id = int(composedIdentity(0)), int(composedIdentity(1))
+		followerDecoderAhead = latest[1] != cs[1].id
 		sample()
+		followerDecoderAhead = false
 		cs[0].id, cs[1].id = latest[0], latest[1]
 	}
 	dispatchControl := func(key, side int) error {
@@ -1925,6 +2047,13 @@ func run(o Options, startupOnly bool) error {
 		fmt.Printf("readback_period=%d\n", o.ReadbackEvery)
 	}
 	start = time.Now()
+	if o.Measure {
+		rateA, _ := timeline.DetectRate(truth[0].Timeline)
+		rateB, _ := timeline.DetectRate(truth[1].Timeline)
+		budgetScoring = timeline.MixedRates(rateA, rateB) && !o.IdentityCorrespondence && o.FrameAlignment == nil
+		seenRef, seenAt = -2, time.Time{}
+		fmt.Printf("budget_scoring=%t rate_A=%.6f rate_B=%.6f\n", budgetScoring, rateA, rateB)
+	}
 	resizeTick := 0
 	nextTitle := time.Time{}
 	injected := false
@@ -2092,6 +2221,7 @@ func run(o Options, startupOnly bool) error {
 	// Clients are destroyed at teardown; keep the declared rate through final controls.
 	if o.Measure {
 		report("play")
+		budgetScoring = false
 		fmt.Printf("repair_count=%d resize_count=%d\n", repairs, resizeTick)
 		playDrops := dropCounts()
 		if e := pause(true); e != nil {
@@ -2100,6 +2230,19 @@ func run(o Options, startupOnly bool) error {
 		paused = true
 		wantRef = cs[0].id // A retained, internally correct pair must not pass final pause.
 		present()
+		// Linux skips a present while a core's serial is ahead of its last
+		// snapshot, and the composite then still holds the last playback pair,
+		// which for a mixed-rate pair is inside the budget but not the strict
+		// relation a paused pair lands on. The pause does not land instantly:
+		// until the next present the composite is in transient latency. This
+		// allows up to 100 ms of it, as the sampled runs do, and then checks
+		// the strict relation; a pair still wrong after that fails.
+		for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end) && (int(composedIdentity(0)) != cs[0].id || int(composedIdentity(1)) != cs[1].id); time.Sleep(time.Millisecond) {
+			if e := service(); e != nil {
+				return e
+			}
+			present()
+		}
 		sampleComposed()
 		report("pause")
 		for _, p := range []float64{.125, math.Min(11.094416365, cs[0].duration/2), math.Min(12.387374663, cs[0].duration/2)} {

@@ -117,6 +117,7 @@ type Options struct {
 	Profile, FullscreenStress, StartPaused          bool
 	VSync                                           string // "auto" (default), "on", "off" or "adaptive": window swap interval.
 	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
+	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }
 
 // displaySize reads only stream headers; it does not wait for the packet index.
