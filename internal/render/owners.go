@@ -64,6 +64,7 @@ type renderOwner struct {
 	published       bool
 	readbackPeriod  int    // measurement only; <=1 reads after every draw
 	readbackTick    [2]int // draws since the period was set, per panel
+	withheld        int    // presents withheld: newer serial without a cursor-resolved PTS
 }
 
 func startRenderer(measure bool) *renderOwner {
@@ -121,6 +122,9 @@ func startRenderer(measure bool) *renderOwner {
 						}
 						r.ids[i] = id
 					}
+				}
+				if holdDeferral {
+					printDeferProbe()
 				}
 				if r.published {
 					C.composite(r.panels[0], r.panels[1])
@@ -198,21 +202,31 @@ func (r *renderOwner) close() {
 func (r *renderOwner) present(cs *[2]core, f func()) bool {
 	ok := false
 	r.call(func() {
-		// Validate both candidates before either copy. A newer decoder texture must
-		// never be published using the previous snapshot's identity or PTS.
+		// Validate both candidates before touching either. A newer decoder texture
+		// must never be published using the previous snapshot's identity or PTS.
+		var refresh [2]bool
 		for i := range cs {
-			if cs[i].serial == r.serial[i] {
-				continue
-			}
-			if !refreshStalePresent {
+			var allowed bool
+			// The cursor lookup is only needed when the serial actually advanced.
+			stale := cs[i].serial != r.serial[i]
+			refresh[i], allowed = presentRefresh(cs[i].serial, r.serial[i], stale && cs[i].labelsSerial(r.serial[i]), refreshStalePresent)
+			if !allowed {
+				if refreshStalePresent && stale {
+					r.withheld++
+				}
 				return
 			}
-			// Each snapshot and this call are separate owner tasks, so the ticker
-			// can render between them. On Windows a strict reject starved
-			// presentation (and left a stale final pause pair). Re-snapshot here
-			// instead: texture, serial, identity and the serial-derived PTS stay
-			// consistent because no draw can run during this task.
-			r.refresh(&cs[i])
+		}
+		// Each snapshot and this call are separate owner tasks, so the ticker
+		// can render between them. On Windows a strict reject starved
+		// presentation (and left a stale final pause pair). Re-snapshot here
+		// instead: texture, serial and identity are consistent because no draw
+		// can run during this task, and the PTS comes from the cursor for that
+		// exact serial (presentRefresh withheld the present otherwise).
+		for i := range cs {
+			if refresh[i] {
+				r.refresh(&cs[i])
+			}
 		}
 		for i := range cs {
 			cs[i].p.revision = r.panels[i].revision
@@ -235,6 +249,53 @@ const refreshStalePresent = runtime.GOOS == "windows"
 // queued picture (see quiesce in run). Linux keeps returning after settle.
 const pauseQuiesce = runtime.GOOS == "windows"
 const pauseQuiesceWindow = 100 * time.Millisecond
+
+// holdDeferral: Windows steady playback may hold a frame until its target time
+// is near (native.c panel_draw). pause(true) disarms that before it touches mpv.
+const holdDeferral = runtime.GOOS == "windows"
+
+// disarmDeferral publishes "no deferred paced waits" to the render owner
+// immediately. Without it the owner keeps holding a future frame until the first
+// pump snapshot after the pause calls publishes the flag.
+func (r *renderOwner) disarmDeferral(cs *[2]core) {
+	r.call(func() {
+		for i := range cs {
+			cs[i].p.defer_paced = 0
+			r.panels[i].defer_paced = 0
+		}
+	})
+}
+
+// holdPathStartup is the one-time startup line for the Windows steady-playback
+// hold (1 ms hold path). It states what is configured and assumed; whether the
+// libmpv clock unit really matches is reported by the first target samples in
+// steady playback (hold_path lines), not by startup.
+func holdPathStartup() string {
+	if !holdDeferral {
+		return "hold_path configured=false reason=windows-only"
+	}
+	return fmt.Sprintf("hold_path configured=true clock=mpv_get_time_ns window_ms=%d..%d status=assumed (first target samples are reported once steady playback starts)", int64(C.defer_min_ns)/1e6, int64(C.defer_max_ns)/1e6)
+}
+
+// printDeferProbe reports the Windows hold path's one-shot diagnostics. Render
+// owner only. It distinguishes the assumed clock unit from a verified one: the
+// first eligible sample only exists once steady playback has started.
+func printDeferProbe() {
+	var rep C.defer_probe_report
+	ev := int(C.defer_probe_take(&rep))
+	if ev == 0 {
+		return
+	}
+	ahead := float64(rep.first_ahead_ns) / 1e6
+	switch ev {
+	case C.defer_probe_first:
+		fmt.Printf("hold_path first_target_sample ahead_ms=%.3f (hold needs 1..250 ms; verified once a sample lands in it)\n", ahead)
+	case C.defer_probe_active:
+		fmt.Printf("hold_path verified=active first_ahead_ms=%.3f samples=%d hold=%d late=%d far=%d skew=%d\n", ahead, rep.total, rep.hold, rep.late, rep.beyond, rep.skew)
+	case C.defer_probe_stuck:
+		fmt.Printf("hold_path WARNING no_in_window_target_after_samples=%d first_ahead_ms=%.3f late=%d far=%d skew=%d: owner stalls are not being avoided; check the libmpv target_time clock unit\n", rep.total, ahead, rep.late, rep.beyond, rep.skew)
+	}
+}
 
 var currentRenderer *renderOwner
 

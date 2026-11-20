@@ -105,6 +105,63 @@ func decodeInput(event int) (key, side int) {
 	return
 }
 
+// presentRefresh decides what a present does with one core whose render-owner
+// serial (ownerSerial) may have advanced after the control side last
+// snapshotted it (snapSerial). It is pure so the interleaving can be tested
+// without GL.
+//
+// refresh reports whether the core must be re-snapshotted before publishing; ok
+// reports whether the present may proceed at all. A newer serial is only
+// published when the cursor can resolve the PTS of exactly that serial
+// (labelled): otherwise the PTS would fall back to the last time-pos event the
+// control side drained, which may belong to an older picture, and newer pixels
+// would be committed under an older PTS. Withholding changes nothing; the next
+// pump snapshots the serial together with freshly drained events.
+// refreshAllowed is false where a stale serial is always skipped (Linux).
+func presentRefresh(snapSerial, ownerSerial int, labelled, refreshAllowed bool) (refresh, ok bool) {
+	if snapSerial == ownerSerial {
+		return false, true
+	}
+	if !refreshAllowed || !labelled {
+		return false, false
+	}
+	return true, true
+}
+
+// inputBacklog keeps input events that a bounded wait (quiesce) dequeued so
+// the wipe split and quit stay live without reordering controls: the main loop
+// dispatches the backlog, in order, before reading new input.
+type inputBacklog struct{ events []int }
+
+func (b *inputBacklog) push(event int) { b.events = append(b.events, event) }
+
+// next returns the oldest backlog event, or read() when the backlog is empty.
+func (b *inputBacklog) next(read func() int) int {
+	if len(b.events) == 0 {
+		return read()
+	}
+	e := b.events[0]
+	b.events = b.events[1:]
+	return e
+}
+
+// keyQuit is the decoded key code for quit (GLFW_KEY_ESCAPE).
+const keyQuit = 256
+
+// Keys for the controls that never touch a core's picture.
+const (
+	keyDumpOptions = 68 // D
+	keyFullscreen  = 70 // F
+)
+
+// isUIKey reports whether a control only prints or changes the window, so it
+// commutes with every frame-affecting control and may run while a pause
+// transaction (quiesce) is still settling. Everything else waits in the input
+// backlog so its order against other controls is kept.
+func isUIKey(key int) bool {
+	return key == keyDumpOptions || key == keyFullscreen || isHelpKey(key)
+}
+
 // GLFW key codes for the help key. H is 72. The slash key is 47; with Shift it
 // types '?' on a US layout. Shift is a modifier carried in the queue, so the
 // slash key is matched by code alone and both '/' and '?' show the help.

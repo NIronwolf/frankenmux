@@ -574,6 +574,24 @@ int panel_ready(panel *p) {
   if (!p->pending) return 0;
   return 1;
 }
+#ifdef _WIN32
+// Render-owner thread only (panel_draw and defer_probe_take both run there).
+static defer_probe deferral;
+static int deferral_event;
+#endif
+int defer_probe_take(defer_probe_report *r) {
+#ifdef _WIN32
+  int ev = deferral_event;
+  deferral_event = 0;
+  r->hold = deferral.hold; r->late = deferral.late; r->beyond = deferral.beyond;
+  r->skew = deferral.skew; r->total = deferral.total;
+  r->first_ahead_ns = deferral.first_ahead_ns;
+  return ev;
+#else
+  (void)r;
+  return 0;
+#endif
+}
 int panel_draw(panel *p) {
   if (!panel_ready(p)) return 0;
   mpv_render_frame_info info = {0};
@@ -589,12 +607,16 @@ int panel_draw(panel *p) {
   // surfaces later as a new picture after that control has settled. Go's
   // settle also waits while `deferred` reports such a held frame.
   // libmpv 2.6 reports target_time on the mpv_get_time_ns clock (observed
-  // despite the header's microsecond wording). Values outside the expected
-  // headroom take the unchanged blocking path.
+  // despite the header's microsecond wording). defer_policy.h holds the
+  // window arithmetic and its tests; values outside it take the unchanged
+  // blocking path, and the first samples are reported (defer_probe_take).
   if (p->defer_paced && !p->unpaced &&
       (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) && info.target_time > 0) {
-    int64_t ahead = info.target_time - mpv_get_time_ns(p->mpv);
-    if (ahead > 1000000 && ahead <= 250000000) { p->deferred = 1; return 0; }
+    int64_t now = mpv_get_time_ns(p->mpv);
+    int cls = defer_classify(info.target_time, now);
+    int ev = defer_probe_record(&deferral, cls, info.target_time - now);
+    if (ev > deferral_event) deferral_event = ev;
+    if (cls == defer_hold) { p->deferred = 1; return 0; }
   }
   p->deferred = 0;
 #endif

@@ -207,3 +207,121 @@ func TestHelpText(t *testing.T) {
 		}
 	}
 }
+
+func TestPresentRefreshPolicy(t *testing.T) {
+	for _, c := range []struct {
+		name                      string
+		snap, owner               int
+		labelled, allowed         bool
+		wantRefresh, wantProceeds bool
+	}{
+		{"same serial, labelled", 5, 5, true, true, false, true},
+		{"same serial, unlabelled", 5, 5, false, true, false, true},
+		{"same serial, Linux", 5, 5, true, false, false, true},
+		{"newer serial, labelled, Windows", 5, 6, true, true, true, true},
+		{"newer serial, unlabelled, Windows", 5, 6, false, true, false, false},
+		{"newer serial, labelled, Linux strict skip", 5, 6, true, false, false, false},
+		{"newer serial, unlabelled, Linux strict skip", 5, 6, false, false, false, false},
+	} {
+		r, ok := presentRefresh(c.snap, c.owner, c.labelled, c.allowed)
+		if r != c.wantRefresh || ok != c.wantProceeds {
+			t.Errorf("%s: got refresh=%t ok=%t, want %t %t", c.name, r, ok, c.wantRefresh, c.wantProceeds)
+		}
+	}
+}
+
+// The blocking interleaving: the control side snapshots serial N, the render
+// ticker draws N+1, then present runs. The label must come from the cursor for
+// N+1; when the cursor cannot resolve it, nothing newer may be published.
+func TestPresentRefreshInterleaving(t *testing.T) {
+	starts := make([]float64, 24)
+	for i := range starts {
+		starts[i] = float64(i) / 24
+	}
+	frames, err := timeline.New(starts, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := timeline.Source{Frames: frames, FPS: 24, End: 1}
+	labelled := func(c timeline.Cursor, serial, drops int) bool {
+		_, ok := c.AtSource(src, serial, drops)
+		return ok
+	}
+	anchor := timeline.Landing(0, 10, 0) // paused landing on frame 0 at serial 10
+	const snapshot, drawn = 12, 13       // pump saw serial 12; the ticker then drew 13
+
+	// Valid anchor: the refresh is allowed and the PTS is that of serial 13.
+	if refresh, ok := presentRefresh(snapshot, drawn, labelled(anchor, drawn, 0), true); !refresh || !ok {
+		t.Fatal("valid cursor must allow the re-snapshot")
+	}
+	if got, _ := anchor.AtSource(src, drawn, 0); got != starts[3] {
+		t.Fatalf("serial %d labelled %v, want frame 3 at %v", drawn, got, starts[3])
+	}
+	// Dropped frames shift the label but keep it resolvable.
+	if got, _ := anchor.AtSource(src, drawn, 2); got != starts[5] {
+		t.Fatalf("drops not counted: %v", got)
+	}
+
+	// Fallback cases: the cursor cannot resolve serial 13, so the present is withheld
+	// instead of labelling serial 13 with the PTS of an earlier time-pos event.
+	for name, c := range map[string]struct {
+		cursor timeline.Cursor
+		serial int
+	}{
+		"invalid anchor":            {timeline.Landing(math.NaN(), 10, 0), drawn},
+		"anchor outside timeline":   {timeline.Landing(5, 10, 0), drawn},
+		"serial beyond the last":    {anchor, 10 + 24},
+		"serial before the anchor":  {timeline.Landing(0, 10, 0), 9},
+		"zero cursor (no landing)":  {timeline.Cursor{}, drawn},
+		"anchor beyond packet data": {timeline.Landing(1.5, 10, 0), drawn},
+	} {
+		if refresh, ok := presentRefresh(snapshot, c.serial, labelled(c.cursor, c.serial, 0), true); refresh || ok {
+			t.Errorf("%s: refresh=%t ok=%t, want withheld", name, refresh, ok)
+		}
+	}
+}
+
+func TestInputBacklogKeepsOrder(t *testing.T) {
+	var b inputBacklog
+	live := []int{99, 98}
+	read := func() int {
+		v := live[0]
+		live = live[1:]
+		return v
+	}
+	if b.next(read) != 99 {
+		t.Fatal("empty backlog must read live input")
+	}
+	b.push(32)
+	b.push(46 | 0x10000)
+	b.push(keyQuit)
+	for _, want := range []int{32, 46 | 0x10000, keyQuit} {
+		if got := b.next(read); got != want {
+			t.Fatalf("backlog order: got %d want %d", got, want)
+		}
+	}
+	if len(live) != 1 {
+		t.Fatal("backlog consumed live input")
+	}
+	if got := b.next(read); got != 98 {
+		t.Fatal("live input after backlog drained")
+	}
+	if key, side := decodeInput(46 | 0x10000); key != 46 || side != 1 {
+		t.Fatal("decode")
+	}
+}
+
+// Only controls that never touch a core's picture may jump the backlog during a
+// pause transaction; every frame-affecting key must keep its order.
+func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
+	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash} {
+		if !isUIKey(key) {
+			t.Errorf("key %d should run immediately", key)
+		}
+	}
+	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit} {
+		if isUIKey(key) {
+			t.Errorf("key %d is frame-affecting or quit and must not jump the backlog", key)
+		}
+	}
+}

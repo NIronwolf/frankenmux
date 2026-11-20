@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
+#include "defer_policy.h"
 typedef struct {
   unsigned tex, fbo, front_tex;
   unsigned long front_revision;
@@ -24,6 +25,9 @@ const char *library_path(void);
 int panel_open(panel *, int, int);
 void panel_close(panel *);
 int panel_draw(panel *);
+// Windows steady-playback hold diagnostics; always 0 elsewhere.
+typedef struct { long hold, late, beyond, skew, total; long long first_ahead_ns; } defer_probe_report;
+int defer_probe_take(defer_probe_report *);
 int panel_ready(panel *);
 void panel_read(panel *, unsigned char *);
 void composite(panel *, panel *);

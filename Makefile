@@ -30,7 +30,7 @@ wipe-windows-cross:
 	go build -tags 'mpvgl optimus' -o bin/frankenmux-wipe-cross-nvidia.exe ./cmd/frankenmux-wipe && \
 	go vet -tags mpvgl ./... && \
 	go test -tags mpvgl -run '^$$' -exec /bin/true ./... && \
-	for src in input_queue refresh_policy; do \
+	for src in input_queue refresh_policy defer_policy; do \
 	  $(WINDOWS_CC) -std=c99 -Wall -Wextra -Werror -Iinternal/render -c internal/render/testdata/$$src.c -o bin/$$src-cross.o || exit $$?; \
 	done
 build-windows:

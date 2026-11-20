@@ -77,12 +77,35 @@ services both render contexts, including during a modal resize loop, while a
 control owner handles synchronous mpv commands and properties. Size and refresh
 callbacks request redraw without taking ownership of the GL context.
 On Windows, steady playback (not paused, controlling, aligning or held) keeps a
-panel update pending until its mpv target time is within 1 ms, so the shared
-owner is not parked in target-time waits; controls and repairs render queued
-frames immediately as before, and settle waits for any deferred frame. Windows
-`present` also re-snapshots a core whose render serial advanced after its
-snapshot instead of skipping that present. A Windows pause from playback waits
-for 100 ms without new frames, then exact-follows B if the covered pair differs.
+panel update pending until its mpv target time is within 1 ms (window: more than
+1 ms and at most 250 ms ahead on the `mpv_get_time_ns` clock; anything else takes
+the unchanged blocking draw), so the shared owner is not parked in target-time
+waits; controls and repairs render queued frames immediately as before, and settle
+waits for any deferred frame. The window arithmetic lives in
+`internal/render/defer_policy.h` and is unit tested (both bounds, past targets,
+nanosecond/microsecond/millisecond unit mismatch). Startup prints one `hold_path`
+line saying whether the hold is configured (Windows) or off (elsewhere); it is an
+assumption until playback produces samples. The first eligible target sample, the
+first in-window sample (`verified=active`) and, if 120 samples pass without any
+in-window target, a one-time `WARNING` are printed from the render owner, and
+`--profile` prints `present_withheld`. A libmpv change of the clock unit therefore
+shows up as that warning instead of silently restoring owner stalls.
+Windows `present` re-snapshots a core whose render serial advanced after its
+snapshot instead of skipping that present, but only when the core's cursor can
+resolve the PTS of that exact serial. If it cannot (invalid anchor, serial outside
+the installed timeline), the present is withheld untouched and the next pump
+snapshots the serial together with freshly drained mpv events; newer pixels are
+never committed under an older PTS. `pause(true)` publishes "no deferred waits" to
+the render owner before it pauses either core (it used to wait for the first
+settle pump). A Windows pause from playback waits for 100 ms without new frames,
+then exact-follows B if the covered pair differs. That wait keeps servicing input:
+the wipe split follows a drag, quit is honoured at once, and the controls that
+never touch a picture (help, fullscreen, options dump) run immediately; other keys
+pressed meanwhile are queued in order and dispatched afterwards, because a
+control (especially a frame step) must not count the late picture as its own, so
+a frame-affecting key pressed within that 100 ms still waits out the remainder
+(at most 100 ms past the last late picture, 1 s hard bound; unchanged from
+before except that the input is no longer unread meanwhile).
 On every platform a pause from playback exact-follows B when the settled pair
 differs, so a mixed-rate pair paused at EOF (each core holds its own last
 picture) shows the B picture that maps to A's presented picture; A is the

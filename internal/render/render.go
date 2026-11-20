@@ -123,6 +123,14 @@ func (c *core) framePTS() float64 {
 	return c.presentedPTS
 }
 
+// labelsSerial reports whether the cursor can resolve the PTS of render serial
+// serial, i.e. pixels at that serial can be labelled by a frame-associated
+// timestamp rather than by the last drained time-pos (presentedPTS fallback).
+func (c *core) labelsSerial(serial int) bool {
+	_, ok := c.cursor.AtSource(c.mapping(), serial, c.drops())
+	return ok
+}
+
 // Observations keep status and sync off mpv's synchronous command queue.
 func (c *core) observe() error {
 	for _, p := range []struct {
@@ -470,6 +478,7 @@ func run(o Options, startupOnly bool) error {
 	}()
 	stamp("window-open")
 	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
+	fmt.Println(holdPathStartup())
 	for i := range cs {
 		c := &cs[i]
 		c.coreIndex, c.hwRequested = i, o.HWDec
@@ -543,6 +552,8 @@ func run(o Options, startupOnly bool) error {
 	// resumes once every press is released without becoming a hold.
 	tapResume := false
 	var pause func(bool) error
+	var backlog inputBacklog
+	var uiControl func(key int) // set once dumpOptions exists; see isUIKey
 	var holdService func() error
 	holdService = func() error {
 		var intent C.forward_state
@@ -667,12 +678,29 @@ func run(o Options, startupOnly bool) error {
 	// the separate render owner one already-queued picture, which then lands
 	// after settle. Wait until neither serial has changed for a short window so
 	// a control never anchors or measures before that picture. Bounded at 1 s.
+	//
+	// Input stays serviced while it waits: input() polls window events and keeps
+	// the wipe split following a drag, quit is honoured at once, and the pure
+	// window/print controls (isUIKey: help, fullscreen, options dump) run
+	// immediately. Other dequeued key events go to the backlog and are dispatched
+	// in order by the main loop. A frame-affecting control pressed in the window
+	// still waits for the remainder of it: it must not count the late picture as
+	// its own, so it cannot be dispatched earlier without being wrong.
 	quiesce := func() error {
 		start, last := time.Now(), time.Now()
 		serials := [2]int{cs[0].serial, cs[1].serial}
 		for {
-			if mainInt(func() C.int { return C.poll_events() }) != 0 {
-				return fmt.Errorf("control interrupted by quit")
+			if event := int(mainInt(func() C.int { return C.input() })); event != 0 {
+				key, _ := decodeInput(event)
+				switch {
+				case key == keyQuit:
+					backlog.push(event)
+					return fmt.Errorf("control interrupted by quit")
+				case isUIKey(key):
+					uiControl(key) // runs now: it cannot reorder against a frame control
+				default:
+					backlog.push(event)
+				}
 			}
 			if e := pump(); e != nil {
 				return e
@@ -720,6 +748,17 @@ func run(o Options, startupOnly bool) error {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
 			fmt.Printf("core=%d audio-pitch-correction=%s speed=%s\n", i, cs[i].get("options/audio-pitch-correction"), cs[i].get("speed"))
+		}
+	}
+	uiControl = func(key int) {
+		tapResume = false // as for any key other than a forward tap
+		switch key {
+		case keyDumpOptions:
+			dumpOptions()
+		case keyFullscreen:
+			onMain(func() { C.fullscreen() })
+		default:
+			fmt.Print(helpText())
 		}
 	}
 	if o.Debug {
@@ -869,6 +908,11 @@ func run(o Options, startupOnly bool) error {
 		controlling = true
 		defer func() { controlling = wasControlling }()
 		repair = timeline.Repair{}
+		if holdDeferral && v {
+			// Publish "no deferred waits" to the render owner before mpv is
+			// paused, not with the first settle pump afterwards.
+			renderer.disarmDeferral(&cs)
+		}
 		for i := range cs {
 			cs[i].p.unpaced = 0
 		}
@@ -1468,12 +1512,8 @@ func run(o Options, startupOnly bool) error {
 			tapResume = resume && e == nil
 		case 266, 267:
 			e = chapter(key == 267)
-		case 68:
-			dumpOptions()
-		case keyHelpH, keyHelpSlash:
-			fmt.Print(helpText())
-		case 70:
-			onMain(func() { C.fullscreen() })
+		case keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash:
+			uiControl(key)
 		}
 		return e
 	}
@@ -1718,8 +1758,8 @@ func run(o Options, startupOnly bool) error {
 	for o.Duration == 0 || time.Since(start).Seconds() < o.Duration {
 		t := time.Now()
 		loopCount++
-		key, side := decodeInput(int(mainInt(func() C.int { return C.input() })))
-		if key == 256 {
+		key, side := decodeInput(backlog.next(func() int { return int(mainInt(func() C.int { return C.input() })) }))
+		if key == keyQuit {
 			break
 		}
 		if o.FullscreenStress {
@@ -1871,7 +1911,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		fmt.Printf("profile readbacks=%t elapsed_s=%.3f go_allocs=%d go_bytes=%d go_gc=%d go_pause_ms=%.3f go_pause_max_ms=%.3f status_ms=%.3f command_builds=%d command_build_ms=%.3f peak_RSS_KiB=%d\n", o.Measure, time.Since(start).Seconds(), memEnd.Mallocs-memStart.Mallocs, memEnd.TotalAlloc-memStart.TotalAlloc, memEnd.NumGC-memStart.NumGC, float64(memEnd.PauseTotalNs-memStart.PauseTotalNs)/1e6, float64(maxPause)/1e6, statusWall.Seconds()*1000, commandBuilds, commandBuildWall.Seconds()*1000, int64(C.peak_memory_kib()))
-		renderer.call(func() { C.profile_report() })
+		renderer.call(func() { C.profile_report(); fmt.Printf("profile present_withheld=%d\n", renderer.withheld) })
 		onMain(func() { C.dispatch_report() })
 		fmt.Printf("profile loops=%d titles=%d property_calls=%d property_ms=%.3f CPU_s=%.3f renders_A=%d renders_B=%d repairs=%d PTS_A=%.3f PTS_B=%.3f\n", loopCount, titleCount, propertyCalls, propertyWall.Seconds()*1000, float64(C.process_cpu())-cpuStart, cs[0].renders, cs[1].renders, repairs, cs[0].currentPTS, cs[1].currentPTS)
 	}
