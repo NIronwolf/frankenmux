@@ -11,7 +11,7 @@ import (
 
 func TestMain(m *testing.M) {
 	code := 0
-	_ = Main(func() error { code = m.Run(); return nil })
+	_ = Main(func() error { code = m.Run(); guiMediaCleanup(); return nil })
 	os.Exit(code)
 }
 

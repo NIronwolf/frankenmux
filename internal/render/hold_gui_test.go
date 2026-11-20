@@ -16,6 +16,10 @@ import (
 	"time"
 )
 
+// The hold tests (TestForwardHold, TestObservedRate, TestChapterKeys and the
+// tests after them) run the production path without Measure, which always maps
+// the window and routes real key state. They stay visible: hiding would need
+// Measure, which replaces that input path and would change what they test.
 func TestForwardHold(t *testing.T) {
 	if os.Getenv("FRANKENMUX_GUI_HOLD") != "1" {
 		t.Skip("requires desktop")

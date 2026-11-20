@@ -14,6 +14,8 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
 )
 
+// Visible windows: every run uses ResizeStress and FullscreenStress, which need a
+// mapped, resizable window (the GPU/driver paths under resize are the point).
 // Opt-in real desktop matrix. Logs report observed per-core decoder state;
 // auto may fall back, so a passing test alone never proves hardware use.
 func TestDecoderPaths(t *testing.T) {

@@ -13,6 +13,8 @@ import (
 	"testing"
 )
 
+// Hidden window (Visible is unset, so a Measure run is hidden): this exercises
+// initialization failure cleanup and repeated startup, not presentation.
 func TestOwnerLifecycle(t *testing.T) {
 	if os.Getenv("FRANKENMUX_GUI_LIFECYCLE") != "1" {
 		t.Skip("requires desktop")

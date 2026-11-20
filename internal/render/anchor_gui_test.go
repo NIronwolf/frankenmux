@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -125,7 +124,7 @@ func runAnchorExercise(t *testing.T, o Options, exercise func(anchorRig) error) 
 	defer func() { controlExercise = nil }()
 	// Measure enables key injection and readbacks, and waits for the packet index,
 	// which the rate detection needs.
-	o.Measure, o.Visible = true, true
+	o.Measure, o.Visible = true, guiVisible(false)
 	o.Width, o.Height, o.CanvasWidth, o.CanvasHeight = 1280, 720, 640, 360
 	if err := Run(o); err != nil {
 		t.Fatal(err)
@@ -138,13 +137,28 @@ func runAnchorExercise(t *testing.T, o Options, exercise func(anchorRig) error) 
 // and mixed (24 and 25 fps over one timeline: timestamp policy with an offset).
 // This checks submitted-and-composed identities, not display or color.
 //
-//	FRANKENMUX_GUI_SYNC=1 go test -tags mpvgl ./internal/render -run TestAnchorsInApp -v -count=1
+// Tiers (gui_tiers_test.go): FRANKENMUX_GUI_SYNC=smoke runs only the "retimed"
+// case; =all or =anchors runs every case; any other value (a single
+// TestComposedSync mode) skips this test. The legacy value 1 still runs every case.
+//
+// Hidden window: the exercise drives stepping and keys through Measure's input
+// injection and compares composed-backbuffer identities after each landing. No
+// case measures swap timing, resize, fullscreen or on-screen color.
+//
+//	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestAnchorsInApp -v -count=1
 func TestAnchorsInApp(t *testing.T) {
-	if os.Getenv("FRANKENMUX_GUI_SYNC") == "" {
+	setting := guiSyncSetting()
+	if setting == "" {
 		t.Skip("requires opt-in desktop GUI")
 	}
+	smoke := setting == "smoke"
+	if !smoke && setting != "all" && setting != "anchors" && setting != "1" {
+		t.Skip("FRANKENMUX_GUI_SYNC selects a single TestComposedSync mode")
+	}
+	// A case outside the tier is skipped, not removed: -run still reaches it.
+	enabled := func(name string) bool { return !smoke || name == "retimed" }
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := guiMediaDir(t)
 	spec := testmedia.Spec{Width: 640, Height: 360, FPSNum: 24000, FPSDen: 1001, Frames: 240, AudioTracks: 1, VisualSync: true}
 	a, err := testmedia.Generate(ctx, spec, dir)
 	if err != nil {
@@ -152,6 +166,9 @@ func TestAnchorsInApp(t *testing.T) {
 	}
 
 	t.Run("retimed", func(t *testing.T) {
+		if !enabled("retimed") {
+			t.Skip("not in the smoke tier")
+		}
 		b, err := testmedia.CadenceVariant(ctx, a, dir, true)
 		if err != nil {
 			t.Fatal(err)
@@ -340,6 +357,9 @@ func TestAnchorsInApp(t *testing.T) {
 	// resume does too): launched anchored from flags, whose struct the run edits in
 	// place, the stored anchors must be the pair on screen, and only while paused.
 	t.Run("enter-alone", func(t *testing.T) {
+		if !enabled("enter-alone") {
+			t.Skip("not in the smoke tier")
+		}
 		b, err := testmedia.CadenceVariant(ctx, a, dir, true)
 		if err != nil {
 			t.Fatal(err)
@@ -386,6 +406,9 @@ func TestAnchorsInApp(t *testing.T) {
 	// Same-cadence: two encodes at one rate, B trimmed (its first picture is A's ID 12),
 	// so the anchors are not the starts. M finds same-cadence usable here.
 	t.Run("same-cadence", func(t *testing.T) {
+		if !enabled("same-cadence") {
+			t.Skip("not in the smoke tier")
+		}
 		const ntsc = 24000.0 / 1001
 		trim := spec
 		trim.StartOffset = 12
@@ -458,6 +481,9 @@ func TestAnchorsInApp(t *testing.T) {
 	// manual-alignment state as they were. Packet timing is flagged incomplete in the
 	// test (an internal seam), which every anchored validation refuses.
 	t.Run("rollback", func(t *testing.T) {
+		if !enabled("rollback") {
+			t.Skip("not in the smoke tier")
+		}
 		b, err := testmedia.CadenceVariant(ctx, a, dir, true)
 		if err != nil {
 			t.Fatal(err)
@@ -512,6 +538,9 @@ func TestAnchorsInApp(t *testing.T) {
 	// screen, not the one read before that picture landed. pauseQuiesce is switched
 	// on so the wait runs here; the picture in flight is A still running.
 	t.Run("enter-after-hold", func(t *testing.T) {
+		if !enabled("enter-after-hold") {
+			t.Skip("not in the smoke tier")
+		}
 		b, err := testmedia.CadenceVariant(ctx, a, dir, true)
 		if err != nil {
 			t.Fatal(err)
@@ -577,6 +606,9 @@ func TestAnchorsInApp(t *testing.T) {
 	})
 
 	t.Run("mixed", func(t *testing.T) {
+		if !enabled("mixed") {
+			t.Skip("not in the smoke tier")
+		}
 		pal := spec
 		pal.FPSNum, pal.FPSDen = 25, 1
 		b, err := testmedia.Generate(ctx, pal, dir)

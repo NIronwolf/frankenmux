@@ -21,6 +21,10 @@ import (
 // step, pause and EOF controls keep the strict rule for every pair. The "play"
 // phase lines (budget_*, strict_*) are the result. Not a display or color test.
 //
+// Visible window (always, even without FRANKENMUX_GUI_VISIBLE): the budget scores
+// when each picture reaches the swap chain against content time, so the
+// presentation path must be the real, mapped one.
+//
 //	FRANKENMUX_GUI_BUDGET=24-25 go test -tags mpvgl ./internal/render -run TestMixedRateBudget -v -count=1
 func TestMixedRateBudget(t *testing.T) {
 	name := os.Getenv("FRANKENMUX_GUI_BUDGET")

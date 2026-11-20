@@ -14,6 +14,8 @@ import (
 	"testing"
 )
 
+// Hidden window: the C probe opens its own window with GLFW_VISIBLE false and
+// reads the backbuffer before swap, so this was never an on-screen test.
 // Opt-in GPU code-value regression, not a display accuracy or screenshot test.
 // FRANKENMUX_GUI_COLOR=1 go test -tags mpvgl ./internal/render -run TestColorOutput -v
 func TestColorOutput(t *testing.T) {
