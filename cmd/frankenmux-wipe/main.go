@@ -22,6 +22,7 @@ func main() {
 func run() error {
 	var o render.Options
 	var fixture, scratch string
+	var fixtureVisual bool
 	var minutes float64
 	var alignment timeline.FrameAlignment
 	alignment.Anchors = [2]float64{math.NaN(), math.NaN()}
@@ -30,7 +31,8 @@ func run() error {
 	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
 	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
 	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
-	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), pan (60 fps, a fast white bar on black for judging tearing by eye; without --measure it opens an interactive window, press Space to play), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps)")
+	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), pan (60 fps, a fast white bar on black for judging tearing by eye), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps). Naming a fixture without --measure opens it in an interactive window; press Space to play")
+	flag.BoolVar(&fixtureVisual, "fixture-visual-sync", false, "draw the visual-sync pattern (blue/yellow alternating every picture, lower half red every other second) into the 1080, mixed and retimed fixtures, for judging sync by eye")
 	flag.Float64Var(&minutes, "fixture-minutes", 30, "length of the long and long2398 fixtures in minutes (at most 180)")
 	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
 	flag.IntVar(&o.ReadbackEvery, "readback-every", 1, "measurement: read back identities every N presents during timed playback (controls always read back)")
@@ -56,8 +58,11 @@ func run() error {
 	flag.Float64Var(&alignment.Anchors[0], "aligned-frame-a", math.NaN(), "local PTS of an explicitly identified corresponding picture in A")
 	flag.Float64Var(&alignment.Anchors[1], "aligned-frame-b", math.NaN(), "local PTS of that corresponding picture in B")
 	flag.Parse()
-	alignmentRequested := false
+	alignmentRequested, fixtureRequested := false, false
 	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "fixture" || f.Name == "fixture-visual-sync" {
+			fixtureRequested = true
+		}
 		if f.Name == "aligned-fps-a" || f.Name == "aligned-fps-b" || f.Name == "aligned-fps" || f.Name == "aligned-frame-a" || f.Name == "aligned-frame-b" {
 			alignmentRequested = true
 		}
@@ -86,6 +91,9 @@ func run() error {
 	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" && fixture != "pan" && fixture != "long" && fixture != "long2398" {
 		return fmt.Errorf("unknown fixture %q", fixture)
 	}
+	if fixtureVisual && fixture != "1080" && fixture != "mixed" && fixture != "retimed" {
+		return fmt.Errorf("--fixture-visual-sync applies to the 1080, mixed and retimed fixtures")
+	}
 	if err := render.ValidateVSync(o.VSync); err != nil {
 		return err
 	}
@@ -104,7 +112,9 @@ func run() error {
 	if scratch != "" && !o.Measure {
 		return fmt.Errorf("--scratch requires --measure")
 	}
-	if (o.Measure || fixture == "pan") && flag.NArg() == 0 {
+	// With no paths, a measurement or an explicitly named fixture generates the
+	// synthetic pair; without --measure it opens an interactive window.
+	if (o.Measure || fixtureRequested) && flag.NArg() == 0 && !o.Diag {
 		dir, e := os.MkdirTemp("", "frankenmux-measure-")
 		if e != nil {
 			return e
@@ -130,7 +140,7 @@ func run() error {
 				}
 			}
 			o.CanvasWidth, o.CanvasHeight = 1920, 1080
-			if o.Duration == 0 {
+			if o.Measure && o.Duration == 0 {
 				o.Duration = 60
 			}
 			return render.Run(o)
@@ -146,7 +156,7 @@ func run() error {
 			s.Transfer = "smpte2084"
 			s.Range = "tv"
 		}
-		if fixture == "visual_sync" {
+		if fixture == "visual_sync" || fixtureVisual {
 			s.VisualSync = true
 		}
 		if fixture == "pan" {
@@ -176,7 +186,8 @@ func run() error {
 			if o.Paths[1], e = testmedia.CadenceVariant(context.Background(), p, dir, true); e != nil {
 				return e
 			}
-			o.IdentityCorrespondence = true
+			// Identity scoring is a measurement setting; it requires --measure.
+			o.IdentityCorrespondence = o.Measure
 			if o.FrameAlignment == nil {
 				// Both fixtures start on picture 0, as in TestComposedSync's retimed mode.
 				o.FrameAlignment = &timeline.FrameAlignment{Cadences: [2]float64{24000.0 / 1001, 25}}

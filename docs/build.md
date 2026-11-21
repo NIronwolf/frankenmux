@@ -207,6 +207,23 @@ import-library linking this does not matter, but the produced `.exe` is only a b
 artifact, not something to distribute. mpv's own dependencies (FFmpeg and others) are
 not needed, since only `libmpv.dll.a` is linked.
 
+## Synthetic pairs by eye
+
+Naming a fixture without `--measure` opens the generated pair in the normal
+interactive window (press Space to play). The files are generated at run time and
+deleted on exit. `--fixture-visual-sync` draws the visual-sync pattern into the
+`1080`, `mixed` and `retimed` fixtures: the whole picture alternates blue and
+yellow on every picture, and the lower half turns red every other second. In sync,
+the red lower half switches at the same instant on both sides of the wipe. In
+`retimed` (same pictures, 23.976 against 25 fps, opened in the anchored
+unequal-cadence mode) the blue/yellow alternation also matches. In `mixed`
+(24 against 25 fps, different pictures) it does not, and is not expected to.
+
+```sh
+bin/frankenmux-wipe --fixture mixed --fixture-visual-sync
+bin/frankenmux-wipe --fixture retimed --fixture-visual-sync
+```
+
 ## Measurement
 
 ```sh
