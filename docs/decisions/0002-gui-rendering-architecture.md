@@ -3,6 +3,8 @@
 - **Status:** Accepted (owner, 2026-11-11; accepted before the cross-family and contrarian reviews ran)
 - **Issue:** #7 (evidence from #4, #5, #6 / PR #14)
 - **Date:** 2026-11-11
+- **Amendment:** item 4 ("no matching frame") is amended by [0004](0004-scoped-alignment-no-matching-frame.md)
+  (accepted 2026-11-21).
 
 ## Context
 
