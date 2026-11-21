@@ -24,10 +24,24 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
-// v2 returns the migration list of a hypothetical newer binary.
+// latest is the schema version this binary writes.
+func latest() int { return migrations[len(migrations)-1].version }
+
+// newerThanUs maps the minimum versions the tests state as "1: any binary" and
+// "2: only the new binary" onto the real schema numbers, so the tests keep their
+// meaning as the schema grows.
+func newerThanUs(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return latest() + 1
+}
+
+// v2 returns the migration list of a hypothetical newer binary, one schema
+// version past this one.
 func v2(minReader, minWriter int) []migration {
 	return append(append([]migration{}, migrations...), migration{
-		version: 2, minReader: minReader, minWriter: minWriter,
+		version: latest() + 1, minReader: newerThanUs(minReader), minWriter: newerThanUs(minWriter),
 		apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `ALTER TABLE probe ADD COLUMN note TEXT NOT NULL DEFAULT ''`)
 			return err

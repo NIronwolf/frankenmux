@@ -45,17 +45,20 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan' -v -count=1
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
 (one fixture directory per process, one generation per fixture).
 
 - **smoke**: `TestComposedSync` modes `retimed`, `mixed`, `identical`, plus the
-  `retimed` case of `TestAnchorsInApp`.
+  `retimed` case of `TestAnchorsInApp`, and the three interactive-window tests of the
+  sampled timing check (`TestSampledAnchoredBeforeFullScan`,
+  `TestFullScanSendsBadAnchoredRelationBack`, `TestFullScanKeepsGridMappingAcrossGap`;
+  [picture timing](timing-check.md)). Those open the ordinary (visible) window, once each.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
-  `TestInitialLanding` and `TestPauseAtEOF`. The two unanchored diagnostics
+  `TestInitialLanding`, `TestPauseAtEOF` and the three sampled-timing tests. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that

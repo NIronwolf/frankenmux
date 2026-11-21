@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/render"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
@@ -53,6 +54,7 @@ func run() error {
 	flag.Float64Var(&o.ContentOffsets[1], "offset-b", 0, "content time at B local PTS zero")
 	flag.IntVar(&o.IdentityOrigins[0], "identity-a", 0, "measurement: first encoded source frame ID in A")
 	flag.IntVar(&o.IdentityOrigins[1], "identity-b", 0, "measurement: first encoded source frame ID in B")
+	flag.BoolVar(&o.NoFullScan, "no-full-scan", false, "do not run the background full packet scan: rates stay as measured by the quick sampled check, and exact stepping, the measurement oracle and dropped-picture positions are unavailable")
 	flag.Float64Var(&o.IndexDelay, "index-delay", 0, "diagnostic: delay packet-index installation in seconds")
 	flag.Var(timeline.RateFlag(&alignment.Cadences[0]), "aligned-fps-a", "explicit A cadence: same unedited ordered pictures; requires B cadence and both anchors; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
 	flag.Var(timeline.RateFlag(&alignment.Cadences[1]), "aligned-fps-b", "explicit B cadence; mutually exclusive with aligned-fps; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
@@ -204,6 +206,18 @@ func run() error {
 		}
 	} else if flag.NArg() == 2 {
 		o.Paths = [2]string{flag.Arg(0), flag.Arg(1)}
+		if !o.Measure {
+			// Real files: remember their measured timing between runs. A failure
+			// to open the cache only costs the re-measuring.
+			if dir, err := cache.ResolveDir(""); err == nil {
+				if c, err := cache.Open(context.Background(), dir, cache.Options{Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux-wipe: cache:", m) }}); err == nil {
+					defer c.Close()
+					o.Timings = render.NewCacheTimings(c)
+				} else {
+					fmt.Fprintln(os.Stderr, "frankenmux-wipe: timing cache off:", err)
+				}
+			}
+		}
 		if o.Measure && o.Duration == 0 {
 			o.Duration = 60
 		}

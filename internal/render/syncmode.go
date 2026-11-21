@@ -211,3 +211,14 @@ func syncTitle(mode syncMode, a *timeline.FrameAlignment, offset float64) string
 	}
 	return "sync timestamp"
 }
+
+// overrideNote is the on-screen note when a manual rate differs from the file's
+// measured rate by more than sync.RateWarn: the quarter-picture tolerance can
+// accept the wrong rate on a short clip, so the choice is said out loud. "" when
+// the rate agrees or either is unknown.
+func overrideNote(side int, override, measured float64) string {
+	if override <= 0 || measured <= 0 || math.Abs(override/measured-1) <= timeline.RateWarn {
+		return ""
+	}
+	return fitNotice(fmt.Sprintf("%c SET TO %.5g - MEASURED %.5g", "AB"[side&1], override, measured), noticeMax)
+}

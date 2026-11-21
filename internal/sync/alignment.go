@@ -30,9 +30,11 @@ func (a FrameAlignment) LocalFPS(side int) float64 {
 // Speed is the follower clock rate with A running at speed one.
 func (a FrameAlignment) Speed() float64 { return a.LocalFPS(0) / a.LocalFPS(1) }
 
-// Validate rejects grids inconsistent with the declaration. Millisecond mux
-// quantization is allowed, but a missing timestamp, VFR excursion or accumulated
-// drift is not. This checks timing only; it cannot detect a same-duration edit.
+// Validate rejects grids inconsistent with the declaration. A picture may sit up
+// to a quarter picture (Tolerance) from its grid point, which covers millisecond
+// mux quantization and a few milliseconds of drift over a film; a missing
+// timestamp, VFR excursion or drift past that is rejected. This checks timing
+// only; it cannot detect a same-duration edit.
 func (a FrameAlignment) Validate(s [2]Source) error {
 	if a.FPS != 0 && a.Cadences != [2]float64{} {
 		return fmt.Errorf("aligned-fps and per-source cadences are mutually exclusive")
@@ -68,8 +70,8 @@ func (a FrameAlignment) Validate(s [2]Source) error {
 			if !Finite(f.Start) || !Finite(f.End) {
 				return fmt.Errorf("source %d has invalid frame interval at %d", i, n)
 			}
-			if math.Abs(f.Start-origin-float64(n)/fps) > .0011 {
-				return fmt.Errorf("source %d has nonuniform cadence at frame %d: start %.6f, expected %.6f at declared %.6f fps (grid error over 1.1 ms; a rounded rate such as 23.976 drifts, use 24000/1001)", i, n, f.Start, origin+float64(n)/fps, fps)
+			if math.Abs(f.Start-origin-float64(n)/fps) > Tolerance(fps) {
+				return fmt.Errorf("source %d has nonuniform cadence at frame %d: start %.6f, expected %.6f at declared %.6f fps (grid error over %.1f ms, a quarter picture)", i, n, f.Start, origin+float64(n)/fps, fps, Tolerance(fps)*1000)
 			}
 		}
 		n := int(math.Round((a.Anchors[i] - origin) * fps))

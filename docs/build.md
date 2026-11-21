@@ -51,25 +51,34 @@ while paused. M switches the sync mode in the order timestamp, anchored
 same-cadence, anchored unequal-cadence. The pair on screen becomes the new
 mode's anchor, so the switch itself never moves a picture, and B is then
 re-followed under the new mapping; it works paused, playing (playback resumes)
-and at EOF. Anchored modes need the packet index: each source's rate is the
-constant rate its packets sit on (a standard rate is chosen when every packet
-start is within 1.1 ms of its grid), and a source that is not at one constant
-rate must be given a rate. R (Shift+R for B) cycles the rate used for A (B):
-from the index, then 23.976, 24, 25, 29.97, 30, 50, 59.94, 60. In
-same-cadence mode both sides take the rate together. In an anchored mode, a rate
-that does not fit the packets is skipped. A mode or rate that cannot be
+and at EOF. Anchored modes need each source's measured rate, which the app reads
+in seconds from short windows of packet timestamps (the sampled check; see
+[picture timing](timing-check.md)) without waiting for the full packet scan. A
+source's rate is the constant rate its pictures sit on, within a quarter picture
+of the grid across the file, whatever its container label says; a source that is
+not at one constant rate must be given a rate. R (Shift+R for B) cycles the rate
+used for A (B): from the measurement, then 23.976, 24, 25, 29.97, 30, 50, 59.94,
+60. In same-cadence mode both sides take the rate together. In an anchored mode,
+a rate that does not fit the file's measured grid over its whole length is skipped.
+The full scan runs in the background afterwards at low priority (`--no-full-scan`
+skips it) and verifies; anchored modes read `(UNVERIFIED)` until it agrees.
+A mode or rate that cannot be
 validated leaves the current relation unchanged and prints the reason
 (`control warning: sync unchanged ...`). The same reasons also show in the
 window: the status strip has a fourth line, always reserved so the picture does
-not resize. While the packet index is being built it reads `INDEXING PACKETS (A)
-12 S - ANCHORED SYNC NEEDS IT` (the file being read and the seconds spent; ffprobe
-reports no progress), or `INDEX UNAVAILABLE - ANCHORED SYNC OFF` if it failed. A
+not resize. While the rates are being measured it reads `CHECKING RATES 3 S -
+ANCHORED SYNC NEEDS IT`, then `FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL
+DONE` (the file being read and the seconds spent; ffprobe reports no progress) and
+rotates any timing warnings (`A LABEL 23.81 IS 23.976`, `B DROPPED PICTURES: 20`; see
+[picture timing](timing-check.md)). If the rates could not be measured it falls back
+to `INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT`, or `INDEX UNAVAILABLE -
+ANCHORED SYNC OFF` if that failed too. A
 refused or surprising control replaces that line for 5 seconds: `WAIT: STILL
 INDEXING - SYNC UNCHANGED` (M or R before the index is ready; the switch is not
 queued, press it again), `SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT
 - PRESS R`, `ANCHORED UNEQUAL-CADENCE - SKIPPED SAME CADENCE: NEEDS EQUAL RATES`,
 `SKIPPED 2 RATES THAT DO NOT FIT PACKETS`, `ANCHOR NEEDS PAUSE ...`, `NO CHAPTERS
-IN REFERENCE`, and `PACKET INDEX READY` when the index installs. Long messages
+IN REFERENCE`, and `FULL SCAN DONE - ANCHORED SYNC VERIFIED` when the full scan agrees. Long messages
 are cut at a word boundary with `...`; the console keeps the full text. Runs with
 `--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
 app in an anchored mode and count as rate overrides.

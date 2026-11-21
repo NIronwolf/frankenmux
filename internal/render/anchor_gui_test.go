@@ -445,13 +445,19 @@ func TestAnchorsInApp(t *testing.T) {
 				return fmt.Errorf("mode switch moved the pair: %v", got)
 			}
 			// R in same-cadence mode moves both sides together; Shift+R does the same.
-			// 23.976 fits both and 24 neither, so the cycle ends back on the index rate.
-			for _, mods := range []int{0, 1} {
-				if e := r.press(keyRateChoice, mods); e != nil {
+			// The first press goes to 23.976. Rates fit within a quarter picture over
+			// the whole clip, and over this 10 s clip 24 does (it drifts 10 ms, under
+			// the 10.4 ms limit), so the second press lands on 24; nothing above fits,
+			// so the third ends back on the index rate.
+			for i, want := range []struct {
+				mods int
+				rate float64
+			}{{0, ntsc}, {1, 24}, {0, ntsc}} {
+				if e := r.press(keyRateChoice, want.mods); e != nil {
 					return e
 				}
-				if math.Abs(r.cs[0].alignedFPS-ntsc) > 1e-9 || math.Abs(r.cs[1].alignedFPS-ntsc) > 1e-9 || r.playerSpeed(1) != 1 {
-					return fmt.Errorf("rate key mods=%d: A %v B %v, B speed %v", mods, r.cs[0].alignedFPS, r.cs[1].alignedFPS, r.playerSpeed(1))
+				if math.Abs(r.cs[0].alignedFPS-want.rate) > 1e-9 || math.Abs(r.cs[1].alignedFPS-want.rate) > 1e-9 || r.playerSpeed(1) != 1 {
+					return fmt.Errorf("rate key press %d (mods=%d): A %v B %v, want %v, B speed %v", i+1, want.mods, r.cs[0].alignedFPS, r.cs[1].alignedFPS, want.rate, r.playerSpeed(1))
 				}
 			}
 			if got := r.ids(); got != [2]int{20, 20} {

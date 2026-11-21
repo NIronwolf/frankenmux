@@ -75,9 +75,9 @@ const MinDatedForLate = 1000
 
 // MarginalOverlap is the overlap below which an in-budget pair is reported as
 // marginal: a correct display shows it for less than the container's
-// millisecond quantization (gridTolerance), so it is in the budget only on
+// millisecond quantization (muxRounding), so it is in the budget only on
 // paper. It never changes pass or fail.
-const MarginalOverlap = gridTolerance
+const MarginalOverlap = muxRounding
 
 // Overlap is the length of content time during which both intervals contain
 // the instant. It is zero for touching intervals and negative for a gap.

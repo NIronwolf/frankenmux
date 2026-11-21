@@ -117,6 +117,27 @@ func TestTwoCadenceInvalid(t *testing.T) {
 	}
 }
 
+// A picture a few milliseconds off its grid point (mux rounding, a little drift
+// over a film) is within a quarter picture and accepted; half a picture is not.
+func TestGridToleranceIsInPictures(t *testing.T) {
+	a := FrameAlignment{FPS: 24}
+	s := [2]Source{{FPS: 24, End: 1}, {FPS: 24, End: 1}}
+	for i := range s {
+		for n := 0; n < 24; n++ {
+			s[i].Frames = append(s[i].Frames, Frame{float64(n) / 24, float64(n+1) / 24})
+		}
+	}
+	original := s[0].Frames[10].Start
+	s[0].Frames[10].Start = original + .008
+	if err := a.Validate(s); err != nil {
+		t.Fatalf("8 ms is under a quarter of a picture at 24 fps: %v", err)
+	}
+	s[0].Frames[10].Start = original + .0105
+	if err := a.Validate(s); err == nil {
+		t.Fatal("10.5 ms is over a quarter picture at 24 fps (10.4 ms)")
+	}
+}
+
 func TestTwoCadenceGridAndReanchor(t *testing.T) {
 	a := FrameAlignment{Cadences: [2]float64{24, 25}}
 	s := [2]Source{{FPS: 24, End: 1}, {FPS: 25, End: .96}}
@@ -127,7 +148,7 @@ func TestTwoCadenceGridAndReanchor(t *testing.T) {
 	}
 	for side := range s {
 		original := s[side].Frames[10].Start
-		for _, bad := range []float64{s[side].Frames[9].Start, original + .01, math.NaN()} {
+		for _, bad := range []float64{s[side].Frames[9].Start, original + .02, math.NaN()} {
 			s[side].Frames[10].Start = bad
 			if err := a.Validate(s); err == nil {
 				t.Fatal("bad local grid accepted")

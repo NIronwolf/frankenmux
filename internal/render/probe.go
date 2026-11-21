@@ -59,11 +59,16 @@ func probe(ctx context.Context, path string) (source, error) {
 	if e != nil {
 		return source{}, e
 	}
-	b, e := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_streams", "-show_entries", "packet=pts_time,duration_time:stream=color_transfer:format=start_time", "-of", "json", path).Output()
+	b, e := exec.CommandContext(ctx, "ffprobe", fullScanArgs(path)...).Output()
 	if e != nil {
 		return source{}, e
 	}
 	return packetSource(b)
+}
+
+// fullScanArgs reads every video packet's timestamps.
+func fullScanArgs(path string) []string {
+	return []string{"-v", "error", "-select_streams", "v:0", "-show_packets", "-show_streams", "-show_entries", "packet=pts_time,duration_time:stream=color_transfer:format=start_time", "-of", "json", path}
 }
 
 func packetSource(b []byte) (source, error) {
@@ -124,7 +129,9 @@ type Options struct {
 	IdentityOrigins                                 [2]int
 	Measure, Diag, Debug                            bool
 	Duration                                        float64
-	IndexDelay                                      float64 // Diagnostic delay before installing optional packet metadata.
+	IndexDelay                                      float64     // Diagnostic delay before installing optional packet metadata.
+	NoFullScan                                      bool        // Skip the background full packet scan: rates stay sampled, and exact stepping, the oracle and dropped-picture positions are unavailable.
+	Timings                                         TimingStore // Where compact timing records are kept between runs; nil disables the cache.
 	Width, Height                                   int
 	CanvasWidth, CanvasHeight                       int
 	Visible, Fullscreen, ResizeStress, RepairStress bool

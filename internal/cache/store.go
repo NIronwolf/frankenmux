@@ -64,6 +64,9 @@ type migration struct {
 // entry's version. Append only; never edit an entry that has shipped.
 var migrations = []migration{
 	{version: 1, minReader: 1, minWriter: 1, apply: migrateV1},
+	// 2 adds the timing table. A version-1 binary never touches it, so it may
+	// still read and write everything else.
+	{version: 2, minReader: 1, minWriter: 1, apply: migrateV2},
 }
 
 // remoteCheck is the network-location test; tests replace it.
@@ -204,6 +207,26 @@ func migrateV1(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// migrateV2 adds the compact picture-timing records (see timing.go).
+func migrateV2(ctx context.Context, tx *sql.Tx) error {
+	// A record is valid for one file identity: the same bytes at the same size
+	// and modification time. The partial fingerprint alone is not enough, since an
+	// in-place edit outside its three hashed regions leaves it unchanged.
+	_, err := tx.ExecContext(ctx, `CREATE TABLE timing (
+		algorithm   TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		size        INTEGER NOT NULL,
+		mtime_sec   INTEGER NOT NULL,
+		mtime_nsec  INTEGER NOT NULL,
+		level       INTEGER NOT NULL,
+		schema      INTEGER NOT NULL,
+		computed_at INTEGER NOT NULL,
+		payload     BLOB NOT NULL,
+		PRIMARY KEY (algorithm, fingerprint, size, mtime_sec, mtime_nsec, level)
+	) WITHOUT ROWID`)
+	return err
 }
 
 // target is the schema version this binary writes.

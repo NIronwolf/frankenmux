@@ -44,6 +44,9 @@ type core struct {
 	p                                   *C.panel
 	src                                 source
 	selectionFrames                     timeline.Timeline // Available packet bounds, even while playback index installation is deferred.
+	grid                                timeline.Grid     // Measured timing (sampled, then full); valid when hasGrid.
+	hasGrid                             bool
+	gridOnly                            bool // The packet list is on the grid but not one picture per grid step (gaps, late start): anchored modes map by the grid, not by packet index.
 	loaded                              bool
 	seeking                             bool
 	renders                             int
@@ -112,10 +115,21 @@ func (c *core) rebase(p float64) {
 }
 func (c *core) mapping() timeline.Source {
 	fps := c.fps
+	if c.hasGrid && c.grid.Constant && c.grid.Rate > 0 {
+		fps = c.grid.Rate // The measured rate, not the container's label.
+	}
 	if c.alignedFPS > 0 {
 		fps = c.alignedFPS
 	}
-	return timeline.Source{Frames: c.src.Timeline, IncompleteTiming: c.src.IncompleteTiming, Offset: c.offset, Start: c.startPTS, End: c.duration, FPS: fps}
+	start := c.startPTS
+	if c.hasGrid && c.grid.Constant && math.Abs(c.grid.Origin-start) > .002 {
+		start = c.grid.Origin // The grid starts off the first picture (a late first picture).
+	}
+	frames := c.src.Timeline
+	if c.gridOnly && c.alignedFPS > 0 {
+		frames = nil
+	}
+	return timeline.Source{Frames: frames, IncompleteTiming: c.src.IncompleteTiming, Offset: c.offset, Start: start, End: c.duration, FPS: fps}
 }
 func (c *core) framePTS() float64 {
 	if p, ok := c.cursor.AtSource(c.mapping(), c.serial, c.drops()); ok {
@@ -413,12 +427,12 @@ func run(o Options, startupOnly bool) error {
 	var cs [2]core
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	type indexed struct {
-		sources [2]source
-		err     error
-		elapsed time.Duration
-	}
 	index := make(chan indexed, 1)
+	sampledCh := make(chan sampledMsg, 2)
+	var playingFlag atomic.Bool     // True while the pair plays; the full scan yields to it.
+	var scanThrottle throttleStatus // Whether the background scan's priority and pausing took effect.
+	var throttle throttleReporter
+	var timing timingState // What the sampled check and the full scan found; render goroutine only.
 	// What the status strip says about the index while it builds and after: the
 	// control notice on screen, the file being probed (read from the render
 	// goroutine, written by the indexer) and when probing began.
@@ -770,7 +784,19 @@ func run(o Options, startupOnly bool) error {
 		cs[i].rebase(cs[i].pts())
 	}
 	indexStart = time.Now()
-	go buildIndex()
+	timing.phaseStart = indexStart
+	if o.Measure {
+		// A measurement scores against the full packet list, so it reads it first
+		// and in the foreground, as always.
+		timing.fullPhase = fullOff
+		go buildIndex()
+	} else {
+		job := &timingJob{paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
+		if o.NoFullScan {
+			timing.fullPhase = fullOff
+		}
+		go job.run(ctx)
+	}
 	dumpOptions := func() {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
@@ -856,9 +882,21 @@ func run(o Options, startupOnly bool) error {
 	indexReceived := false
 	indexInstalled := false
 	var alignmentError error
+	// fallbackReason is set when the full scan shows that the anchored relation in
+	// force does not hold; the main loop then returns to timestamp mode.
+	fallbackReason := ""
 	statusNote := ""
 	var truth [2]source
 	var pendingIndex *indexed
+	// anchoredReady: anchored modes are available once both files' rates are
+	// measured (the sampled check, seconds), without waiting for the full scan.
+	anchoredReady := func() bool { return indexInstalled || timing.sampledBoth() }
+	// gridFits reports whether declared rate r fits side i's measured grid over
+	// the whole film: the drift it would build up stays under a quarter picture.
+	gridFits := func(i int, r float64) bool {
+		g, ok := timing.grid(i)
+		return !ok || g.Fits(r)
+	}
 	installIndex := func() {
 		if pendingIndex == nil || time.Since(startup).Seconds() < o.IndexDelay {
 			return
@@ -870,27 +908,105 @@ func run(o Options, startupOnly bool) error {
 				fmt.Printf("index_transition core=%d ID=%d serial=%d anchorPTS=%.9f anchorSerial=%d before=%.9f after=%.9f\n", i, cs[i].id, cs[i].serial, cs[i].cursor.PTS, cs[i].cursor.Serial, before, cs[i].framePTS())
 			}
 			native[i], nativeConstant[i] = timeline.DetectRate(cs[i].src.Timeline)
+			if !o.Measure {
+				g := pendingIndex.grids[i]
+				// Interactive rates come from the gap-aware grid: DetectRate numbers
+				// packets one after another, so a dropped picture or a long first
+				// interval would make a regular file look variable and refuse M and R.
+				native[i], nativeConstant[i] = nativeRate(g, native[i], nativeConstant[i])
+				cs[i].grid, cs[i].hasGrid = g, g.Rate > 0
+				cs[i].gridOnly = g.Constant && (g.Dropped > 0 || g.LateStart > 0)
+				timing.full[i] = &g
+			}
 		}
+		wasSampled := timing.sampledBoth()
+		timing.fullPhase = fullDone
 		if o.FrameAlignment != nil {
-			alignmentError = o.FrameAlignment.Validate(sources())
+			err := o.FrameAlignment.Validate(sources())
+			switch {
+			case err == nil:
+			case o.Measure:
+				alignmentError = err
+			default:
+				fallbackReason = err.Error()
+			}
+			if err == nil && !o.Measure {
+				for i := range cs {
+					if !gridFits(i, o.FrameAlignment.LocalFPS(i)) {
+						fallbackReason = fmt.Sprintf("%c declared rate %.5f does not fit the measured %.5f", "AB"[i], o.FrameAlignment.LocalFPS(i), timing.full[i].Rate)
+					}
+				}
+			}
 		}
 		pendingIndex = nil
 		indexInstalled = true
 		fmt.Println("packet-index installed")
-		notices.post(time.Now(), "PACKET INDEX READY - ANCHORED SYNC AVAILABLE")
+		if !o.Measure && !throttle.reported() {
+			fmt.Println("full_scan_throttle=active")
+		}
+		if !o.Measure {
+			for i := range cs {
+				for _, f := range timing.full[i].Findings(timing.advertised(i)) {
+					fmt.Printf("full-scan %s: %s\n", string("AB"[i]), f.Text)
+				}
+			}
+		}
+		if wasSampled {
+			notices.post(time.Now(), "FULL SCAN DONE - ANCHORED SYNC VERIFIED")
+		} else {
+			notices.post(time.Now(), "PACKET INDEX READY - ANCHORED SYNC AVAILABLE")
+		}
 	}
 	indexPhaseNow := func() indexPhase {
 		switch {
-		case indexInstalled:
+		case anchoredReady():
 			return indexReady
 		case indexReceived && pendingIndex == nil:
 			return indexFailed
 		}
 		return indexBuilding
 	}
+	consumeSampled := func(m sampledMsg) {
+		side := string("AB"[m.side&1])
+		if m.err != nil {
+			timing.sampledFailed[m.side] = true
+			fmt.Printf("timing-check warning: %s: %v\n", side, m.err)
+		} else {
+			g := m.s.Grid
+			timing.sampled[m.side] = m.s
+			if !indexInstalled {
+				native[m.side], nativeConstant[m.side] = g.Rate, g.Constant
+				cs[m.side].grid, cs[m.side].hasGrid = g, true
+				cs[m.side].src.HDR = cs[m.side].src.HDR || m.s.HDR
+			}
+			how := "sampled"
+			if m.s.Cached {
+				how = "cached"
+			}
+			fmt.Printf("timing-check %s side=%s rate=%.6f advertised=%.6f constant=%t origin=%.6f drift_ms=%.3f windows=%d elapsed_ms=%.0f\n", how, side, g.Rate, m.s.Advertised, g.Constant, g.Origin, g.Drift*1000, g.Windows, m.s.Elapsed.Seconds()*1000)
+			for _, f := range g.Findings(m.s.Advertised) {
+				fmt.Printf("timing-check %s: %s\n", side, f.Text)
+			}
+			if o.FrameAlignment != nil && !gridFits(m.side, o.FrameAlignment.LocalFPS(m.side)) {
+				fmt.Printf("timing-check warning: %s declared rate %.5f does not fit the measured %.5f\n", side, o.FrameAlignment.LocalFPS(m.side), g.Rate)
+				notices.post(time.Now(), fitNotice(fmt.Sprintf("%s DECLARED RATE %.3f DOES NOT FIT MEASURED %.3f", side, o.FrameAlignment.LocalFPS(m.side), g.Rate), noticeMax))
+			}
+		}
+		if !timing.samplingDone() {
+			return
+		}
+		if timing.fullPhase == fullPending {
+			timing.fullPhase = fullRunning
+			timing.phaseStart = time.Now()
+		}
+		if timing.sampledBoth() && !indexInstalled {
+			notices.post(time.Now(), "RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED)")
+		}
+	}
 	consumeIndex := func(r indexed) {
 		indexReceived = true
 		if r.err != nil {
+			timing.fullPhase = fullFailed
 			fmt.Printf("packet-index warning: %v\n", r.err)
 			if o.FrameAlignment != nil && o.FrameAlignment.LocalFPS(0) != o.FrameAlignment.LocalFPS(1) {
 				// Keep playing on the declared-cadence mapping rather than ending a
@@ -1224,14 +1340,21 @@ func run(o Options, startupOnly bool) error {
 		found := false
 		for _, c := range choices {
 			var err error
-			if c.mode != syncTimestamp && !indexInstalled {
-				err = refuse(refuseNeedsIndex, 0, "anchored modes need the packet index (still indexing, or unavailable)")
+			if c.mode != syncTimestamp && !anchoredReady() {
+				err = refuse(refuseNeedsIndex, 0, "anchored modes need the rate check or the packet index (still running, or unavailable)")
 			} else {
 				plan, err = planSync(c.mode, c.override, native, nativeConstant, pair, func(a *timeline.FrameAlignment) error {
 					// Validate against the mapping the cores would have once committed.
 					src := sources()
 					for i := range src {
 						src[i].FPS = a.LocalFPS(i)
+						if cs[i].gridOnly {
+							src[i].Frames = nil // Mapped by the grid; the packet list is not one picture per step.
+						}
+						if len(src[i].Frames) == 0 && !gridFits(i, a.LocalFPS(i)) {
+							g, _ := timing.grid(i)
+							return fmt.Errorf("source %d rate %.5f does not fit its measured %.5f over the whole film", i, a.LocalFPS(i), g.Rate)
+						}
 					}
 					return a.Validate(src)
 				})
@@ -1266,6 +1389,14 @@ func run(o Options, startupOnly bool) error {
 			cs[1].offset = cs[0].offset + pair[0] - pair[1]
 		}
 		o.FrameAlignment, mode, override = plan.alignment, plan.mode, chosen.override
+		if plan.mode != syncTimestamp {
+			for i := range chosen.override {
+				if note := overrideNote(i, chosen.override[i], native[i]); note != "" {
+					fmt.Printf("sync note: %s rate set to %.6f, measured %.6f\n", string("AB"[i]), chosen.override[i], native[i])
+					notices.post(time.Now(), note)
+				}
+			}
+		}
 		for i := range cs {
 			cs[i].alignedFPS = plan.rates[i]
 		}
@@ -1279,6 +1410,52 @@ func run(o Options, startupOnly bool) error {
 		fmt.Printf("sync_mode=%s A=%.9f B=%.9f speed=%.9f\n", mode, pair[0], pair[1], syncSpeed(plan.alignment))
 		if !wasPaused {
 			return pause(false)
+		}
+		return nil
+	}
+	// pollTiming takes what the background timing work has produced: sampled
+	// rates, then the full scan, and acts on it. It runs from the main loop and
+	// from service, never inside a control (setSync is not re-entered).
+	pollTiming := func() error {
+		for drained := false; !drained; {
+			select {
+			case m := <-sampledCh:
+				consumeSampled(m)
+			default:
+				drained = true
+			}
+		}
+		select {
+		case r := <-index:
+			consumeIndex(r)
+		default:
+		}
+		installIndex()
+		if alignmentError != nil {
+			return alignmentError
+		}
+		if fallbackReason != "" {
+			// The full scan shows the anchored relation in force does not hold:
+			// say why and return to timestamp mode, which does not depend on a
+			// constant rate. The pair on screen becomes its offset.
+			reason := fallbackReason
+			fallbackReason = ""
+			fmt.Printf("full-scan warning: anchored sync does not fit the packets (%s); back to timestamp mode\n", reason)
+			if e := setSync([]syncChoice{{mode: syncTimestamp}}); e != nil {
+				fmt.Printf("control warning: %v\n", e)
+			}
+			notices.post(time.Now(), fitNotice("FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC", noticeMax))
+		}
+		playingFlag.Store(!paused)
+		// The yielding state is read on every poll; each failure kind is reported
+		// once. A priority failure must not hide a later suspension failure.
+		lines, unthrottled, became := throttle.poll(&scanThrottle)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		timing.unthrottled = unthrottled
+		if became {
+			notices.post(time.Now(), "FULL SCAN NOT YIELDING TO PLAYBACK - COULD NOT PAUSE IT")
 		}
 		return nil
 	}
@@ -1604,6 +1781,11 @@ func run(o Options, startupOnly bool) error {
 		if e := pump(); e != nil {
 			return e
 		}
+		if !controlling {
+			if e := pollTiming(); e != nil {
+				return e
+			}
+		}
 		if !paused && !controlling && cs[0].eof {
 			if e := pause(true); e != nil {
 				return e
@@ -1767,12 +1949,18 @@ func run(o Options, startupOnly bool) error {
 			} else if !valid {
 				status += " NO MATCH"
 			}
-			status += statusNote + "\n" + syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
+			readout := syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
+			if tag := timing.verified(); mode != syncTimestamp && tag != "" && !o.Measure {
+				readout += " (" + tag + ")"
+			}
+			status += statusNote + "\n" + readout
 			if !o.Measure {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
 				// scoring was built on.
-				status += "\n" + noticeLine(notices.active(time.Now()), indexLine(indexPhaseNow(), int(indexSide.Load()), time.Since(indexStart)))
+				now := time.Now()
+				timing.fullSide = int(indexSide.Load())
+				status += "\n" + noticeLine(notices.active(now), rotate(timing.lines(now), now))
 			}
 			if status != lastStatus {
 				text := C.CString(status)
@@ -2113,14 +2301,8 @@ func run(o Options, startupOnly bool) error {
 			fmt.Printf("control warning: %v\n", e)
 			notices.post(time.Now(), controlNotice(e))
 		}
-		select {
-		case r := <-index:
-			consumeIndex(r)
-		default:
-		}
-		installIndex()
-		if alignmentError != nil {
-			return alignmentError
+		if e := pollTiming(); e != nil {
+			return e
 		}
 		if o.FullscreenStress && int(time.Since(start).Seconds()/3) > fullscreenCount {
 			fullscreenCount++
@@ -2187,9 +2369,16 @@ func run(o Options, startupOnly bool) error {
 				s += " | B: no matching frame"
 			}
 			if !indexInstalled {
-				if indexReceived && pendingIndex == nil {
+				switch {
+				case timing.sampledBoth() && timing.fullPhase == fullOff:
+					s += " | rates sampled, no full scan — approximate frame mapping"
+				case timing.sampledBoth() && timing.fullPhase == fullFailed:
+					s += " | packet index unavailable, rates sampled — approximate frame mapping"
+				case timing.sampledBoth():
+					s += " | rates sampled, full scan running — approximate frame mapping"
+				case indexReceived && pendingIndex == nil:
 					s += " | packet index unavailable — approximate frame mapping"
-				} else {
+				default:
 					s += " | indexing — approximate frame mapping"
 				}
 			}

@@ -224,7 +224,7 @@ func TestMigrationFromOldSchema(t *testing.T) {
 	// raise min_writer, as a real schema change that old writers must not touch.
 	var applied atomic.Int64
 	migs := append(append([]migration{}, migrations...), migration{
-		version: 2, minReader: 1, minWriter: 2,
+		version: latest() + 1, minReader: 1, minWriter: newerThanUs(2),
 		apply: func(ctx context.Context, tx *sql.Tx) error {
 			applied.Add(1)
 			_, err := tx.ExecContext(ctx, `ALTER TABLE probe ADD COLUMN note TEXT NOT NULL DEFAULT 'migrated'`)
@@ -267,7 +267,7 @@ func TestMigrationFromOldSchema(t *testing.T) {
 		t.Fatalf("fingerprint rows: %d", n)
 	}
 	m := metaValues(t, c.db)
-	if m["schema_version"] != 2 || m["min_reader"] != 1 || m["min_writer"] != 2 || m["write_seq"] != 8 {
+	if m["schema_version"] != latest()+1 || m["min_reader"] != 1 || m["min_writer"] != latest()+1 || m["write_seq"] != 8 {
 		t.Fatalf("meta after migration: %v", m)
 	}
 	if c.ReadOnly() {
@@ -300,7 +300,7 @@ func TestMigrationFailureRollsBackWhole(t *testing.T) {
 	}
 	old.Close()
 	migs := append(append([]migration{}, migrations...), migration{
-		version: 2, minReader: 1, minWriter: 1,
+		version: latest() + 1, minReader: 1, minWriter: 1,
 		apply: func(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `ALTER TABLE probe ADD COLUMN half TEXT`); err != nil {
 				return err
@@ -511,7 +511,7 @@ func TestTwoProcessesWriteOneDatabase(t *testing.T) {
 	}
 	m := metaValues(t, c.db)
 	// Every committed write (2 per iteration) and the migration bumped write_seq.
-	if m["write_seq"] != procs*150*2+1 || m["schema_version"] != 1 {
+	if m["write_seq"] != procs*150*2+1 || m["schema_version"] != latest() {
 		t.Fatalf("meta: %v", m)
 	}
 }
@@ -661,7 +661,7 @@ func TestWriteRechecksSchemaAfterAnotherInstanceMigrates(t *testing.T) {
 			}
 			defer old.Close()
 			migs := append(append([]migration{}, migrations...), migration{
-				version: 2, minReader: 1, minWriter: minWriter,
+				version: latest() + 1, minReader: 1, minWriter: newerThanUs(minWriter),
 				apply: func(ctx context.Context, tx *sql.Tx) error {
 					_, err := tx.ExecContext(ctx, `ALTER TABLE probe ADD COLUMN note TEXT NOT NULL DEFAULT ''`)
 					return err

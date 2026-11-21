@@ -8,11 +8,6 @@ import "math"
 // offers them for a manual rate override.
 var StandardRates = []float64{24000. / 1001, 24, 25, 30000. / 1001, 30, 50, 60000. / 1001, 60}
 
-// gridTolerance is the largest deviation of a packet start from a constant-rate
-// grid that still counts as that rate: millisecond mux quantization, as in
-// FrameAlignment.Validate.
-const gridTolerance = .0011
-
 // gridDeviation is the largest distance between a packet start and the grid
 // origin + n/fps over the whole timeline.
 func gridDeviation(t Timeline, fps float64) float64 {
@@ -25,8 +20,10 @@ func gridDeviation(t Timeline, fps float64) float64 {
 }
 
 // DetectRate reads a source's picture rate from its packet timeline. A standard
-// rate wins when every packet start sits on its grid; otherwise the mean rate is
-// reported, and constant is true only when that mean also fits the whole grid.
+// rate wins when every packet start sits within a quarter picture (Tolerance) of
+// its grid, which covers millisecond mux rounding and a few milliseconds of
+// drift over a film; otherwise the mean rate is reported, and constant is true
+// only when that mean also fits the whole grid.
 // A variable-rate or edited timeline returns constant=false: it cannot be
 // anchored by a single declared cadence. A single picture has no rate (0, false).
 func DetectRate(t Timeline) (fps float64, constant bool) {
@@ -39,7 +36,7 @@ func DetectRate(t Timeline) (fps float64, constant bool) {
 			best, bestDeviation = r, d
 		}
 	}
-	if bestDeviation <= gridTolerance {
+	if bestDeviation <= Tolerance(best) {
 		return best, true
 	}
 	span := t[len(t)-1].Start - t[0].Start
@@ -47,7 +44,7 @@ func DetectRate(t Timeline) (fps float64, constant bool) {
 		return 0, false
 	}
 	mean := float64(len(t)-1) / span
-	return mean, gridDeviation(t, mean) <= gridTolerance
+	return mean, gridDeviation(t, mean) <= Tolerance(mean)
 }
 
 // SnapRate maps a measured rate (for example mpv's container-fps) onto a standard

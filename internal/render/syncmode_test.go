@@ -169,3 +169,16 @@ func TestStripReadoutsUseGlyphSet(t *testing.T) {
 		}
 	}
 }
+
+func TestOverrideNote(t *testing.T) {
+	if got := overrideNote(1, 24, 24000./1001); got != "B SET TO 24 - MEASURED 23.976" {
+		t.Fatal(got)
+	}
+	if got := overrideNote(0, 24000./1001, 23.97599); got != "" {
+		t.Fatalf("within the warning threshold: %q", got)
+	}
+	if overrideNote(0, 0, 24) != "" || overrideNote(0, 24, 0) != "" {
+		t.Fatal("unknown rates say nothing")
+	}
+	drawable(t, overrideNote(1, 25, 23.986))
+}

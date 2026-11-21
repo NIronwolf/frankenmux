@@ -41,6 +41,18 @@ than expected replaces it for 5 seconds.
 
 | Message | What it means |
 | --- | --- |
+| CHECKING RATES 3 S - ANCHORED SYNC NEEDS IT | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. Anchored sync (M, R) becomes available when it ends. |
+| RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED) | The quick check finished. Anchored sync works from the measured rates; the full scan is still running to verify them. |
+| FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL DONE | The background full read of file B's picture list has run for 42 seconds. It runs at low priority and slows down while the pair plays. |
+| FULL SCAN DONE - ANCHORED SYNC VERIFIED | The full scan agreed with the measured rates. |
+| FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC | The full scan showed that the anchored relation does not hold (the pictures are not on one steady rate). The window returned to timestamp sync with the pair on screen as the offset; the console says why. |
+| RATES SAMPLED - NO FULL SCAN WILL RUN / FULL SCAN FAILED - RATES STAY UNVERIFIED | The full scan was switched off (`--no-full-scan`) or failed. The measured rates are used as they are. |
+| A LABEL 23.81 IS 23.976 | File A says it runs at 23.81 pictures a second but its timestamps run at 23.976. The measured rate is used. |
+| A ODD RATE 23.986 (LABEL 23.81) | File A runs at a steady rate that is not a standard one, so it drifts against a standard copy over the running time. The measured rate is used. |
+| B DROPPED PICTURES: 20 - FIRST AT 240 S | Whole pictures are missing from file B (about 20, the first at 240 seconds). Counting pictures from an anchor slips by one at each. |
+| A TIMING VARIABLE OR SPLICED | File A's pictures are not on one steady rate (a variable-rate or spliced file). Anchored sync is off for it unless you give a rate with R. |
+| DRIFT 11.5 MS OVER FILM VS 23.976 | (Console only.) A steady rate a hair off the standard one; the drift is under a quarter picture, so the file is usable. |
+| (UNVERIFIED), (SAMPLED) on the sync line | The anchored mode runs on measured rates the full scan has not confirmed yet (UNVERIFIED), or will not confirm (SAMPLED). |
 | INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT | The picture list of file A (or B) has been read for 12 seconds so far. Anchored sync modes (M, R) cannot start until it is done. There is no percentage: the reader does not report one. |
 | INDEX UNAVAILABLE - ANCHORED SYNC OFF | Reading the picture list failed. Anchored modes stay unavailable. |
 | PACKET INDEX READY - ANCHORED SYNC AVAILABLE | The picture list finished loading. |
