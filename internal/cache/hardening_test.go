@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,7 +438,18 @@ func (h *readHook) Read(p []byte) (int, error) {
 	return h.fpFile.Read(p)
 }
 
+// skipIfOpenFileLocked skips tests that replace a file by renaming over it while
+// it is open. Windows refuses that rename (Go opens files without
+// FILE_SHARE_DELETE), so the race these tests inject cannot happen that way there.
+func skipIfOpenFileLocked(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses renaming over an open file, so this replacement race cannot occur there")
+	}
+}
+
 func TestFingerprintRejectsFileReplacedMidRead(t *testing.T) {
+	skipIfOpenFileLocked(t)
 	for _, algo := range []string{AlgoPartial, AlgoFull} {
 		p := randomFile(t, 1<<20)
 		st, err := os.Stat(p)
@@ -464,6 +476,7 @@ func TestFingerprintRejectsFileReplacedMidRead(t *testing.T) {
 // The pathname is swapped before the open and put back before the end: the
 // bytes came from the other file, and the old pathname-stat checks passed.
 func TestFingerprintRejectsPathSwappedAroundOpen(t *testing.T) {
+	skipIfOpenFileLocked(t)
 	for _, algo := range []string{AlgoPartial, AlgoFull} {
 		p := randomFile(t, 1<<20)
 		orig := mustRead(t, p)
@@ -498,6 +511,7 @@ func TestFingerprintFromHandleMatchesUntouchedFile(t *testing.T) {
 
 // A changed file records nothing in the cache.
 func TestCacheFingerprintRecordsNothingForChangedFile(t *testing.T) {
+	skipIfOpenFileLocked(t)
 	p := randomFile(t, 1<<20)
 	st, _ := os.Stat(p)
 	other := make([]byte, st.Size())
