@@ -26,10 +26,19 @@ import (
 // FRANKENMUX_GUI_VISIBLE=1 forces every window visible (watching a run, or ruling
 // the hidden path out when debugging); =0 forces every window hidden (measuring
 // what hiding changes). Unset, each test uses its own documented choice.
+//
+// FRANKENMUX_GUI_VSYNC=on|off|auto|adaptive sets the swap interval of the windows
+// of the tests that go through guiVSync (the scoped-alignment tests and the anchor
+// exercises). Unset, they use the program's default (auto). Windows runs at
+// interval 1 where this Linux machine's auto is interval 0, so "on" reproduces it.
 const (
 	guiSyncEnv    = "FRANKENMUX_GUI_SYNC"
 	guiVisibleEnv = "FRANKENMUX_GUI_VISIBLE"
+	guiVSyncEnv   = "FRANKENMUX_GUI_VSYNC"
 )
+
+// guiVSync is the swap-interval setting the test environment asks for ("" is the default).
+func guiVSync() string { return os.Getenv(guiVSyncEnv) }
 
 // syncSmokeModes is the smoke tier of TestComposedSync. Order matters in every
 // tier: one process runs all modes, so a crash ends the run. The two visible

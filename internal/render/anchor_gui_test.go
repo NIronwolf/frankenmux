@@ -125,6 +125,7 @@ func runAnchorExercise(t *testing.T, o Options, exercise func(anchorRig) error) 
 	// Measure enables key injection and readbacks, and waits for the packet index,
 	// which the rate detection needs.
 	o.Measure, o.Visible = true, guiVisible(false)
+	o.VSync = guiVSync()
 	o.Width, o.Height, o.CanvasWidth, o.CanvasHeight = 1280, 720, 640, 360
 	if err := Run(o); err != nil {
 		t.Fatal(err)

@@ -34,10 +34,11 @@ func (m syncMode) String() string {
 }
 
 // alignmentMode is the mode a given alignment represents. Equal declared rates are
-// the same-cadence form however they were entered.
+// the same-cadence form however they were entered. A scoped timestamp offset is
+// the timestamp relation limited to a Range.
 func alignmentMode(a *timeline.FrameAlignment) syncMode {
 	switch {
-	case a == nil:
+	case a == nil || a.Kind == timeline.TimestampOffset:
 		return syncTimestamp
 	case a.FPS != 0 || sameRate(a.Cadences[0], a.Cadences[1]):
 		return syncAnchoredSame
@@ -183,12 +184,21 @@ func syncReadout(mode syncMode, a *timeline.FrameAlignment, offset float64, over
 		fmt.Fprintf(&b, "SYNC ANCHORED UNEQUAL CADENCE A %.3f B %.3f FPS", a.LocalFPS(0), a.LocalFPS(1))
 	default:
 		b.WriteString("SYNC TIMESTAMP")
+		if a != nil {
+			offset = a.Anchors[0] - a.Anchors[1] // A timestamp offset lives in the anchors.
+		}
 		if math.Abs(offset) > 5e-4 {
 			fmt.Fprintf(&b, " B OFFSET %.3f", offset)
+		}
+		if a != nil && a.Scoped() {
+			fmt.Fprintf(&b, " RANGE A %s", rangeText(a.Range))
 		}
 		return b.String()
 	}
 	fmt.Fprintf(&b, " ANCHORS A %.3f B %.3f", a.Anchors[0], a.Anchors[1])
+	if a.Scoped() {
+		fmt.Fprintf(&b, " RANGE A %s", rangeText(a.Range))
+	}
 	switch {
 	case override[0] > 0 && override[1] > 0:
 		b.WriteString(" (OVERRIDE A B)")
@@ -204,12 +214,23 @@ func syncReadout(mode syncMode, a *timeline.FrameAlignment, offset float64, over
 func syncTitle(mode syncMode, a *timeline.FrameAlignment, offset float64) string {
 	switch mode {
 	case syncAnchoredSame, syncAnchoredUnequal:
-		return fmt.Sprintf("sync %s A %.3f fps B %.3f fps B speed %.5gx anchors A %.3f B %.3f", mode, a.LocalFPS(0), a.LocalFPS(1), a.Speed(), a.Anchors[0], a.Anchors[1])
+		text := fmt.Sprintf("sync %s A %.3f fps B %.3f fps B speed %.5gx anchors A %.3f B %.3f", mode, a.LocalFPS(0), a.LocalFPS(1), a.Speed(), a.Anchors[0], a.Anchors[1])
+		if a.Scoped() {
+			text += " range A " + rangeText(a.Range)
+		}
+		return text
 	}
+	if a != nil {
+		offset = a.Anchors[0] - a.Anchors[1]
+	}
+	text := "sync timestamp"
 	if math.Abs(offset) > 5e-4 {
-		return fmt.Sprintf("sync timestamp B offset %.3f", offset)
+		text = fmt.Sprintf("sync timestamp B offset %.3f", offset)
 	}
-	return "sync timestamp"
+	if a != nil && a.Scoped() {
+		text += " range A " + rangeText(a.Range)
+	}
+	return text
 }
 
 // overrideNote is the on-screen note when a manual rate differs from the file's

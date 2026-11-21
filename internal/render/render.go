@@ -576,6 +576,7 @@ func run(o Options, startupOnly bool) error {
 	paused := true
 	aligning := false
 	followerHeld := false
+	var reentry followerReentry // Release of a held follower, once its seek has landed.
 	var holdGeneration C.ulong
 	holdSide := -1
 	holdSeen := false
@@ -822,6 +823,37 @@ func run(o Options, startupOnly bool) error {
 		onMain(func() { C.fullscreen() })
 	}
 	sources := func() [2]timeline.Source { return [2]timeline.Source{cs[0].mapping(), cs[1].mapping()} }
+	// A scoped alignment (ADR 0004) maps only the A positions inside its Range.
+	// outsideRange is the one test every consumer below applies, so none decides
+	// coverage by itself. alignedSources carries a timestamp offset's shift for the
+	// content-time budget, which reads the shift from the sources' offsets.
+	outsideRange := func(ref float64) bool {
+		return o.FrameAlignment != nil && o.FrameAlignment.OutsideRange(sources(), ref)
+	}
+	scopeRange := func() timeline.Range {
+		if o.FrameAlignment != nil {
+			return o.FrameAlignment.Range
+		}
+		return timeline.Range{}
+	}
+	alignedSources := func() [2]timeline.Source {
+		if o.FrameAlignment != nil {
+			return o.FrameAlignment.Mapped(sources())
+		}
+		return sources()
+	}
+	// timestampMapped: B follows A by timestamp (the plain policy, or a scoped
+	// timestamp offset), so a mixed-rate pair is gated by the content-time budget.
+	timestampMapped := func() bool {
+		return o.FrameAlignment == nil || o.FrameAlignment.Kind == timeline.TimestampOffset
+	}
+	// mapShift is B's local time minus A's for the timestamp relations.
+	mapShift := func() float64 {
+		if o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.TimestampOffset {
+			return o.FrameAlignment.Anchors[1] - o.FrameAlignment.Anchors[0]
+		}
+		return cs[0].offset - cs[1].offset
+	}
 	pairTarget := func(ref float64) (float64, bool) {
 		if o.FrameAlignment != nil {
 			return o.FrameAlignment.Target(sources(), ref)
@@ -863,7 +895,7 @@ func run(o Options, startupOnly bool) error {
 	// (timeline.BudgetGate). Every other pair, and every paused or controlled
 	// landing, keeps the strict rule of pairMatches. See internal/sync/budget.go.
 	budgetGate := func() bool {
-		return o.FrameAlignment == nil && len(cs[0].src.Timeline) > 0 && len(cs[1].src.Timeline) > 0 && timeline.MixedRates(native[0], native[1])
+		return timestampMapped() && len(cs[0].src.Timeline) > 0 && len(cs[1].src.Timeline) > 0 && timeline.MixedRates(native[0], native[1])
 	}
 	if o.FrameAlignment != nil {
 		if e := o.FrameAlignment.Validate(sources()); e != nil {
@@ -876,7 +908,14 @@ func run(o Options, startupOnly bool) error {
 		if e := cs[1].set("speed", fmt.Sprint(o.FrameAlignment.Speed()), false); e != nil {
 			return e
 		}
-		fmt.Println("explicit anchored ordered-picture alignment enabled; content correspondence asserted by caller")
+		switch {
+		case o.FrameAlignment.Kind == timeline.TimestampOffset:
+			fmt.Printf("explicit timestamp-offset alignment enabled, range %s; content correspondence asserted by caller\n", rangeText(o.FrameAlignment.Range))
+		case o.FrameAlignment.Scoped():
+			fmt.Printf("explicit anchored ordered-picture alignment enabled, range %s; content correspondence asserted by caller\n", rangeText(o.FrameAlignment.Range))
+		default:
+			fmt.Println("explicit anchored ordered-picture alignment enabled; content correspondence asserted by caller")
+		}
 	}
 	// Optional packet metadata never gates ordinary controls.
 	indexReceived := false
@@ -1084,11 +1123,18 @@ func run(o Options, startupOnly bool) error {
 	adoptPair := func() error {
 		actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
 		if o.FrameAlignment != nil {
-			previous := o.FrameAlignment.Anchors
+			// A manual anchor is an unscoped alignment (ADR 0004): it carries the
+			// whole file, so it replaces a scoped alignment's Range.
+			previous := *o.FrameAlignment
 			o.FrameAlignment.Anchors = actual
+			o.FrameAlignment.Range = timeline.Range{}
 			if e := o.FrameAlignment.Validate(sources()); e != nil {
-				o.FrameAlignment.Anchors = previous
+				*o.FrameAlignment = previous
 				return e
+			}
+			if previous.Scoped() {
+				fmt.Printf("sync_anchor note: manual anchor replaced the aligned range %s with the whole file\n", rangeText(previous.Range))
+				notices.post(time.Now(), "MANUAL ANCHOR - ALIGNED RANGE REPLACED BY WHOLE FILE")
 			}
 		} else {
 			cs[1].offset = cs[0].offset + actual[0] - actual[1]
@@ -1127,6 +1173,7 @@ func run(o Options, startupOnly bool) error {
 		defer func() { controlling = wasControlling }()
 		repair = timeline.Repair{}
 		pairHealth.Reset()
+		reentry.reset()
 		if holdDeferral && v {
 			// Publish "no deferred waits" to the render owner before mpv is
 			// paused, not with the first settle pump afterwards.
@@ -1157,8 +1204,19 @@ func run(o Options, startupOnly bool) error {
 			s = "yes"
 		}
 		wasPlaying := stopped
+		// Resuming with A outside a scoped alignment's Range must not release B into
+		// the outside state: B stays paused on its held picture and service() lets
+		// it go when A enters the Range. Only a scoped alignment changes this.
+		holdFollower := false
+		if !v && o.FrameAlignment != nil && o.FrameAlignment.Scoped() {
+			holdFollower = outsideRange(cs[0].framePTS())
+			followerHeld = holdFollower
+		}
 		for i := range cs {
 			wasPlaying = wasPlaying || cs[i].playing
+			if i == 1 && holdFollower {
+				continue
+			}
 			if e := cs[i].set("pause", s, false); e != nil {
 				return e
 			}
@@ -1539,7 +1597,18 @@ func run(o Options, startupOnly bool) error {
 			invalid++
 			return
 		}
-		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + cs[0].offset - cs[1].offset)
+		// A reference picture outside a scoped alignment's Range has no mapping. Even
+		// when B has a picture for it, the sample is only "no matching frame": never
+		// scored as a match or a mismatch, never in the budget, and it neither starts
+		// nor ends a mismatch episode. Invalid IDs (above) and a reference that did
+		// not land where the control asked (wantRef) are still reported on their own.
+		if outsideRange(truth[0].Timeline[refID].Start) {
+			controlFailed := wantRef >= 0 && cs[0].id != wantRef
+			m, n := outsideCounters(controlFailed)
+			mismatch, missing = mismatch+m, missing+n
+			return
+		}
+		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + mapShift())
 		if o.IdentityCorrespondence {
 			// Encoded IDs survive transcode and trim; no timestamp rule participates.
 			n = cs[0].id - o.IdentityOrigins[1]
@@ -1556,10 +1625,10 @@ func run(o Options, startupOnly bool) error {
 		if followerID != n {
 			strictMismatch++
 		}
-		if !o.IdentityCorrespondence && o.FrameAlignment == nil && followerID >= 0 && followerID < len(truth[1].Timeline) {
+		if !o.IdentityCorrespondence && timestampMapped() && followerID >= 0 && followerID < len(truth[1].Timeline) {
 			// Reference interval in B's local time, as the strict rule maps it.
 			r := truth[0].Timeline[refID]
-			shift := cs[0].offset - cs[1].offset
+			shift := mapShift()
 			// How long this reference picture has been on screen: dated from the
 			// sample that first saw it, so the picture already showing when
 			// playback began is undated.
@@ -1648,6 +1717,9 @@ func run(o Options, startupOnly bool) error {
 		maxMismatchDuration = 0
 		fmt.Printf("phase=%s samples=%d invalid_ID=%d identity_mismatch=%d max_clock_offset_ms=%.3f max_interval_gap_ms=%.3f positive_gap_samples=%d last_mismatch_s=%.3f\n", phase, samples, invalid, mismatch, clock*1000, gap*1000, positiveGap, lastMismatch)
 		fmt.Printf("phase=%s no_matching_frame_samples=%d\n", phase, missing)
+		if measureReportHook != nil {
+			measureReportHook(phase, measureCounts{Samples: samples, Invalid: invalid, Mismatch: mismatch, NoMatch: missing, Budget: budget.Samples})
+		}
 		if budget.Samples > 0 {
 			verdict := "n/a_strict_rule"
 			if budgetScoring {
@@ -1777,6 +1849,7 @@ func run(o Options, startupOnly bool) error {
 	warned := false
 	frontPTS := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
 	repairRestart, repairSerial := [2]int{-1, -1}, [2]int{-1, -1}
+	var holdReseek float64 // When the hold was last re-targeted, in loop seconds.
 	service := func() error {
 		if e := pump(); e != nil {
 			return e
@@ -1809,7 +1882,8 @@ func run(o Options, startupOnly bool) error {
 				// committed one, which the gate may keep older than the candidate) and
 				// the reference's presented time; the candidate pair still has to
 				// overlap in content time.
-				matched, valid = pairHealth.Observe(now, cs[0].mapping(), cs[1].mapping(), [2]float64{a, b}, frontPTS)
+				mapped := alignedSources()
+				matched, valid = pairHealth.ObserveIn(scopeRange(), now, mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
 				healthTrace.Add(timeline.TraceRow{Now: now, Sample: pairHealth.Last(), Candidate: [2]float64{a, b}, Committed: frontPTS})
 			} else {
 				pairHealth.Reset()
@@ -1819,7 +1893,9 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			cs[1].noMatch = !valid
-			if !valid && timeline.Finite(a) && !followerHeld {
+			// The hold is not taken while a repair runs: it already holds both clocks
+			// and seeks B to this same target, and its release keeps the hold.
+			if !valid && timeline.Finite(a) && !followerHeld && !repair.Active() {
 				target, _ := pairTarget(a)
 				if e := cs[1].set("pause", "yes", false); e != nil {
 					return e
@@ -1828,17 +1904,61 @@ func run(o Options, startupOnly bool) error {
 					return e
 				}
 				followerHeld = true
-			} else if valid && followerHeld {
-				target, _ := pairTarget(a)
-				if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
-					return e
+			} else if followerHeld {
+				// B is released only after its seek to the mapped picture has landed,
+				// and A is looked at again then: the seek is asynchronous, and A has
+				// kept playing meanwhile (ADR 0004 point 6). If A has left the Range
+				// again by then, B is not released into the outside state; it is
+				// sent back to the held picture instead.
+				in := reentryInput{
+					valid:  valid,
+					repair: repair.Active(),
+					busy:   cs[1].commandPending || cs[1].seeking || (reentryStall != nil && reentryStall()),
+					frame:  cs[1].completionPending,
 				}
-				if e := cs[1].set("pause", "no", false); e != nil {
-					return e
+				switch reentry.step(now, in) {
+				case reentryStalled:
+					fmt.Printf("follower warning: re-entry seek still outstanding after %.0f s; holding the follower\n", 2*reentryLimit)
+					notices.post(time.Now(), "FOLLOWER SEEK STALLED - HOLDING B")
+				case reentrySeek:
+					target, _ := pairTarget(a)
+					if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
+						return e
+					}
+				case reentryRelease:
+					if e := cs[1].set("pause", "no", false); e != nil {
+						return e
+					}
+					followerHeld = false
+				case reentryRehold:
+					if timeline.Finite(a) {
+						target, _ := pairTarget(a)
+						if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
+							return e
+						}
+					}
 				}
-				followerHeld = false
+				// A held follower with A outside a scoped Range stays on the hold of the
+				// nearest endpoint (ADR 0004 point 6). The re-entry above only moves it
+				// when a service tick saw A inside the Range. A can cross the whole Range
+				// between two ticks (a short Range, a slow or stalled loop, a seek past
+				// it), and then nothing else would move B from the hold of the endpoint
+				// it was parked on. Not while a re-entry or a repair owns the follower,
+				// and only once B's last command has landed and its picture is known.
+				if !valid && !reentry.active && !repair.Active() && timeline.Finite(a) && outsideRange(a) &&
+					!cs[1].commandPending && !cs[1].seeking && !cs[1].completionPending && now-holdReseek >= holdReseekGap {
+					if held, _ := o.FrameAlignment.HoldMatches(sources(), a, cs[1].framePTS()); !held {
+						target, _ := pairTarget(a)
+						if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
+							return e
+						}
+						holdReseek = now
+					}
+				}
 			}
-			switch repair.UpdateMatch(now, matched, valid, busy, settled, false) {
+			// A held follower is held on purpose, so the pair is not a mismatch for the
+			// repair to correct: the hold's re-entry owns it until it is released.
+			switch repair.UpdateMatch(now, matched, valid && !followerHeld, busy, settled, false) {
 			case timeline.RepairHold:
 				for i := range cs {
 					cs[i].p.unpaced = 1
@@ -1873,10 +1993,28 @@ func run(o Options, startupOnly bool) error {
 				}
 			case timeline.RepairRelease:
 				pairHealth.Reset()
+				// A repair that was already running when A left a scoped alignment's
+				// Range ends on its own schedule, but it must not clear the hold: B
+				// stays paused on its held picture until A is back inside.
+				// One owner for the follower's release: the repair gives the reference back
+				// but leaves B paused if it is held for any reason (parked, re-entry
+				// in flight, no mapping now). The re-entry releases it once landed.
+				_, stillValid := pairMatches(cs[0].framePTS(), cs[1].framePTS())
+				if budgetGate() {
+					mapped := alignedSources()
+					_, stillValid = timeline.BudgetMatchesIn(scopeRange(), mapped[0], mapped[1], cs[0].framePTS(), cs[1].framePTS())
+				}
+				keepHeld := keepHoldAtRepairRelease(followerHeld, reentry.active, stillValid)
+				if keepHeld {
+					followerHeld = true
+				}
 				for i := range cs {
 					cs[i].p.unpaced = 0
 					if settled {
 						cs[i].rebase(cs[i].pts())
+					}
+					if i == 1 && keepHeld {
+						continue
 					}
 					if e := cs[i].set("pause", "no", false); e != nil {
 						return e
@@ -1903,10 +2041,20 @@ func run(o Options, startupOnly bool) error {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
 			var matched, valid, useFrontB, useFrontA bool
-			if !paused && !controlling && !aligning && budgetGate() {
+			outside := outsideRange(a)
+			switch {
+			case outside:
+				// A is outside the alignment's Range: there is no mapping, so no pair
+				// to match. A moves on; B shows only the picture held for the nearest
+				// Range endpoint and keeps what is on screen until that is decoded,
+				// instead of committing whatever picture its decoder is on.
+				held, _ := o.FrameAlignment.HoldMatches(sources(), a, b)
+				useFrontB = !held
+			case !paused && !controlling && !aligning && budgetGate():
 				// useFrontA keeps the reference picture on screen, useFrontB the follower's.
-				matched, valid, useFrontA, useFrontB = timeline.BudgetGate(cs[0].mapping(), cs[1].mapping(), [2]float64{a, b}, frontPTS)
-			} else {
+				mapped := alignedSources()
+				matched, valid, useFrontA, useFrontB = timeline.BudgetGateIn(scopeRange(), mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
+			default:
 				matched, valid = pairMatches(a, b)
 				if !matched {
 					useFrontB, _ = pairMatches(a, frontPTS[1])
@@ -1947,7 +2095,7 @@ func run(o Options, startupOnly bool) error {
 			} else if pairWaiting {
 				status += " PAIR WAIT"
 			} else if !valid {
-				status += " NO MATCH"
+				status += noMatchStatus(outside)
 			}
 			readout := syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
 			if tag := timing.verified(); mode != syncTimestamp && tag != "" && !o.Measure {
@@ -1967,6 +2115,9 @@ func run(o Options, startupOnly bool) error {
 				C.status_readout(text)
 				C.free(unsafe.Pointer(text))
 				lastStatus = status
+				if statusHook != nil {
+					statusHook(status)
+				}
 			}
 			if o.Profile {
 				statusWall += time.Since(statusStart)
@@ -2164,9 +2315,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		// Resume a deliberately changed pair, then restore the fixture relation.
 		savedOffset := cs[1].offset
-		var savedAnchors [2]float64
+		var savedAlignment timeline.FrameAlignment
 		if o.FrameAlignment != nil {
-			savedAnchors = o.FrameAlignment.Anchors
+			savedAlignment = *o.FrameAlignment
 		}
 		if e := manual(1, false, true); e != nil {
 			return e
@@ -2243,7 +2394,7 @@ func run(o Options, startupOnly bool) error {
 		aligning = false // Restore the fixture oracle, not the deliberate EOF pair.
 		cs[1].offset = savedOffset
 		if o.FrameAlignment != nil {
-			o.FrameAlignment.Anchors = savedAnchors
+			*o.FrameAlignment = savedAlignment
 		}
 		if e := seek(2); e != nil {
 			return e
@@ -2279,7 +2430,7 @@ func run(o Options, startupOnly bool) error {
 	if o.Measure {
 		rateA, _ := timeline.DetectRate(truth[0].Timeline)
 		rateB, _ := timeline.DetectRate(truth[1].Timeline)
-		budgetScoring = timeline.MixedRates(rateA, rateB) && !o.IdentityCorrespondence && o.FrameAlignment == nil
+		budgetScoring = timeline.MixedRates(rateA, rateB) && !o.IdentityCorrespondence && timestampMapped()
 		seenRef, seenAt = -2, time.Time{}
 		fmt.Printf("budget_scoring=%t rate_A=%.6f rate_B=%.6f\n", budgetScoring, rateA, rateB)
 	}
@@ -2366,7 +2517,7 @@ func run(o Options, startupOnly bool) error {
 				s += " | waiting for matching pair"
 			}
 			if cs[1].noMatch {
-				s += " | B: no matching frame"
+				s += noMatchTitle(outsideRange(cs[0].framePTS()))
 			}
 			if !indexInstalled {
 				switch {

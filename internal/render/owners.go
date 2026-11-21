@@ -312,6 +312,19 @@ func composedIdentity(i C.int) (id C.int) {
 // and production dispatch. Nil in the executable.
 var controlExercise func(*[2]core, func(int, int) error, func() error, func()) error
 
+// measureReportHook receives each measurement phase's counters as report prints
+// them. Internal GUI regression seam; nil in the executable.
+var measureReportHook func(phase string, c measureCounts)
+
+// reentryStall, when it returns true, makes the follower's re-entry seek look
+// unfinished to the service loop, as a stalled decoder would. Internal GUI
+// regression seam; nil in the executable.
+var reentryStall func() bool
+
+// statusHook receives the status-strip text each time it changes, from the thread
+// that draws it. Internal GUI regression seam; nil in the executable.
+var statusHook func(status string)
+
 func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(a), C.int(m)) }) }
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }
 func takeKey() (int, int)   { return decodeInput(int(mainInt(func() C.int { return C.input() }))) }

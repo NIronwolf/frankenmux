@@ -121,7 +121,7 @@ func packetSource(b []byte) (source, error) {
 }
 
 type Options struct {
-	FrameAlignment                                  *timeline.FrameAlignment // Explicit content correspondence; nil preserves timestamp mapping.
+	FrameAlignment                                  *timeline.FrameAlignment // Explicit content correspondence; nil preserves timestamp mapping. A Range scopes it (ADR 0004).
 	IdentityCorrespondence                          bool                     // Measurement oracle: equal encoded content IDs, independent of PTS mapping.
 	HWDec                                           string                   // Empty/no: software baseline; auto: opt-in with mpv fallback.
 	Paths                                           [2]string

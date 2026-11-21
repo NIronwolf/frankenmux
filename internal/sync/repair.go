@@ -29,6 +29,15 @@ func (r *Repair) Update(now, reference, follower, interval float64, busy, settle
 	return r.UpdateMatch(now, matched, valid, busy, settled, userControl)
 }
 
+// Active reports whether a repair transaction is running (hold, seek or release
+// pending). A caller that holds the follower for another reason must leave a
+// running repair its own stages and limit.
+func (r *Repair) Active() bool { return r.stage != 0 }
+
+// UpdateMatch advances the repair. valid is false for every no-matching-frame
+// position, including A outside a scoped alignment's Range (ADR 0004): such a
+// position never starts a repair, never starts or extends a pending mismatch, and
+// consumes no attempt. A repair already running keeps its stages and its deadline.
 func (r *Repair) UpdateMatch(now float64, matched, valid, busy, settled, userControl bool) RepairAction {
 	if userControl {
 		*r = Repair{}

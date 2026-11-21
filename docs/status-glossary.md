@@ -33,6 +33,8 @@ The third reads like
 | ALIGNING (UNVALIDATED) | You stepped or sought one side on its own. The pair is deliberately out of step and the program is not checking that A and B show the same content. Space resumes comparison using the pair you chose; Enter adopts it as the anchor and stays paused. |
 | PAIR WAIT | The window is holding the last good picture pair while a seek, step or correction settles. |
 | NO MATCH | B has no picture matching A's position, for example when B is shorter. |
+| NO MATCH OUTSIDE ALIGNED RANGE | The alignment in force covers only part of A (a scoped alignment), and A is outside it. There is no mapping there, so B holds the mapped picture of the nearest end of that stretch, and the position is never counted as a match or a mismatch ([ADR 0004](decisions/0004-scoped-alignment-no-matching-frame.md)). |
+| RANGE A x-y | The stretch of A, in local seconds, that a scoped alignment covers. Shown after the anchors. Setting an anchor by hand replaces it with the whole file. |
 | PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED | The picture list could not be read and A and B have different frame rates, so the program keeps playing from the frame rates you declared on the command line without being able to check them. |
 
 The fourth line carries messages. While the picture list (the packet index) is
@@ -78,7 +80,7 @@ Example: `playing | A PTS 12.500 | B PTS 12.500 | decoder requested no A none/yu
 | cadence | The rate pictures are shown, for example 24 or 23.976 per second. Different cadence between A and B is why they drift unless one is retimed. |
 | SDR comparison only — brightness not trustworthy | At least one source is HDR (high dynamic range). The window shows standard dynamic range, so brightness and contrast of HDR sources are not to be trusted. |
 | waiting for matching pair | The window is waiting for A and B to show matching pictures after a seek or step. |
-| B: no matching frame | Same as NO MATCH above. |
+| B: no matching frame | Same as NO MATCH above. When A is outside a scoped alignment's range it adds `(outside aligned range)`. |
 | indexing — approximate frame mapping | The picture list is still being read in the background. Controls work, but INDEX is the CFR estimate until it finishes. |
 | packet index unavailable — approximate frame mapping | Reading the picture list failed. INDEX stays an estimate. |
 | playback cannot keep up — comparison not frame-accurate | Health warning. Two checks in a row, two seconds each, showed fewer than 80% of the expected pictures or two or more dropped. Treat sync results as unreliable until you pause or seek, which clears it. Also printed to the console as `playback_warning=...`. |

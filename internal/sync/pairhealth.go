@@ -117,7 +117,15 @@ func (h *PairHealth) Last() HealthSample { return h.sample }
 // the candidate reference is held past its picture too (decoding stalled as
 // well), nothing is measured (Held) and only the overlap check applies.
 func (h *PairHealth) Observe(now float64, ref, follower Source, candidate, committed [2]float64) (healthy, valid bool) {
-	matched, valid := BudgetMatches(ref, follower, candidate[0], candidate[1])
+	return h.ObserveIn(Range{}, now, ref, follower, candidate, committed)
+}
+
+// ObserveIn is Observe for an alignment scoped to r (ADR 0004). A candidate
+// reference picture outside r has no mapping: valid is false and the state is
+// reset, exactly as for missing coverage, so it is never unhealthy and never
+// starts or extends a repair. The zero Range is the whole file.
+func (h *PairHealth) ObserveIn(r Range, now float64, ref, follower Source, candidate, committed [2]float64) (healthy, valid bool) {
+	matched, valid := BudgetMatchesIn(r, ref, follower, candidate[0], candidate[1])
 	if !valid {
 		h.Reset()
 		return false, false
@@ -250,14 +258,25 @@ func (t *HealthTrace) Since(mark int) []TraceRow {
 // picture already on screen (keepFollower), when that pair is inside the budget;
 // with neither, nothing is committed and matched is false.
 func BudgetGate(ref, follower Source, candidate, front [2]float64) (matched, valid, keepRef, keepFollower bool) {
-	matched, valid = BudgetMatches(ref, follower, candidate[0], candidate[1])
+	return BudgetGateIn(Range{}, ref, follower, candidate, front)
+}
+
+// BudgetGateIn is BudgetGate for an alignment scoped to r (ADR 0004): a candidate
+// reference picture outside r is valid = false and commits nothing through this
+// gate, whatever the front pair is; the caller holds the follower instead. The
+// zero Range is the whole file.
+func BudgetGateIn(r Range, ref, follower Source, candidate, front [2]float64) (matched, valid, keepRef, keepFollower bool) {
+	matched, valid = BudgetMatchesIn(r, ref, follower, candidate[0], candidate[1])
 	if matched {
 		return matched, valid, false, false
 	}
-	if m, _ := BudgetMatches(ref, follower, candidate[0], front[1]); m {
+	if !valid && Finite(candidate[0]) && !r.Contains(ref.ObservedStart(candidate[0])) {
+		return false, false, false, false
+	}
+	if m, _ := BudgetMatchesIn(r, ref, follower, candidate[0], front[1]); m {
 		return true, valid, false, true
 	}
-	if m, _ := BudgetMatches(ref, follower, front[0], candidate[1]); m {
+	if m, _ := BudgetMatchesIn(r, ref, follower, front[0], candidate[1]); m {
 		return true, valid, true, false
 	}
 	return false, valid, false, false

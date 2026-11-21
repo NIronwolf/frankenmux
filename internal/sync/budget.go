@@ -248,16 +248,28 @@ func MixedRates(a, b float64) bool {
 // either missing it falls back to the strict rule, which never admits a
 // picture the budget would refuse.
 func BudgetMatches(ref, follower Source, refPTS, shownPTS float64) (matched, valid bool) {
+	return BudgetMatchesIn(Range{}, ref, follower, refPTS, shownPTS)
+}
+
+// BudgetMatchesIn is BudgetMatches for an alignment scoped to r (ADR 0004): a
+// reference picture outside r has no mapping, so it is valid = false like missing
+// coverage, never a match, and out of the budget on both sides. The zero Range
+// is the whole file. The follower's Offset must already carry the alignment's
+// shift (FrameAlignment.Mapped).
+func BudgetMatchesIn(r Range, ref, follower Source, refPTS, shownPTS float64) (matched, valid bool) {
+	if Finite(refPTS) && !r.Contains(ref.ObservedStart(refPTS)) {
+		return false, false
+	}
 	strict := func() (bool, bool) { return follower.Matches(refPTS+ref.Offset, shownPTS) }
 	if len(ref.Frames) == 0 || len(follower.Frames) == 0 || !Finite(refPTS) || !Finite(shownPTS) {
 		return strict()
 	}
-	r, found := ref.Frames.At(ref.ObservedStart(refPTS))
+	rf, found := ref.Frames.At(ref.ObservedStart(refPTS))
 	if !found {
 		return strict()
 	}
 	shift := ref.Offset - follower.Offset // Reference interval in the follower's local time.
-	lo, hi, covered := follower.Frames.AdmissibleRange(Frame{Start: ref.Frames[r].Start + shift, End: ref.Frames[r].End + shift})
+	lo, hi, covered := follower.Frames.AdmissibleRange(Frame{Start: ref.Frames[rf].Start + shift, End: ref.Frames[rf].End + shift})
 	if !covered {
 		return false, false
 	}

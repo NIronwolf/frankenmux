@@ -46,7 +46,7 @@ screen can be used for that long. On the Windows laptop, ask first.
 
 ```
 FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestScopedAlignment' -v -count=1
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
@@ -58,7 +58,11 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   `TestFullScanSendsBadAnchoredRelationBack`, `TestFullScanKeepsGridMappingAcrossGap`;
   [picture timing](timing-check.md)). Those open the ordinary (visible) window, once each.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
-  `TestInitialLanding`, `TestPauseAtEOF` and the three sampled-timing tests. The two unanchored diagnostics
+  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests and the
+  scoped-alignment tests (`TestScopedAlignmentInApp`, `TestScopedAlignmentMeasured`,
+  `TestScopedAlignmentManualAnchorIsWholeFile`, `TestScopedAlignmentShortRange`, `TestScopedAlignmentStalledReentry`: playback and seeks across both edges of
+  a Range (also one shorter than the follower's re-entry seek), the hold, the status reason, and the no-match counters; hidden windows;
+  [ADR 0004](decisions/0004-scoped-alignment-no-matching-frame.md)). The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -67,6 +71,10 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   Run alone, a negative diagnostic fails the test, as before.
 - Fullscreen-stress modes (`identical`, `uhd`) run last in every tier. One process
   runs everything, so a crash (see below) would otherwise hide results after it.
+
+`FRANKENMUX_GUI_VSYNC=on|off|auto|adaptive` sets the swap interval of the anchor and
+scoped-alignment tests' windows (unset: the program's default). Windows runs at interval 1
+where Linux's auto is 0; `on` reproduces that.
 
 The other GUI tests keep their own switches and are not part of a tier:
 `FRANKENMUX_GUI_BUDGET=<pair>` (`TestMixedRateBudget`), `FRANKENMUX_GUI_DECODER=1`,
