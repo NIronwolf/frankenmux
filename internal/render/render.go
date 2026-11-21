@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -418,6 +419,12 @@ func run(o Options, startupOnly bool) error {
 		elapsed time.Duration
 	}
 	index := make(chan indexed, 1)
+	// What the status strip says about the index while it builds and after: the
+	// control notice on screen, the file being probed (read from the render
+	// goroutine, written by the indexer) and when probing began.
+	var notices noticeBoard
+	var indexSide atomic.Int32
+	var indexStart time.Time
 	buildIndex := func() {
 		t := time.Now()
 		var r indexed
@@ -426,6 +433,7 @@ func run(o Options, startupOnly bool) error {
 				r.sources[1] = r.sources[0]
 				break
 			}
+			indexSide.Store(int32(i))
 			r.sources[i], r.err = probe(ctx, o.Paths[i])
 			if r.err != nil {
 				break
@@ -620,6 +628,7 @@ func run(o Options, startupOnly bool) error {
 			if e := pause(false); e != nil {
 				// Same treatment as a failed Space resume: warn, do not quit.
 				fmt.Printf("control warning: %v\n", e)
+				notices.post(time.Now(), controlNotice(e))
 			}
 		}
 		return nil
@@ -756,6 +765,7 @@ func run(o Options, startupOnly bool) error {
 	for i := range cs {
 		cs[i].rebase(cs[i].pts())
 	}
+	indexStart = time.Now()
 	go buildIndex()
 	dumpOptions := func() {
 		for i := range cs {
@@ -863,6 +873,16 @@ func run(o Options, startupOnly bool) error {
 		pendingIndex = nil
 		indexInstalled = true
 		fmt.Println("packet-index installed")
+		notices.post(time.Now(), "PACKET INDEX READY - ANCHORED SYNC AVAILABLE")
+	}
+	indexPhaseNow := func() indexPhase {
+		switch {
+		case indexInstalled:
+			return indexReady
+		case indexReceived && pendingIndex == nil:
+			return indexFailed
+		}
+		return indexBuilding
 	}
 	consumeIndex := func(r indexed) {
 		indexReceived = true
@@ -1164,6 +1184,7 @@ func run(o Options, startupOnly bool) error {
 		n, err := strconv.Atoi(cs[0].get("chapters"))
 		if err != nil || n <= 0 {
 			fmt.Println("control warning: reference has no chapters")
+			notices.post(time.Now(), "NO CHAPTERS IN REFERENCE")
 			return nil
 		}
 		starts := make([]float64, 0, n)
@@ -1195,11 +1216,12 @@ func run(o Options, startupOnly bool) error {
 		var plan syncPlan
 		var chosen syncChoice
 		var skipped []string
+		var skips []syncSkip
 		found := false
 		for _, c := range choices {
 			var err error
 			if c.mode != syncTimestamp && !indexInstalled {
-				err = fmt.Errorf("anchored modes need the packet index (still indexing, or unavailable)")
+				err = refuse(refuseNeedsIndex, 0, "anchored modes need the packet index (still indexing, or unavailable)")
 			} else {
 				plan, err = planSync(c.mode, c.override, native, nativeConstant, pair, func(a *timeline.FrameAlignment) error {
 					// Validate against the mapping the cores would have once committed.
@@ -1215,6 +1237,7 @@ func run(o Options, startupOnly bool) error {
 				break
 			}
 			skipped = append(skipped, fmt.Sprintf("%s (A %s, B %s): %v", c.mode, rateLabel(c.override[0]), rateLabel(c.override[1]), err))
+			skips = append(skips, syncSkip{c.mode, err})
 		}
 		if !found {
 			if !wasPaused {
@@ -1222,11 +1245,16 @@ func run(o Options, startupOnly bool) error {
 					return e
 				}
 			}
-			return fmt.Errorf("sync unchanged, nothing usable: %s", strings.Join(skipped, "; "))
+			// The notice goes up with the console warning the caller prints.
+			return &syncUnchanged{
+				text:   fmt.Sprintf("sync unchanged, nothing usable: %s", strings.Join(skipped, "; ")),
+				notice: syncRefusedNotice(skips, indexPhaseNow() == indexFailed),
+			}
 		}
 		for _, why := range skipped {
 			fmt.Printf("sync note: skipped %s\n", why)
 		}
+		notices.post(time.Now(), syncChangedNotice(chosen.mode, skips, indexPhaseNow() == indexFailed))
 		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(plan.alignment)), false); e != nil {
 			return e
 		}
@@ -1263,6 +1291,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		if !paused || holdSide >= 0 {
 			fmt.Println("control warning: set the anchor while paused, after stepping A and B to matching pictures")
+			notices.post(time.Now(), "ANCHOR NEEDS PAUSE - STEP A AND B TO THE SAME PICTURE")
 			return nil
 		}
 		controlling = true
@@ -1285,6 +1314,7 @@ func run(o Options, startupOnly bool) error {
 		if mode == syncTimestamp {
 			override = next
 			fmt.Printf("sync_rate_override A=%s B=%s (used when an anchored mode is chosen)\n", rateLabel(override[0]), rateLabel(override[1]))
+			notices.post(time.Now(), fitNotice(fmt.Sprintf("%s RATE %s - USED WHEN AN ANCHORED MODE IS CHOSEN", string("AB"[side&1]), rateLabel(override[side&1])), noticeMax))
 			return nil
 		}
 		choices := []syncChoice{{mode, next}}
@@ -1734,6 +1764,12 @@ func run(o Options, startupOnly bool) error {
 				status += " NO MATCH"
 			}
 			status += statusNote + "\n" + syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
+			if !o.Measure {
+				// A fourth line, always reserved so the picture never resizes when a
+				// notice comes and goes. Measurement runs keep the fixed layout the
+				// scoring was built on.
+				status += "\n" + noticeLine(notices.active(time.Now()), indexLine(indexPhaseNow(), int(indexSide.Load()), time.Since(indexStart)))
+			}
 			if status != lastStatus {
 				text := C.CString(status)
 				C.status_readout(text)
@@ -1779,6 +1815,7 @@ func run(o Options, startupOnly bool) error {
 				e = seek(target)
 			} else {
 				fmt.Println("control warning: reference duration unavailable")
+				notices.post(time.Now(), "REFERENCE DURATION UNAVAILABLE")
 			}
 		case 262, 263, 46, 44:
 			resume := key == 46 && (!paused || tapResume)
@@ -2070,6 +2107,7 @@ func run(o Options, startupOnly bool) error {
 		e := dispatchControl(key, side)
 		if e != nil {
 			fmt.Printf("control warning: %v\n", e)
+			notices.post(time.Now(), controlNotice(e))
 		}
 		select {
 		case r := <-index:

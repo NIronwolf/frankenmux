@@ -148,7 +148,7 @@ func TestSyncReadout(t *testing.T) {
 
 // The strip can only draw these characters (status_chars in native.c); any other
 // would print as '?'. Keep every readout inside it.
-const stripGlyphs = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=\n"
+const stripGlyphs = statusGlyphSet
 
 func TestStripReadoutsUseGlyphSet(t *testing.T) {
 	unequal := &timeline.FrameAlignment{Anchors: [2]float64{1.001, 1.04}, Cadences: [2]float64{ntsc, 25}}

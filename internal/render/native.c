@@ -145,7 +145,7 @@ void status_readout(const char *text) {
   snprintf(status_text, sizeof(status_text), "%s", text);
   redraw = 1;
 }
-static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=";
+static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:";
 static const unsigned char status_glyphs[][7] = {
   {14,17,19,21,25,17,14}, // 0
   {4,12,4,4,4,4,14}, // 1
@@ -189,6 +189,7 @@ static const unsigned char status_glyphs[][7] = {
   {2,4,8,8,8,4,2}, // (
   {8,4,2,2,2,4,8}, // )
   {0,0,31,0,31,0,0}, // =
+  {0,4,4,0,4,4,0}, // :
 };
 // Each status line is 14 pixels tall at 2x; with its 4-pixel gap two lines fill
 // the original 40-pixel strip, and every further line adds 18.

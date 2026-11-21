@@ -59,7 +59,19 @@ from the index, then 23.976, 24, 25, 29.97, 30, 50, 59.94, 60. In
 same-cadence mode both sides take the rate together. In an anchored mode, a rate
 that does not fit the packets is skipped. A mode or rate that cannot be
 validated leaves the current relation unchanged and prints the reason
-(`control warning: sync unchanged ...`). Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
+(`control warning: sync unchanged ...`). The same reasons also show in the
+window: the status strip has a fourth line, always reserved so the picture does
+not resize. While the packet index is being built it reads `INDEXING PACKETS (A)
+12 S - ANCHORED SYNC NEEDS IT` (the file being read and the seconds spent; ffprobe
+reports no progress), or `INDEX UNAVAILABLE - ANCHORED SYNC OFF` if it failed. A
+refused or surprising control replaces that line for 5 seconds: `WAIT: STILL
+INDEXING - SYNC UNCHANGED` (M or R before the index is ready; the switch is not
+queued, press it again), `SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT
+- PRESS R`, `ANCHORED UNEQUAL-CADENCE - SKIPPED SAME CADENCE: NEEDS EQUAL RATES`,
+`SKIPPED 2 RATES THAT DO NOT FIT PACKETS`, `ANCHOR NEEDS PAUSE ...`, `NO CHAPTERS
+IN REFERENCE`, and `PACKET INDEX READY` when the index installs. Long messages
+are cut at a word boundary with `...`; the console keeps the full text. Runs with
+`--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
 app in an anchored mode and count as rate overrides.
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.

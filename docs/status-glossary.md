@@ -8,7 +8,7 @@ Film analogy used throughout: a source file is a reel. Each picture is a frame
 on that reel. The status strip is like the frame counter and footage counter on a
 projector, except these counters are estimates until proven otherwise.
 
-## Status strip (three lines in the window: A, B, and the sync mode)
+## Status strip (four lines in the window: A, B, the sync mode, and messages)
 
 The first two lines read like
 `A PTS 12.500 INDEX 300 PACKET SERIAL EST 23.976 FPS PLAYING 1.000x (= 23.976)`
@@ -34,6 +34,21 @@ The third reads like
 | PAIR WAIT | The window is holding the last good picture pair while a seek, step or correction settles. |
 | NO MATCH | B has no picture matching A's position, for example when B is shorter. |
 | PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED | The picture list could not be read and A and B have different frame rates, so the program keeps playing from the frame rates you declared on the command line without being able to check them. |
+
+The fourth line carries messages. While the picture list (the packet index) is
+being read it shows the progress; a key that was refused or did something other
+than expected replaces it for 5 seconds.
+
+| Message | What it means |
+| --- | --- |
+| INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT | The picture list of file A (or B) has been read for 12 seconds so far. Anchored sync modes (M, R) cannot start until it is done. There is no percentage: the reader does not report one. |
+| INDEX UNAVAILABLE - ANCHORED SYNC OFF | Reading the picture list failed. Anchored modes stay unavailable. |
+| PACKET INDEX READY - ANCHORED SYNC AVAILABLE | The picture list finished loading. |
+| WAIT: STILL INDEXING - SYNC UNCHANGED | You pressed M or R before the index was ready. Nothing changed and nothing is queued: press the key again once indexing is done. |
+| SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
+| ANCHORED ... - SKIPPED (mode): (reason) | M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
+| SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
+| ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title
 

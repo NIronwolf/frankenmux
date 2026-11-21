@@ -71,10 +71,10 @@ func resolveRate(side int, override, native float64, constant bool) (float64, er
 		return override, nil
 	}
 	if native <= 0 {
-		return 0, fmt.Errorf("%s rate unknown: the packet index has not arrived; try again, or set one with R", name)
+		return 0, refuse(refuseRateUnknown, side, "%s rate unknown: the packet index has not arrived; try again, or set one with R", name)
 	}
 	if !constant {
-		return 0, fmt.Errorf("%s packet timing is not at one constant rate (%.3f fps mean); set a rate with R if you know it", name, native)
+		return 0, refuse(refuseRateNotConst, side, "%s packet timing is not at one constant rate (%.3f fps mean); set a rate with R if you know it", name, native)
 	}
 	return native, nil
 }
@@ -86,7 +86,7 @@ func buildAlignment(mode syncMode, rates, anchors [2]float64) (*timeline.FrameAl
 	switch mode {
 	case syncAnchoredSame:
 		if !sameRate(rates[0], rates[1]) {
-			return nil, fmt.Errorf("same-cadence needs equal rates, but A is %.3f fps and B is %.3f fps", rates[0], rates[1])
+			return nil, refuse(refuseUnequalRates, 0, "same-cadence needs equal rates, but A is %.3f fps and B is %.3f fps", rates[0], rates[1])
 		}
 		return &timeline.FrameAlignment{Anchors: anchors, FPS: rates[0]}, nil
 	case syncAnchoredUnequal:
@@ -143,7 +143,7 @@ func planSync(mode syncMode, override, native [2]float64, constant [2]bool, anch
 	}
 	if validate != nil {
 		if err := validate(a); err != nil {
-			return syncPlan{}, err
+			return syncPlan{}, &syncRefusal{kind: refuseGridMismatch, err: err}
 		}
 	}
 	return syncPlan{mode: mode, alignment: a, rates: rates}, nil
