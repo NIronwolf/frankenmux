@@ -43,7 +43,9 @@ func run() error {
 	flag.BoolVar(&o.Fullscreen, "fullscreen", false, "start fullscreen")
 	flag.BoolVar(&o.ResizeStress, "resize-stress", false, "resize periodically during playback")
 	flag.BoolVar(&o.RepairStress, "repair-stress", false, "measurement: inject one follower offset to exercise repair")
-	flag.StringVar(&o.VSync, "vsync", "auto", "window swap interval: auto (on for Windows, off elsewhere), on (wait for vertical blank; parks the render owner per swap), off (does not request a vertical-blank wait; may tear) or adaptive (tear only when late; on where unsupported)")
+	var vsync, configDir string
+	flag.StringVar(&vsync, "vsync", "", "window swap interval for this run; overrides the comparison.vsync setting (default: the setting, else auto): auto (on for Windows, off elsewhere), on (wait for vertical blank; parks the render owner per swap), off (does not request a vertical-blank wait; may tear) or adaptive (tear only when late; on where unsupported)")
+	flag.StringVar(&configDir, "config-dir", "", "config directory whose settings.json holds comparison.vsync (default: the OS per-user config directory; env FRANKENMUX_CONFIG_DIR)")
 	flag.BoolVar(&o.Profile, "profile", false, "print aggregate render-loop timings on exit")
 	flag.BoolVar(&o.FullscreenStress, "fullscreen-stress", false, "toggle fullscreen every three playback seconds")
 	flag.BoolVar(&o.StartPaused, "start-paused", false, "keep paused with --auto-exit")
@@ -58,8 +60,11 @@ func run() error {
 	flag.Float64Var(&alignment.Anchors[0], "aligned-frame-a", math.NaN(), "local PTS of an explicitly identified corresponding picture in A")
 	flag.Float64Var(&alignment.Anchors[1], "aligned-frame-b", math.NaN(), "local PTS of that corresponding picture in B")
 	flag.Parse()
-	alignmentRequested, fixtureRequested := false, false
+	alignmentRequested, fixtureRequested, vsyncRequested := false, false, false
 	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "vsync" {
+			vsyncRequested = true
+		}
 		if f.Name == "fixture" || f.Name == "fixture-visual-sync" {
 			fixtureRequested = true
 		}
@@ -94,7 +99,8 @@ func run() error {
 	if fixtureVisual && fixture != "1080" && fixture != "mixed" && fixture != "retimed" {
 		return fmt.Errorf("--fixture-visual-sync applies to the 1080, mixed and retimed fixtures")
 	}
-	if err := render.ValidateVSync(o.VSync); err != nil {
+	var err error
+	if o.VSync, o.VSyncSource, err = resolveVSync(vsync, vsyncRequested, configDir, os.Stderr); err != nil {
 		return err
 	}
 	if o.ReadbackEvery < 1 {

@@ -322,8 +322,9 @@ bin/frankenmux-wipe --profile --fullscreen-stress --auto-exit 12 'fixture.mkv' '
 bin/frankenmux-wipe --profile --fullscreen-stress --start-paused --auto-exit 12 'fixture.mkv' 'fixture.mkv'
 ```
 
-`--vsync auto|on|off|adaptive` selects the window swap interval (default `auto`:
-interval 1 on Windows, 0 elsewhere). `--profile` also prints swap-time percentiles
+`--vsync auto|on|off|adaptive` selects the window swap interval for one run. Without it
+the window uses the `comparison.vsync` setting, else `auto` (interval 1 on Windows, 0
+elsewhere); the startup `vsync:` line names which one chose. `--profile` also prints swap-time percentiles
 (`swap_p50/p95/p99_ms`) and the interval actually applied. `--fixture pan` shows a
 fast moving bar for judging tearing by eye. See [vsync.md](vsync.md).
 

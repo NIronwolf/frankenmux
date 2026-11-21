@@ -463,7 +463,11 @@ func run(o Options, startupOnly bool) error {
 	if e != nil {
 		return e
 	}
-	onMain(func() { C.set_vsync(C.int(vsync)) })
+	vsyncSource, e := vsyncSourceCode(o.VSyncSource)
+	if e != nil {
+		return e
+	}
+	onMain(func() { C.set_vsync(C.int(vsync), C.int(vsyncSource)) })
 	onMain(func() { C.set_measurement(0) })
 	if o.Measure {
 		onMain(func() { C.set_measurement(1) })

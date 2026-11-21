@@ -612,3 +612,32 @@ func TestSettingsDefaultDirInsideMediaRootIsUnusableNotARootLoss(t *testing.T) {
 		t.Errorf("the media root was lost: %+v", res.Settings.Storage)
 	}
 }
+
+func TestSettingsVSyncSetGetShowReset(t *testing.T) {
+	dir := t.TempDir()
+	if code, out, _ := settingsRun(t, dir, "get", "comparison.vsync"); code != 0 || strings.TrimSpace(out) != "auto" {
+		t.Errorf("default get: %d %q", code, out)
+	}
+	if code, _, errb := settingsRun(t, dir, "set", "comparison.vsync", "off"); code != 0 {
+		t.Fatalf("set: %d %q", code, errb)
+	}
+	if code, out, _ := settingsRun(t, dir, "get", "comparison.vsync"); code != 0 || strings.TrimSpace(out) != "off" {
+		t.Errorf("get after set: %d %q", code, out)
+	}
+	if code, out, _ := settingsRun(t, dir, "show"); code != 0 || !strings.Contains(out, "vsync = off") {
+		t.Errorf("show: %d %q", code, out)
+	}
+	code, _, errb := settingsRun(t, dir, "set", "comparison.vsync", "sometimes")
+	if code == 0 || !strings.Contains(errb, "comparison.vsync") || !strings.Contains(errb, "auto, on, off, adaptive") {
+		t.Errorf("invalid value: %d %q", code, errb)
+	}
+	if code, out, _ := settingsRun(t, dir, "get", "comparison.vsync"); code != 0 || strings.TrimSpace(out) != "off" {
+		t.Errorf("a rejected set changed the value: %d %q", code, out)
+	}
+	if code, _, errb := settingsRun(t, dir, "reset", "comparison.vsync"); code != 0 {
+		t.Fatalf("reset: %d %q", code, errb)
+	}
+	if code, out, _ := settingsRun(t, dir, "get", "comparison.vsync"); code != 0 || strings.TrimSpace(out) != "auto" {
+		t.Errorf("get after reset: %d %q", code, out)
+	}
+}

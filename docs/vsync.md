@@ -21,12 +21,54 @@ of wait.
 | (a) interval 1, swap only when a new composite exists | Already how the loop works (`composite` returns early when nothing changed), so this is just "interval 1". Measured below: it parks the owner for ~20 ms per swap on this machine. Rejected as a default where measured. |
 | (b) adaptive (`*_EXT_swap_control_tear`, interval -1) | Still waits for the blank when the frame is on time; it only avoids a *second* wait when late. It does not unpark the owner. Exists only on WGL/GLX; on Wayland EGL (and with GLFW's Windows DwmFlush path, which treats ±1 the same) it is interval 1. Kept as an option, not a default. |
 | (c) present from a dedicated thread/context | The only design that removes the stall for good. It needs a second GL context sharing the mpv/compose textures, an offscreen composite target with fence hand-off, a presenter that owns the window's context, and a different place to read back composed pictures (the readback and the colour probe currently read the real back buffer before swap). That reworks the context-ownership model validated in the issue 6 series, on a platform (Windows) this change cannot be run on. Not done; recommended follow-up if Windows shows the wait matters (see "If Windows fails"). |
-| (d) `--vsync auto|on|off|adaptive` | **Chosen.** Default `auto`: interval 1 on Windows, 0 elsewhere. |
+| (d) `--vsync auto|on|off|adaptive`, and (#76) the `comparison.vsync` setting | **Chosen.** Default `auto`: interval 1 on Windows, 0 elsewhere. |
 
 Why `auto` is "on only on Windows": Wayland (and X11 under a compositing manager)
 presents each committed buffer atomically, so a client cannot tear; interval 1 there
 only throttles, and measured as a pure cost. Windows is where the tearing was observed.
 `--vsync on` forces interval 1 everywhere (for compositor-less X11 or experiments).
+
+## The vsync setting
+
+(#76) The owner checked the `pan` fixture on Windows: with vsync on there was no tearing,
+with it off there was. So the mode is also a user setting, `comparison.vsync`, in the
+versioned `settings.json` ([settings.md](settings.md)), with the same four values as the
+flag and the same default, `auto`:
+
+```sh
+frankenmux settings set comparison.vsync on     # edit
+frankenmux settings get comparison.vsync        # prints: on
+frankenmux settings reset comparison.vsync      # back to auto, key removed from the file
+```
+
+Where the mode comes from, highest first:
+
+1. `--vsync MODE` on `frankenmux-wipe`, for that run only. The flag has no default of its
+   own: it is "unset" unless given, so a flag that names the same mode as the setting
+   still counts as the flag. A bad value is an error.
+2. The `comparison.vsync` setting, read once at start. The file comes from `--config-dir`,
+   else `FRANKENMUX_CONFIG_DIR`, else the OS per-user config directory, like
+   `frankenmux settings`. `--measure` and fixture runs read it too, so pin a measurement
+   with `--vsync` (or point `--config-dir` at an empty directory).
+3. `auto`.
+
+Reading never stops the app and never writes or moves the file. A file that cannot be read,
+or one from a newer frankenmux, runs on `auto`, as does an invalid `comparison.vsync`
+(for example `"sometimes"`); each prints one `settings:` warning on stderr. When `--vsync`
+is given the file is not read at all.
+
+The startup line shows the effective mode, where it came from and the swap interval the
+window actually got:
+
+```text
+vsync: mode=on source=setting swap_interval=1
+```
+
+`source` is `flag`, `setting` or `default`. `swap_interval` is the applied value: 0, 1, or
+-1 for adaptive where the tear extension exists. (`--profile` still prints `vsync_mode=` and
+`interval=` in its last line.) Changing the setting while the window is open has no effect;
+the next start reads it. The settings panel will edit the same key once the widget layer
+exists (ADR 0002 item 7).
 
 ## Linux measurements (Wayland, GNOME/Mutter, RTX 3090 Ti, 7680×2160 @ 120 Hz)
 

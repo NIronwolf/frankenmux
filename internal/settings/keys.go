@@ -427,6 +427,10 @@ func buildKeys() []*Key {
 			`What to do with audio and subtitle tracks whose language is missing or "und", or that only the "original" token could match while the film's original language is unknown. hold-for-review (default) stops for a decision; keep keeps them. Neither discards a track by inference.`,
 			func(s *Settings) *string { return &s.Preservation.UnknownLanguageTracks }),
 
+		enumKey("comparison", "vsync", VSyncAuto, []string{VSyncAuto, VSyncOn, VSyncOff, VSyncAdaptive},
+			"Window swap interval of the comparison window. auto (default) waits for the vertical blank on Windows, where windowed OpenGL tears, and not elsewhere; on always waits (can park the render thread for a whole refresh per swap); off never waits (may tear); adaptive waits unless a frame is late, where the platform supports it (otherwise it is on). Read at start; the --vsync flag of frankenmux-wipe overrides it for one run.",
+			func(s *Settings) *string { return &s.Comparison.VSync }),
+
 		pathKey("storage", "staging_dir",
 			"Where combined files are staged. Default: empty, the OS per-user data directory (see 'settings show'). Must be an absolute path outside every media root and the cache. Nothing reads it before staging (M5).",
 			func(s *Settings) *string { return &s.Storage.StagingDir }),

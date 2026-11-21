@@ -16,3 +16,16 @@ func TestVSyncMode(t *testing.T) {
 		}
 	}
 }
+
+func TestVSyncSourceCode(t *testing.T) {
+	for in, want := range map[string]int{"": 0, "default": 0, "setting": 1, "flag": 2} {
+		if got, err := vsyncSourceCode(in); err != nil || got != want {
+			t.Errorf("vsyncSourceCode(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"Flag", "env", "auto"} {
+		if _, err := vsyncSourceCode(in); err == nil {
+			t.Errorf("vsyncSourceCode(%q) accepted", in)
+		}
+	}
+}

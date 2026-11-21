@@ -49,7 +49,9 @@ import (
 //
 // Migration: a file with an older version would be migrated in memory on load
 // and rewritten, with a .bak, on the next save. Version 1 is the first, so
-// there is nothing to migrate yet.
+// there is nothing to migrate yet. Adding a key with a default (comparison.vsync,
+// #76) does not change the version: a file without the key reads as the default,
+// and a binary that predates the key keeps it as an unknown key of a known group.
 const Schema = 1
 
 // File and lock names inside the config directory (ADR 0003).
@@ -113,10 +115,24 @@ func (s *Settings) IsInvalid(id string) bool {
 	return ok
 }
 
-// Comparison has no keys in schema 1: comparison settings are added when a
-// feature reads them (issue #46). The group exists so that the schema, and any
-// keys a newer release writes into it, are stable.
-type Comparison struct{}
+// VSync values: the window swap interval of the comparison window. They are the
+// values of frankenmux-wipe's --vsync flag (render.ValidateVSync accepts the same
+// four; a test in cmd/frankenmux-wipe keeps the two lists equal).
+const (
+	VSyncAuto     = "auto"     // interval 1 on Windows, 0 elsewhere (the default)
+	VSyncOn       = "on"       // interval 1 everywhere
+	VSyncOff      = "off"      // interval 0 everywhere
+	VSyncAdaptive = "adaptive" // tear only when late, where the platform supports it
+)
+
+// Comparison holds the keys of the comparison window. Comparison settings are
+// added when a feature reads them (issue #46).
+type Comparison struct {
+	// VSync is the window swap interval: auto, on, off or adaptive. The
+	// comparison window reads it at start; its --vsync flag overrides it for one
+	// run (docs/vsync.md).
+	VSync string `json:"vsync"`
+}
 
 // Storage holds the files-and-storage keys. An empty path means "the OS
 // default"; use Settings.StagingDir and CacheDir for the effective path.
@@ -154,6 +170,7 @@ func New() *Settings { return newSettings(realPathEnv()) }
 func newSettings(env pathEnv) *Settings {
 	s := &Settings{
 		Preservation: DefaultPreservation(),
+		Comparison:   Comparison{VSync: VSyncAuto},
 		Storage:      Storage{MediaRoots: []string{}},
 		Output:       Output{WriteManifest: true, WriteContainerTags: true},
 		env:          env,

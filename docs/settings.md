@@ -15,6 +15,12 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   `preferences_hash`, then one object per group: `preservation`, `comparison`, `storage`,
   `output`. Only keys the user has set are written; the rest use built-in defaults.
   Unknown keys and unknown groups are kept when the file is saved.
+- **Schema versions.** The version changes only when an existing key changes meaning or
+  layout; that needs a migration (older files are migrated in memory on load and
+  rewritten, with a `.bak`, on the next save) and tests. Adding a key that has a default
+  does not change the version: a file without the key reads as the default, and a binary
+  from before the key keeps it as an unknown key. `comparison.vsync` (#76) was added this
+  way, so the schema is still 1 and there is no migration to run.
 
 ## Rules
 
@@ -150,3 +156,10 @@ missing or `und` is never matched, even by `any`: it is held for review.
 
 `frankenmux settings show` lists every key with its default and explanation; the table in
 the PR that introduced them is the reviewed list.
+
+- `comparison.vsync` (`auto`, `on`, `off`, `adaptive`; default `auto`): the swap interval of
+  the comparison window, the same four values as `frankenmux-wipe --vsync`. Read when the
+  window starts; the flag overrides it for that run. Set it with
+  `frankenmux settings set comparison.vsync off`. A wrong value in the file is that key's
+  problem alone: the window starts on `auto` and prints one warning naming the key. See
+  [vsync.md](vsync.md#the-vsync-setting).

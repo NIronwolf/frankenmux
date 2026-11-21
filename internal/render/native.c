@@ -133,7 +133,14 @@ static unsigned long readback_tick, readback_seq;
 enum { vsync_off, vsync_on, vsync_adaptive, vsync_auto };
 static const char *const vsync_name[] = {"off", "on", "adaptive", "auto"};
 static int vsync_mode = vsync_auto, vsync_interval;
-void set_vsync(int mode) { vsync_mode = mode >= vsync_off && mode <= vsync_auto ? mode : vsync_auto; }
+// Where the mode came from, for the startup line: the default, the user's
+// comparison.vsync setting, or the --vsync flag (see cmd/frankenmux-wipe).
+static const char *const vsync_source_name[] = {"default", "setting", "flag"};
+static int vsync_source;
+void set_vsync(int mode, int source) {
+  vsync_mode = mode >= vsync_off && mode <= vsync_auto ? mode : vsync_auto;
+  vsync_source = source >= 0 && source <= 2 ? source : 0;
+}
 void set_readback_period(int n) { readback_period = n < 1 ? 1 : n; readback_tick = 0; }
 unsigned long readback_sequence(void) { return readback_seq; }
 
@@ -474,7 +481,7 @@ static void apply_vsync(void) {
                glfwExtensionSupported("GLX_EXT_swap_control_tear") ? -1 : 1;
   glfwSwapInterval(interval);
   vsync_interval = interval;
-  fprintf(stderr, "vsync: mode=%s swap_interval=%d\n", vsync_name[vsync_mode], interval);
+  fprintf(stderr, "vsync: mode=%s source=%s swap_interval=%d\n", vsync_name[vsync_mode], vsync_source_name[vsync_source], interval);
 }
 #ifdef FRANKENMUX_IMGUI
 // Input that only the overlay consumes still has to wake the (otherwise retained)

@@ -31,6 +31,20 @@ func vsyncMode(s string) (int, error) {
 	return 0, fmt.Errorf("--vsync must be auto, on, off or adaptive, not %q", s)
 }
 
+// vsyncSourceCode maps Options.VSyncSource to native.c's source: 0 default,
+// 1 setting, 2 flag. Empty means default.
+func vsyncSourceCode(s string) (int, error) {
+	switch s {
+	case "", "default":
+		return 0, nil
+	case "setting":
+		return 1, nil
+	case "flag":
+		return 2, nil
+	}
+	return 0, fmt.Errorf("vsync source must be default, setting or flag, not %q", s)
+}
+
 // ValidateVSync reports whether v is an accepted --vsync value.
 func ValidateVSync(v string) error { _, err := vsyncMode(v); return err }
 
@@ -116,6 +130,7 @@ type Options struct {
 	Visible, Fullscreen, ResizeStress, RepairStress bool
 	Profile, FullscreenStress, StartPaused          bool
 	VSync                                           string // "auto" (default), "on", "off" or "adaptive": window swap interval.
+	VSyncSource                                     string // Where VSync came from, for the startup line: "default" (empty), "setting" or "flag".
 	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }

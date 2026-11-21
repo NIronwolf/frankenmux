@@ -70,8 +70,8 @@ func TestEveryKeyIsComplete(t *testing.T) {
 			t.Errorf("%s: an enum needs choices", k.ID)
 		}
 	}
-	if len(KeysIn("comparison")) != 0 {
-		t.Error("comparison has no keys in schema 1 (issue #46: nothing reads them yet)")
+	if got := KeysIn("comparison"); len(got) != 1 || got[0].ID != "comparison.vsync" {
+		t.Errorf("comparison keys: %v, want only comparison.vsync (#76)", got)
 	}
 	// The struct and the table agree: resetting everything changes nothing.
 	c := s.clone()
@@ -193,7 +193,7 @@ func TestResetGroupAndKey(t *testing.T) {
 		t.Error("group reset touched another group")
 	}
 	if _, err := s.Reset("comparison"); err != nil {
-		t.Errorf("resetting the empty comparison group: %v", err)
+		t.Errorf("resetting the comparison group: %v", err)
 	}
 	if _, err := s.Reset("nope"); err == nil {
 		t.Error("unknown target accepted")
