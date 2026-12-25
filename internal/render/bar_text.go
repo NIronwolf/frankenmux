@@ -9,3 +9,9 @@ package render
 const barBuilt = false
 
 func showBar(barState) {}
+
+// Nor is there a panel: the keys choose the releases, and a line over the picture says
+// which one it is.
+func showPanel(panelState) {}
+
+func cancelDrag() bool { return false }

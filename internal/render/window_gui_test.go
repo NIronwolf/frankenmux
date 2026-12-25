@@ -22,7 +22,7 @@ import (
 func TestWindowSizes(t *testing.T) {
 	guiSampledEnabled(t)
 	// A is shown at 427x180 (its pixels are not square). B is larger and taller, so
-	// at 100% the shared frame is 427x240.
+	// at 100% the shared frame is 427x240. The panel, where there is one, comes on top.
 	a := sampledFFmpeg(t, "window-a", "setsar=4/3")
 	b := sampledFFmpeg(t, "window-b", "hflip,negate,scale=640:360,setsar=1")
 	const w, h, strip = 427, 240, 76
@@ -53,7 +53,7 @@ func TestWindowSizes(t *testing.T) {
 		return func() bool {
 			gw, gh, percent, full := windowState()
 			near := func(got int, want float64) bool { return math.Abs(float64(got)-want) <= 2 }
-			return !full && near(gw, w*scale) && near(gh, h*scale+strip) && math.Abs(percent-100*scale) < .2 &&
+			return !full && near(gw, w*scale+float64(panelBeside())) && (panelBeside() > 0) == barBuilt && near(gh, h*scale+strip) && math.Abs(percent-100*scale) < .2 &&
 				strings.Contains(status.last(), fmt.Sprintf("\n%.0f%%", 100*scale))
 		}
 	}

@@ -26,8 +26,8 @@ func TestPairSyncIsStored(t *testing.T) {
 	if got, ok := LoadPairSync(ctx, store, paths); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %t", got, ok)
 	}
-	if _, ok := LoadPairSync(ctx, store, [2]string{"b", "a"}); ok {
-		t.Error("the other way round is another pair")
+	if got, ok := LoadPairSync(ctx, store, [2]string{"b", "a"}); !ok || !reflect.DeepEqual(got, want.Inverse()) {
+		t.Errorf("the other way round: %+v, %t", got, ok)
 	}
 	// A stored answer is given without looking at the files (these do not exist).
 	out, done := make(chan autoFound, 2), make(chan struct{})
@@ -37,6 +37,7 @@ func TestPairSyncIsStored(t *testing.T) {
 		t.Errorf("answer %+v", f)
 	}
 	// Damaged and foreign records read as absent.
+	store = &memStore{}
 	e, _ := store.Pair(ctx, paths)
 	for _, b := range []string{`{"schema":2,"map":{"scale":0,"segments":[]}}`, `{"schema":1,"map":{"scale":1,"segments":[{"from":0,"shift":0}]}}`, `x`} {
 		_ = e.Save(levelPair, []byte(b))

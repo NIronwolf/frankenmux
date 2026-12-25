@@ -96,7 +96,7 @@ int on_startup_thread(void) {return startup_thread;}
 static GLFWwindow *window;
 #ifdef FRANKENMUX_IMGUI
 #include "imgui_platform.h"
-extern void frankenmuxOverlayFrame(int, int, int, int, int, int);
+extern void frankenmuxOverlayFrame(int, int, int, int, int, int, int, int);
 extern void frankenmuxOverlayShutdown(void);
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxOverlayGeometry(uintptr_t);
@@ -114,19 +114,36 @@ void set_test_input(int enabled) {test_input=enabled;}
 void set_measurement(int enabled) { measuring = enabled; }
 static _Atomic float wipe = .5;
 static _Atomic int redraw = 1;
+void force_redraw(void) { atomic_store(&redraw, 1); }
 #ifdef FRANKENMUX_IMGUI
 void overlay_dirty(void) { atomic_store(&redraw, 1); }
 #endif
 // The framebuffer's size and whether it fills a screen, in one value: the picture's
 // place depends on all three, so the render owner must never see half a change.
 static _Atomic unsigned long long geometry;
+// The panel beside the picture: its full width in framebuffer pixels, which follows the
+// display scaling, and whether it is shown.
+enum { panel_units = 300 };
+static _Atomic int panel_wide, panel_on;
 static void set_geometry(int w, int h) {
+  float scale = 1;
+  glfwGetWindowContentScale(window, &scale, NULL);
+  panel_wide = (int)(panel_units * scale + .5f);
   atomic_store(&geometry, (unsigned long long)(glfwGetWindowMonitor(window) != NULL) << 62 |
                               (unsigned long long)w << 31 | (unsigned long long)h);
 }
 static int geometry_full(unsigned long long g) { return (int)(g >> 62); }
 static int geometry_w(unsigned long long g) { return (int)(g >> 31 & 0x7fffffff); }
 static int geometry_h(unsigned long long g) { return (int)(g & 0x7fffffff); }
+void show_panel(int on) { panel_on = on; atomic_store(&redraw, 1); }
+int panel_pixels(void) { return panel_on ? panel_wide : 0; }
+// beside is the panel's width in a window of this geometry: never more than a third, and
+// none in full screen.
+static int beside(unsigned long long g) {
+  int full = panel_pixels(), third = geometry_w(g) / 3;
+  return geometry_full(g) ? 0 : full < third ? full : third;
+}
+int panel_beside(void) { return beside(geometry); }
 static int composed_ids[2] = {-1, -1};
 // Measurement readback cadence: 1 reads every composed present. Larger values
 // sample every Nth present so synchronous readbacks do not starve the owner.
@@ -254,12 +271,12 @@ static _Atomic int canvas_w, canvas_h;
 // Size of the comparison canvas in the window when A is shown at 100%.
 static _Atomic int natural_w, natural_h;
 void set_natural_size(int w, int h) { natural_w = w; natural_h = h; }
-// picture_rect is where the picture goes: as large as fits above the strip, not
-// stretched, centered. Window sizes come in whole units of the desktop, which under
+// picture_rect is where the picture goes: as large as fits above the strip and beside the
+// panel, not stretched, centered. Window sizes come in whole units of the desktop, which under
 // display scaling can miss the size asked for by a pixel or two; the exact 50, 100
 // and 200% win then, so that no pixel is doubled or left out.
 static rect picture_rect(unsigned long long g) {
-  int w = geometry_w(g), strip = geometry_full(g) ? 0 : strip_height;
+  int w = geometry_w(g) - beside(g), strip = geometry_full(g) ? 0 : strip_height;
   int h = geometry_h(g) > strip ? geometry_h(g) - strip : 1;
   double scale = (double)w / canvas_w;
   if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
@@ -941,6 +958,17 @@ int panel_open(panel *p, int w, int h) {
       {0}};
   return mpv_render_context_create(&p->render, p->mpv, args);
 }
+// panel_resize gives both of p's pictures another size. They are empty until p has
+// drawn again, which it does at once, and the new picture is committed.
+void panel_resize(panel *p, int w, int h) {
+  canvas_w = p->w = w; canvas_h = p->h = h;
+  const unsigned textures[] = {p->tex, p->front_tex};
+  for (int i = 0; i < 2; i++) {
+    glBindTexture(GL_TEXTURE_2D, textures[i]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+  }
+  p->pending = 1;
+}
 void panel_close(panel *p) {
   if (p->render)
     mpv_render_context_free(p->render);
@@ -1142,7 +1170,7 @@ void composite(panel *a, panel *b) {
     double overlay_start = perf_enabled ? glfwGetTime() : 0;
     overlay_last = glfwGetTime();
     overlay_input = 0;
-    frankenmuxOverlayFrame(w, h, r.x, h - r.y - r.h, r.w, r.h);
+    frankenmuxOverlayFrame(w, h, r.x, h - r.y - r.h, r.w, r.h, beside(g), strip_height);
 #ifdef FRANKENMUX_IMGUI_SPIKE
     glfwMakeContextCurrent(window);
 #endif

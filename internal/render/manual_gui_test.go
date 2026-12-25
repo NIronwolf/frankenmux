@@ -330,7 +330,7 @@ func TestManualSyncFullScreen(t *testing.T) {
 	}
 	moved := func() bool { return strings.Contains(status.last(), "ALIGNING") }
 	until("the first picture", func() bool { return status.last() != "" })
-	until("the button that offers the mode", groups(1))
+	until("the panel and the button that offers the mode", groups(2))
 	injectKey(keyFullscreen, 1, 0)
 	until("full screen", full(true))
 	until("no button in full screen", groups(0))
@@ -343,7 +343,7 @@ func TestManualSyncFullScreen(t *testing.T) {
 	until("no buttons again", groups(0))
 	injectKey(keyFullscreen, 1, 0)
 	until("the window again", full(false))
-	until("the offer again", groups(1))
+	until("the offer again", groups(2))
 	injectKey(keyQuit, 1, 0)
 	if e := <-done; e != nil {
 		t.Fatal(e)

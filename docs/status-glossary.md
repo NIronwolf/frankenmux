@@ -66,6 +66,10 @@ than expected replaces it for 5 seconds.
 | SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
 | ANCHORED ... - SKIPPED (mode): (reason) | Shift+M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
 | SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
+| RIGHT: LOADING 3, LEFT: LOADING 3 | (Over the picture.) Release 3 of the list is being opened for that side. The old picture stays until it is there. |
+| RIGHT: 3 OF 8, LEFT: 3 OF 8, SWAPPED - RIGHT: 3 OF 8 | (Over the picture, only while the panel with the releases is hidden.) What is on that side now, or that the two changed places. |
+| PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that release with P, or took the mark away. |
+| COULD NOT OPEN RELEASE 3 | (Over the picture.) The file did not open, so the side shows what it showed before. |
 | SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync, or the one you locked. |
 | SYNC LOCKED - B 3.042 S LATER | (Over the picture.) You locked the pair on screen in manual sync mode. It holds for the whole film and is used again next time. |
 | SYNC LOCKED - BUT NOT STORED FOR NEXT TIME | (Over the picture.) The lock holds now, but could not be saved. |

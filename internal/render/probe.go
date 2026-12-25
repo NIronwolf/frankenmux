@@ -125,6 +125,7 @@ type Options struct {
 	IdentityCorrespondence                          bool                     // Measurement oracle: equal encoded content IDs, independent of PTS mapping.
 	HWDec                                           string                   // Empty/no: software baseline; auto: opt-in with mpv fallback.
 	Paths                                           [2]string
+	More                                            []string // Other releases of the film. The list has Paths first, which are the ones on the left and right at the start.
 	ContentOffsets                                  [2]float64
 	IdentityOrigins                                 [2]int
 	Measure, Diag, Debug                            bool
@@ -139,6 +140,7 @@ type Options struct {
 	VSync                                           string // "auto" (default), "on", "off" or "adaptive": window swap interval.
 	VSyncSource                                     string // Where VSync came from, for the startup line: "default" (empty), "setting" or "flag".
 	AutoSync                                        bool   // Find how the files line up when the pair opens and follow it (autosync.go). The plain arrow and step keys then move both files.
+	AutoSyncOthers                                  bool   // The same for the pairs that follow when a side is changed. FrameAlignment and ContentOffsets are for the first pair alone.
 	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }

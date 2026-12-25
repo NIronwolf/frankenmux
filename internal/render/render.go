@@ -16,15 +16,18 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"math"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -49,6 +52,7 @@ type core struct {
 	hasGrid                             bool
 	gridOnly                            bool // The packet list is on the grid but not one picture per grid step (gaps, late start): anchored modes map by the grid, not by packet index.
 	loaded                              bool
+	loadedAt                            int // restarts when the file had loaded; its first picture is up at the next one.
 	seeking                             bool
 	renders                             int
 	id                                  int
@@ -356,7 +360,7 @@ func (c *core) pump(measure, draw bool) error {
 			c.restarts++
 		}
 		if e.event_id == C.MPV_EVENT_FILE_LOADED {
-			c.loaded = true
+			c.loaded, c.loadedAt = true, c.restarts
 		}
 		if e.event_id == C.MPV_EVENT_END_FILE {
 			v := (*C.mpv_event_end_file)(e.data)
@@ -425,12 +429,34 @@ func run(o Options, startupOnly bool) error {
 		}
 		o.Paths[i] = p
 	}
+	releases := o.Paths[:2:2] // Every release in the list; o.Paths is the pair shown.
+	for _, p := range o.More {
+		p, err := filepath.Abs(p)
+		if err != nil {
+			return err
+		}
+		releases = append(releases, p)
+	}
+	releases = slices.Clone(releases)
+	sides, picked := [2]int{0, 1}, -1 // The releases on the left and right, and the picked one.
 	var cs [2]core
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	index := make(chan indexed, 1)
-	sampledCh := make(chan sampledMsg, 2)
-	autoCh := make(chan autoFound, 2)
+	// The background work on the pair shown. A side that changes ends it and starts it
+	// for the new pair with channels of its own (startJobs), so an answer about another
+	// pair has nowhere to arrive.
+	var jobs gosync.WaitGroup
+	endAuto, endTiming := func() {}, func() {}
+	defer func() { cancel(); endAuto(); endTiming(); jobs.Wait() }() // Leave no ffmpeg running.
+	var index chan indexed
+	var sampledCh chan sampledMsg
+	var autoCh chan autoFound
+	var autoPercent, indexSide *atomic.Int32
+	var stored *pairSync
+	var autoDone chan struct{} // Closed when the automatic sync no longer reads the files; nil without one.
+	var scanned gosync.Map
+	autoWanted, autoRunning := false, false // An automatic sync may still be applied; is still being found.
+	var autoNext *autoFound
 	var playingFlag atomic.Bool     // True while the pair plays; the full scan yields to it.
 	var scanThrottle throttleStatus // Whether the background scan's priority and pausing took effect.
 	var throttle throttleReporter
@@ -440,20 +466,17 @@ func run(o Options, startupOnly bool) error {
 	// goroutine, written by the indexer) and when probing began.
 	var notices noticeBoard
 	var onPicture noticeBoard // The automatic sync's result, shown over the picture.
-	var autoPercent atomic.Int32
-	autoPercent.Store(-1) // Nothing compared: not started, or the answer was stored.
-	var indexSide atomic.Int32
-	var indexStart time.Time
-	buildIndex := func() {
+	var onSide noticeBoard    // Which release came to a side, while the panel does not show it.
+	buildIndex := func(ctx context.Context, paths [2]string, side *atomic.Int32, index chan<- indexed) {
 		t := time.Now()
 		var r indexed
 		for i := range r.sources {
-			if i == 1 && o.Paths[0] == o.Paths[1] {
+			if i == 1 && paths[0] == paths[1] {
 				r.sources[1] = r.sources[0]
 				break
 			}
-			indexSide.Store(int32(i))
-			r.sources[i], r.err = probe(ctx, o.Paths[i])
+			side.Store(int32(i))
+			r.sources[i], r.err = probe(ctx, paths[i])
 			if r.err != nil {
 				break
 			}
@@ -463,20 +486,25 @@ func run(o Options, startupOnly bool) error {
 	}
 
 	natural := [2]int{o.CanvasWidth, o.CanvasHeight}
-	if !o.Measure {
-		var sizes [2][2]int
-		sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	sizes := make([][2]int, len(releases)) // Shown sizes; zero until read.
+	// fitCanvas sets the comparison canvas, and its size at 100%, for the pair shown.
+	fitCanvas := func() {
 		best := 0
-		for i, p := range o.Paths {
-			w, h := displaySize(sizeCtx, p)
-			sizes[i] = [2]int{w, h}
-			if w*h > best {
+		for _, r := range sides {
+			if sizes[r] == [2]int{} {
+				sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+				sizes[r][0], sizes[r][1] = displaySize(sizeCtx, releases[r])
+				done()
+			}
+			if w, h := sizes[r][0], sizes[r][1]; w*h > best {
 				best = w * h
 				o.CanvasWidth, o.CanvasHeight = canvasSize(w, h)
 			}
 		}
-		done()
-		natural = naturalSize(sizes[0], [2]int{o.CanvasWidth, o.CanvasHeight})
+		natural = naturalSize(sizes[sides[0]], [2]int{o.CanvasWidth, o.CanvasHeight})
+	}
+	if !o.Measure {
+		fitCanvas()
 	}
 	visible := 1
 	if o.Measure && !o.Visible {
@@ -504,11 +532,12 @@ func run(o Options, startupOnly bool) error {
 	if e := mainInt(func() C.int { return C.window_open(C.int(o.Width), C.int(o.Height), C.int(visible)) }); e != 0 {
 		return fmt.Errorf("GLFW/GL initialization: %d", e)
 	}
+	panelOn := barBuilt && !o.Measure
 	// sizeWindow runs on the window thread.
 	sizeWindow := func(scale float64, center C.int) {
 		var w, h C.int
 		C.window_room(&w, &h)
-		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)))
+		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)), int(C.panel_pixels()))
 		C.size_window(C.int(s[0]), C.int(s[1]), center)
 	}
 	onMain(func() {
@@ -520,6 +549,9 @@ func run(o Options, startupOnly bool) error {
 			lines := C.CString(strings.Repeat("\n", stripLines-1))
 			C.status_readout(lines)
 			C.free(unsafe.Pointer(lines))
+			if panelOn {
+				C.show_panel(1)
+			}
 		}
 		if o.Width == 0 {
 			sizeWindow(1, 1)
@@ -777,22 +809,30 @@ func run(o Options, startupOnly bool) error {
 	// in order by the main loop. A frame-affecting control pressed in the window
 	// still waits for the remainder of it: it must not count the late picture as
 	// its own, so it cannot be dispatched earlier without being wrong.
+	// keepInput is one step of that.
+	keepInput := func() error {
+		event := int(mainInt(func() C.int { return C.input() }))
+		if event == 0 {
+			return nil
+		}
+		key, _ := decodeInput(event)
+		if key != keyQuit && isUIKey(key) && !(hand.on && key == keyDumpOptions) {
+			uiControl(key) // runs now: it cannot reorder against a frame control
+			return nil
+		}
+		backlog.push(event)
+		if key == keyQuit {
+			return fmt.Errorf("control interrupted by quit")
+		}
+		return nil
+	}
 	quiesce := func() error {
 		quiesceRuns++
 		start, last := time.Now(), time.Now()
 		serials := [2]int{cs[0].serial, cs[1].serial}
 		for {
-			if event := int(mainInt(func() C.int { return C.input() })); event != 0 {
-				key, _ := decodeInput(event)
-				switch {
-				case key == keyQuit:
-					backlog.push(event)
-					return fmt.Errorf("control interrupted by quit")
-				case isUIKey(key) && !(hand.on && key == keyDumpOptions):
-					uiControl(key) // runs now: it cannot reorder against a frame control
-				default:
-					backlog.push(event)
-				}
+			if e := keepInput(); e != nil {
+				return e
 			}
 			if e := pump(); e != nil {
 				return e
@@ -835,32 +875,72 @@ func run(o Options, startupOnly bool) error {
 	for i := range cs {
 		cs[i].rebase(cs[i].pts())
 	}
-	stored := &pairSync{store: o.Timings, paths: o.Paths}
-	indexStart = time.Now()
-	timing.phaseStart = indexStart
-	if o.Measure {
-		// A measurement scores against the full packet list, so it reads it first
-		// and in the foreground, as always.
-		timing.fullPhase = fullOff
-		go buildIndex()
-		if o.AutoSync {
-			done := make(chan struct{})
-			defer func() { cancel(); <-done }() // Leave no ffmpeg running.
-			go autoSync(ctx, stored, &autoPercent, autoCh, done)
+	// startAuto readies the automatic sync of the pair shown, and starts it if find is set.
+	startAuto := func(find bool) {
+		endAuto()
+		var autoCtx context.Context
+		autoCtx, endAuto = context.WithCancel(ctx)
+		autoCh, autoPercent = make(chan autoFound, 2), new(atomic.Int32)
+		autoPercent.Store(-1) // Nothing compared: not started, or the answer was stored.
+		stored = &pairSync{store: o.Timings, paths: o.Paths}
+		autoWanted, autoRunning, autoNext, autoDone = find, find, nil, nil
+		if find {
+			autoDone = make(chan struct{})
+			pair, percent, out, done := stored, autoPercent, autoCh, autoDone
+			jobs.Go(func() { autoSync(autoCtx, pair, percent, out, done) })
 		}
-	} else {
-		var after chan struct{}
-		if o.AutoSync {
-			after = make(chan struct{})
-			defer func() { cancel(); <-after }() // Leave no ffmpeg running.
-			go autoSync(ctx, stored, &autoPercent, autoCh, after)
+	}
+	// startTiming starts reading the timing of the pair shown.
+	startTiming := func() {
+		endTiming()
+		var pairCtx context.Context
+		pairCtx, endTiming = context.WithCancel(ctx)
+		index, sampledCh, indexSide = make(chan indexed, 1), make(chan sampledMsg, 2), new(atomic.Int32)
+		timing = timingState{phaseStart: time.Now()}
+		if o.Measure {
+			// A measurement scores against the full packet list, so it reads it first
+			// and in the foreground, as always.
+			timing.fullPhase = fullOff
+			paths, side, out := o.Paths, indexSide, index
+			jobs.Go(func() { buildIndex(pairCtx, paths, side, out) })
+			return
 		}
-		job := &timingJob{after: after, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
 		if o.NoFullScan {
 			timing.fullPhase = fullOff
 		}
-		go job.run(ctx)
+		job := &timingJob{after: autoDone, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: indexSide, throttle: &scanThrottle, samples: sampledCh, full: index, scanned: &scanned}
+		jobs.Go(func() { job.run(pairCtx) })
 	}
+	startAuto(o.AutoSync)
+	startTiming()
+	// The list in the panel. What it says about each file is read in the background.
+	type releaseRead struct {
+		at    int
+		facts string
+		size  [2]int
+	}
+	reads := make(chan releaseRead, len(releases))
+	rows := make([]panelRow, len(releases))
+	for i, name := range shortNames(releases) {
+		rows[i].name = name
+		if o.Measure {
+			continue
+		}
+		path := releases[i]
+		jobs.Go(func() {
+			r := releaseRead{at: i, facts: "Could not be read"}
+			if s, err := media.Probe(ctx, path); err == nil {
+				r.facts = releaseFacts(s)
+				r.size[0], r.size[1] = displaySize(ctx, path)
+			}
+			reads <- r
+		})
+	}
+	listReleases := func() {
+		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked}
+		renderer.call(func() { showPanel(p) })
+	}
+	listReleases()
 	dumpOptions := func() {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
@@ -874,6 +954,17 @@ func run(o Options, startupOnly bool) error {
 			return
 		}
 		switch key {
+		case keyPanel:
+			if barBuilt && !o.Measure {
+				panelOn = !panelOn
+				onMain(func() {
+					if panelOn {
+						C.show_panel(1)
+					} else {
+						C.show_panel(0)
+					}
+				})
+			}
 		case keyDumpOptions:
 			dumpOptions()
 		case keyFullscreen:
@@ -939,10 +1030,11 @@ func run(o Options, startupOnly bool) error {
 	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
 	var native [2]float64   // Picture rates read from the installed packet index.
 	var nativeConstant [2]bool
-	rateOfB := false                                  // See syncRelation.
-	var undo *syncRelation                            // The relation before the automatic or locked sync, until sync is changed otherwise.
-	autoWanted, autoRunning := o.AutoSync, o.AutoSync // An automatic sync may still be applied; is still being found.
-	var autoNext *autoFound
+	rateOfB := false       // See syncRelation.
+	var undo *syncRelation // The relation before the automatic or locked sync, until sync is changed otherwise.
+	// leftIsNew is set while the pair shown came about by changing the left side: an
+	// automatic sync then moves the left picture to the right one, not the other way round.
+	leftIsNew := false
 	// nativeFPS is what the status shows as each source's own rate: the index
 	// rate once installed, mpv's container rate before. mean is true when the
 	// packets are not at one constant rate, so the figure is an average.
@@ -1587,7 +1679,22 @@ func run(o Options, startupOnly bool) error {
 		}
 		return settle()
 	}
-	// applyAuto puts an automatic sync in force. A stays where it is.
+	// landLeft moves A to the picture that belongs to B's at shown, which follow then
+	// finds again. Without a map both are at the same time.
+	landLeft := func(m *timeline.TimeMap, shown float64) error {
+		if fps := cs[1].mapping().FPS; fps > 0 {
+			shown += .5 / fps // The middle of the picture, so that rounding cannot tip it.
+		}
+		if m != nil {
+			shown, _ = m.Inverse().At(shown)
+		}
+		if e := cs[0].cmd("seek", strconv.FormatFloat(math.Max(0, shown), 'f', 9, 64), "absolute+exact"); e != nil {
+			return e
+		}
+		return settle()
+	}
+	// applyAuto puts an automatic sync in force. A stays where it is, unless it is the
+	// side that was changed.
 	applyAuto := func(m timeline.TimeMap, atB bool) error {
 		controlling = true
 		defer func() { controlling = false }()
@@ -1595,12 +1702,18 @@ func run(o Options, startupOnly bool) error {
 		if e := pause(true); e != nil {
 			return e
 		}
+		shown := cs[1].framePTS()
 		if undo == nil {
 			before := currentRelation()
 			undo = &before
 		}
 		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset, rateOfB: atB}); e != nil {
 			return e
+		}
+		if leftIsNew {
+			if e := landLeft(&m, shown); e != nil {
+				return e
+			}
 		}
 		if e := follow(); e != nil {
 			return e
@@ -1754,6 +1867,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		f := *autoNext
 		autoNext = nil
+		if stored.turned {
+			f = f.swapped()
+		}
 		var e error
 		switch {
 		case !autoWanted || aligning:
@@ -1814,6 +1930,18 @@ func run(o Options, startupOnly bool) error {
 				fmt.Printf("control warning: %v\n", e)
 			}
 			notices.post(time.Now(), fitNotice("FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC", noticeMax))
+		}
+		for drained := false; !drained; {
+			select {
+			case r := <-reads:
+				rows[r.at].facts = r.facts
+				if r.size != [2]int{} {
+					sizes[r.at] = r.size
+				}
+				listReleases()
+			default:
+				drained = true
+			}
 		}
 		pollAuto()
 		playingFlag.Store(!paused)
@@ -2415,6 +2543,9 @@ func run(o Options, startupOnly bool) error {
 				case now.Before(percentUntil):
 					picture = fmt.Sprintf("%d%%", lastPercent)
 				}
+				if side := onSide.active(now); side != "" && (full || !panelOn) {
+					picture = strings.TrimSuffix(side+" - "+picture, " - ")
+				}
 				if picture != lastPicture {
 					text := C.CString(picture)
 					C.picture_readout(text)
@@ -2455,8 +2586,249 @@ func run(o Options, startupOnly bool) error {
 		followerDecoderAhead = false
 		cs[0].id, cs[1].id = latest[0], latest[1]
 	}
+	// openSide loads a side's file into its player, paused on the first picture. Input
+	// waits meanwhile, except for the split and what only concerns the window.
+	openSide := func(side int) error {
+		c := &cs[side]
+		c.loaded, c.eof, c.seeking, c.completionPending = false, false, false, false
+		serial := c.serial
+		if e := c.cmd("loadfile", o.Paths[side]); e != nil {
+			return e
+		}
+		for end := time.Now().Add(20 * time.Second); !c.loaded || c.restarts == c.loadedAt || c.serial == serial || c.seeking; time.Sleep(time.Millisecond) {
+			if e := keepInput(); e != nil {
+				return e
+			}
+			if e := pump(); e != nil {
+				return e
+			}
+			if time.Now().After(end) {
+				return fmt.Errorf("load timeout")
+			}
+		}
+		// Asked for, not only observed: a value like the old file's is not reported again.
+		number := func(name string) float64 { v, _ := strconv.ParseFloat(c.get(name), 64); return v }
+		c.duration, c.fps = number("duration"), number("container-fps")
+		c.startPTS = c.pts()
+		c.currentPTS, c.presentedPTS = c.startPTS, c.startPTS
+		c.isHDR = slices.Contains([]string{"pq", "hlg"}, c.get("video-params/gamma"))
+		c.eof = c.get("eof-reached") == "yes"
+		return nil
+	}
+	// showSides puts these two releases on the left and right. The film stays where it
+	// is, playing or paused: a side that keeps its release keeps its picture, and a new
+	// one comes to the same time, or to the same picture if the pair's sync is stored.
+	// Everything about the pair before ends here, unless the sides are only swapped: the
+	// sync in force is then turned round, and one still being found goes on.
+	showSides := func(want [2]int) error {
+		if want == sides {
+			return nil
+		}
+		swap := want == [2]int{sides[1], sides[0]}
+		if swap && hand.on {
+			if e := cancelManual(); e != nil {
+				return e
+			}
+		}
+		controlling = true
+		defer func() { controlling = false }()
+		onMain(func() { C.forward_detach() })
+		if e := holdService(); e != nil {
+			return e
+		}
+		playing := !paused && !pairHold
+		pairHold, tapResume, paused = false, false, true
+		if hand.on {
+			endManual()
+		}
+		if e := pause(true); e != nil {
+			return e
+		}
+		endTiming()
+		var turned syncRelation
+		var turnedUndo *syncRelation
+		if swap {
+			if aligning { // The pair moved by hand is what counts.
+				if e := matchShown(); e != nil {
+					return e
+				}
+				autoWanted = false
+			}
+			turned = currentRelation().swapped(cs[0].offset)
+			if undo != nil {
+				u := undo.swapped(cs[0].offset)
+				turnedUndo = &u
+			}
+		} else {
+			endAuto()
+		}
+		side := 0 // The one that gets another file.
+		if want[0] == sides[0] {
+			side = 1
+		}
+		shown := cs[1].framePTS()
+		onPicture, onSide = noticeBoard{}, noticeBoard{}
+		name := []string{"LEFT", "RIGHT"}[side]
+		before := sides
+		set := func(s [2]int) {
+			sides, o.Paths = s, [2]string{releases[s[0]], releases[s[1]]}
+			listReleases()
+		}
+		set(want)
+		if swap {
+			renderer.swap(&cs)
+			name = "SWAPPED - RIGHT"
+			side = 1
+		} else {
+			if !o.Measure {
+				lastPicture = fmt.Sprintf("%s: LOADING %d", name, want[side]+1)
+				text := C.CString(lastPicture)
+				renderer.call(func() { C.picture_readout(text) })
+				C.free(unsafe.Pointer(text))
+			}
+			if e := openSide(side); e != nil {
+				if mainInt(func() C.int { return C.poll_events() }) != 0 {
+					return e // Quitting.
+				}
+				fmt.Printf("control warning: release %d: %v\n", want[side]+1, e)
+				set(before)
+				if e := openSide(side); e != nil {
+					return e
+				}
+				onPicture.post(time.Now(), fmt.Sprintf("COULD NOT OPEN RELEASE %d", want[side]+1))
+			}
+		}
+		onSide.post(time.Now(), fmt.Sprintf("%s: %d OF %d", name, sides[side]+1, len(releases)))
+		if !o.Measure {
+			was := [2]int{o.CanvasWidth, o.CanvasHeight}
+			fitCanvas()
+			onMain(func() { C.set_natural_size(C.int(natural[0]), C.int(natural[1])) })
+			if was != [2]int{o.CanvasWidth, o.CanvasHeight} {
+				drawn := [2]int{cs[0].renders, cs[1].renders}
+				renderer.resize(o.CanvasWidth, o.CanvasHeight)
+				for end := time.Now().Add(5 * time.Second); cs[0].renders == drawn[0] || cs[1].renders == drawn[1]; time.Sleep(time.Millisecond) {
+					if e := pump(); e != nil {
+						return e
+					}
+					if time.Now().After(end) {
+						return fmt.Errorf("no picture in the new size")
+					}
+				}
+			}
+		}
+		// As for a pair just opened. What was set on the command line, or by hand, was
+		// for the pair before.
+		o.ContentOffsets, cs[0].offset = [2]float64{}, 0
+		o.AutoSync = o.AutoSync || o.AutoSyncOthers
+		if e := commitRelation(turned); e != nil {
+			return e
+		}
+		undo, aligning, leftIsNew = turnedUndo, false, side == 0
+		followerHeld, repairRestart, repairSerial = false, [2]int{-1, -1}, [2]int{-1, -1}
+		reentry.reset()
+		native, nativeConstant = [2]float64{}, [2]bool{}
+		indexReceived, indexInstalled, pendingIndex, truth = false, false, nil, [2]source{}
+		alignmentError, fallbackReason, statusNote = nil, "", ""
+		for i := range cs {
+			c := &cs[i]
+			c.src, c.selectionFrames, c.noMatch = source{}, nil, false
+			c.grid, c.hasGrid, c.gridOnly = timeline.Grid{}, false, false
+			c.rebase(c.pts())
+		}
+		var known *timeline.TimeMap // The new pair's sync, if it was stored.
+		if swap {
+			stored.turned = !stored.turned
+			if mode == syncAuto {
+				onPicture.post(time.Now(), syncedNotice(autoFound{m: *o.FrameAlignment.Map}))
+			}
+		} else if o.AutoSync {
+			if r, ok := loadPair(ctx, o.Timings, o.Paths); ok {
+				unsynced := currentRelation()
+				undo, known = &unsynced, &r.Map
+				if e := commitRelation(syncRelation{mode: syncAuto, rateOfB: r.RateOfB, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: known}}); e != nil {
+					return e
+				}
+				if onPicture.text == "" {
+					onPicture.post(time.Now(), syncedNotice(autoFound{m: r.Map}))
+				}
+			}
+		}
+		if !swap {
+			startAuto(o.AutoSync && known == nil)
+		}
+		startTiming()
+		if side == 0 {
+			if e := landLeft(known, shown); e != nil {
+				return e
+			}
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		renderer.publish(&cs)
+		for i := range cs {
+			frontPTS[i], frontSerial[i] = cs[i].framePTS(), cs[i].serial
+		}
+		fmt.Printf("sides: left %d, right %d, synced=%t, A=%.6f B=%.6f\n", sides[0]+1, sides[1]+1, mode == syncAuto, cs[0].framePTS(), cs[1].framePTS())
+		if playing {
+			paused = false
+			return pause(false)
+		}
+		return nil
+	}
+	// releaseControl is what a key or click of the panel does.
+	releaseControl := func(key, side int) error {
+		switch {
+		case key == keySwapSides:
+			return showSides([2]int{sides[1], sides[0]})
+		case key == keyPick || key >= keyMarkRelease:
+			mark := key - keyMarkRelease
+			if key == keyPick {
+				mark = sides[1-side]
+			}
+			if mark == picked {
+				mark = -1
+			}
+			picked = mark
+			listReleases()
+			if key == keyPick {
+				text := "PICK REMOVED"
+				if picked >= 0 {
+					text = fmt.Sprintf("PICKED: %d OF %d", picked+1, len(releases))
+				}
+				onSide.post(time.Now(), text)
+			}
+			return nil
+		case key >= keyPutRelease:
+			return showSides(putRelease(sides, key-keyPutRelease, side))
+		}
+		// Presses that came while a file was loading are taken together, so that only
+		// the last release is loaded.
+		at := 1 - side
+		target := sides[at]
+		for {
+			step := 1
+			if key == keyPrevRelease {
+				step = -1
+			}
+			target = nextRelease(target, step, sides[side], len(releases))
+			event := backlog.next(nextInput)
+			k, s := decodeInput(event)
+			if (k == keyNextRelease || k == keyPrevRelease) && s == side {
+				key = k
+				continue
+			}
+			if event != 0 {
+				backlog.events = slices.Insert(backlog.events, 0, event)
+			}
+			return showSides(putRelease(sides, target, at))
+		}
+	}
 	dispatchControl := func(key, side int) error {
 		var e error
+		if key == keyEscape && cancelDrag() {
+			return nil
+		}
 		if key != 0 {
 			onPicture.dismiss()
 		}
@@ -2482,7 +2854,7 @@ func run(o Options, startupOnly bool) error {
 						return e
 					}
 				}
-			case isUIKey(key):
+			case isUIKey(key), isReleaseKey(key):
 			default:
 				return nil
 			}
@@ -2548,8 +2920,11 @@ func run(o Options, startupOnly bool) error {
 		case keyRateChoice:
 			e = rateKey(side)
 		default:
-			if isUIKey(key) {
+			switch {
+			case isUIKey(key):
 				uiControl(key)
+			case isReleaseKey(key):
+				e = releaseControl(key, side)
 			}
 		}
 		return e
@@ -2847,7 +3222,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || key == keyEscape || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || isReleaseKey(key) || key == keyEscape || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented

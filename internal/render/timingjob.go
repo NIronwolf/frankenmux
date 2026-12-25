@@ -40,6 +40,7 @@ type timingJob struct {
 	throttle *throttleStatus // Whether low priority and pausing took effect; may be nil.
 	samples  chan<- sampledMsg
 	full     chan<- indexed
+	scanned  *gosync.Map     // Full scans by path, so that a file is read once however often it changes sides; may be nil.
 	after    <-chan struct{} // The full scan waits for this, so it does not slow the automatic sync down; may be nil.
 }
 
@@ -123,8 +124,7 @@ func (j *timingJob) run(ctx context.Context) {
 			break
 		}
 		j.side.Store(int32(i))
-		r.sources[i], r.err = probeBackground(ctx, j.paths[i], j.playing, j.throttle)
-		if r.err != nil {
+		if r.sources[i], r.err = j.scan(ctx, j.paths[i]); r.err != nil {
 			break
 		}
 		r.grids[i] = timeline.Summarize(r.sources[i].Timeline)
@@ -140,4 +140,18 @@ func (j *timingJob) run(ctx context.Context) {
 	}
 	r.elapsed = time.Since(t)
 	j.full <- r
+}
+
+// scan is the full scan of one file, from this session's memory if it was read before.
+func (j *timingJob) scan(ctx context.Context, path string) (source, error) {
+	if j.scanned != nil {
+		if s, ok := j.scanned.Load(path); ok {
+			return s.(source), nil
+		}
+	}
+	s, err := probeBackground(ctx, path, j.playing, j.throttle)
+	if err == nil && j.scanned != nil {
+		j.scanned.Store(path, s)
+	}
+	return s, err
 }

@@ -219,8 +219,12 @@ func (o *overlay) applyTheme() {
 	}
 }
 
+func showPanel(panelState) {}
+
+func cancelDrag() bool { return false }
+
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h, px, py, pw, ph C.int) {
+func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
 	o := &ov
 	if !o.inited {
 		o.init()

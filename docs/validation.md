@@ -45,8 +45,17 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease' -v -count=1
+```
+
+`TestReleasePanel` moves the pointer in a visible window, so a real mouse over it makes it
+fail. On GNOME the tests can run on a display of their own, which also keeps windows away
+from the person at the machine:
+
+```sh
+dbus-run-session -- mutter --headless --wayland --no-x11 --virtual-monitor 2560x1440 --wayland-display fmtest &
+WAYLAND_DISPLAY=fmtest DISPLAY= FRANKENMUX_GUI_SYNC=smoke go test ...
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
@@ -71,9 +80,14 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   25 pictures a second without an automatic sync, S and K, a lock at either rate checked over the
   whole film and in playback, and opening it again. `TestManualSyncFullScreen` (visible, a second) has the same mode's
   buttons come and go. With `-tags mpvgl` all three run without buttons, by keys alone.
+  And `TestReleasesInApp` (hidden, about ten seconds): another release on the right, the left and
+  swapped, during the first sync, in manual sync mode and in playback, checked by the picture
+  numbers. `TestReleasesDeclaredSync` (hidden, two seconds): a sync given on the command line stays with
+  the first pair. `TestReleasePanel` (visible, about 15 seconds, only with the `imgui` tag): the panel by mouse, and
+  the window's size through all of it.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the two
-  `TestAutoSync...` tests, `TestWindowSizes` and the three `TestManualSync...` tests. The two unanchored diagnostics
+  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests and the three `TestRelease...` tests. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -113,10 +127,10 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes`, `TestManualSyncFullScreen` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
-| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates` | hidden | composed picture identities after the sync, jumps, keys and through playback |
+| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
 | `TestOwnerLifecycle` | hidden | initialization failure cleanup (already hidden before this change) |
 | `TestColorOutput`, `TestDecoderColor` | hidden | the C probe opens its own hidden window and reads the backbuffer before swap (already hidden before this change); not on-screen color |

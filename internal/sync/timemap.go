@@ -78,6 +78,16 @@ func (m TimeMap) Shifted(d float64) TimeMap {
 	return out
 }
 
+// Inverse is the same correspondence with the two files changed over: A's time for
+// each moment of B.
+func (m TimeMap) Inverse() TimeMap {
+	out := TimeMap{Scale: 1 / m.Scale, Segments: make([]Segment, len(m.Segments))}
+	for i, s := range m.Segments {
+		out.Segments[i] = Segment{m.Scale*s.From + s.Shift, -s.Shift / m.Scale}
+	}
+	return out
+}
+
 // Validate rejects a map that cannot be used, such as a damaged stored one.
 func (m TimeMap) Validate() error {
 	if !Finite(m.Scale) || m.Scale < .01 || m.Scale > 100 || len(m.Segments) == 0 {

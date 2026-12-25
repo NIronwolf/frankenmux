@@ -3,6 +3,7 @@ package render
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -338,12 +339,12 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit} {
+	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}
 	}
-	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit, keyEscape} {
+	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit, keyEscape, keyNextRelease, keyPrevRelease, keySwapSides, keyPick, keyPutRelease} {
 		if isUIKey(key) {
 			t.Errorf("key %d is frame-affecting or quit and must not jump the backlog", key)
 		}
@@ -357,15 +358,16 @@ func TestSyncKeys(t *testing.T) {
 	taken := map[int]string{
 		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 72: "H", 47: "slash", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
+		65: "A", 74: "J", 76: "L", 83: "S", 75: "K",
 	}
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"
 	}
-	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R", keyUndo: "Backspace"} {
+	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyPick: "P", keyPanel: "C"} {
 		if other, clash := taken[k]; clash {
 			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
 		}
-		if isSyncKey(k) != (k != keyUndo) || isUIKey(k) || isHelpKey(k) {
+		if isSyncKey(k) != slices.Contains([]int{keySetAnchor, keySyncMode, keyRateChoice}, k) || isUIKey(k) != (k == keyPanel) || isHelpKey(k) {
 			t.Fatalf("sync key %s misclassified", name)
 		}
 		taken[k] = name
@@ -388,17 +390,21 @@ func TestWindowSize(t *testing.T) {
 		natural [2]int
 		scale   float64
 		room    [2]int
+		panel   int
 		want    [2]int
 	}{
-		{"100%", hd, 1, [2]int{3840, 2000}, [2]int{1920, 1080 + strip}},
-		{"50%", hd, .5, [2]int{3840, 2000}, [2]int{960, 540 + strip}},
-		{"exactly fits", hd, 1, [2]int{1920, 1080 + strip}, [2]int{1920, 1080 + strip}},
-		{"200% limited by height", hd, 2, [2]int{3840, 1156}, [2]int{1920, 1080 + strip}},
-		{"4K on a full HD display", [2]int{3840, 2160}, 1, [2]int{1920, 1016}, [2]int{1671, 940 + strip}},
-		{"wide film limited by width", [2]int{3840, 1600}, 1, [2]int{1920, 1016}, [2]int{1920, 800 + strip}},
-		{"largest that fits enlarges", [2]int{640, 360}, 0, [2]int{1920, 1156}, [2]int{1920, 1080 + strip}},
+		{"100%", hd, 1, [2]int{3840, 2000}, 0, [2]int{1920, 1080 + strip}},
+		{"50%", hd, .5, [2]int{3840, 2000}, 0, [2]int{960, 540 + strip}},
+		{"exactly fits", hd, 1, [2]int{1920, 1080 + strip}, 0, [2]int{1920, 1080 + strip}},
+		{"200% limited by height", hd, 2, [2]int{3840, 1156}, 0, [2]int{1920, 1080 + strip}},
+		{"4K on a full HD display", [2]int{3840, 2160}, 1, [2]int{1920, 1016}, 0, [2]int{1671, 940 + strip}},
+		{"wide film limited by width", [2]int{3840, 1600}, 1, [2]int{1920, 1016}, 0, [2]int{1920, 800 + strip}},
+		{"largest that fits enlarges", [2]int{640, 360}, 0, [2]int{1920, 1156}, 0, [2]int{1920, 1080 + strip}},
+		{"the panel beside it", hd, 1, [2]int{3840, 2000}, 300, [2]int{2220, 1080 + strip}},
+		{"a small picture keeps two thirds", [2]int{427, 240}, 1, [2]int{3840, 2000}, 300, [2]int{640, 240 + strip}},
+		{"what the panel leaves", hd, 1, [2]int{1920, 2000}, 300, [2]int{1920, 911 + strip}},
 	} {
-		if got := windowSize(c.natural, c.scale, c.room, strip); got != c.want {
+		if got := windowSize(c.natural, c.scale, c.room, strip, c.panel); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

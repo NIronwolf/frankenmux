@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package render
+
+import (
+	"fmt"
+	"math"
+	"path/filepath"
+	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
+)
+
+// Choosing among several releases of one film (issue 113): a panel beside the film
+// lists them, and any of them can be put on the left or right. This file has its keys
+// and words; render.go has what a change does to the players, imgui_overlay.go the
+// drawing.
+
+// Keys of the panel, as GLFW codes. Up and Down change the right side, which is the
+// one that is tried out; Shift means the left one.
+const (
+	keyNextRelease = 264 // Down
+	keyPrevRelease = 265 // Up
+	keySwapSides   = 88  // X
+	keyPick        = 80  // P
+	keyPanel       = 67  // C, for choices.
+
+	// What the mouse asks for in the panel: these plus the number of a release. They
+	// are past every key.
+	keyPutRelease  = 2000 // On the left, or with the Shift bit on the right.
+	keyMarkRelease = 4000
+)
+
+// isReleaseKey reports whether a key or click is about the list of releases.
+func isReleaseKey(key int) bool {
+	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyPick || key >= keyPutRelease
+}
+
+// nextRelease is the release step away from from in a list of n, going round at the
+// ends and passing over skip, which is on the other side.
+func nextRelease(from, step, skip, n int) int {
+	for {
+		if from = (from + step + n) % n; from != skip {
+			return from
+		}
+	}
+}
+
+// putRelease is the pair after release i goes to side. One that is on the other side
+// changes places with what is there.
+func putRelease(sides [2]int, i, side int) [2]int {
+	if sides[1-side] == i {
+		return [2]int{sides[1], sides[0]}
+	}
+	sides[side] = i
+	return sides
+}
+
+// panelRow is one release in the list.
+type panelRow struct {
+	name  string
+	facts string // Two lines; empty until the file is read.
+}
+
+// panelState is what the panel shows.
+type panelState struct {
+	rows   []panelRow
+	sides  [2]int // The releases on the left and right.
+	picked int    // -1 for none.
+}
+
+const (
+	nameBreaks = " ._-/"
+	nameOpens  = "([{"
+)
+
+// shortNames tells the files apart by what their names do not have in common at the
+// start, which is mostly the film's title. Files with the same name go by their folder.
+func shortNames(paths []string) []string {
+	names := make([]string, len(paths))
+	count := map[string]int{}
+	for i, p := range paths {
+		names[i] = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+		count[names[i]]++
+	}
+	for i, p := range paths {
+		if count[names[i]] > 1 {
+			names[i] = filepath.Base(filepath.Dir(p)) + "/" + names[i]
+		}
+	}
+	common := names[0]
+	for _, n := range names {
+		for !strings.HasPrefix(n, common) {
+			common = common[:len(common)-1]
+		}
+	}
+	cut := max(strings.LastIndexAny(common, nameBreaks)+1, strings.LastIndexAny(common, nameOpens))
+	for _, n := range names {
+		if cut == len(n) {
+			return names
+		}
+	}
+	for i := range names {
+		names[i] = names[i][cut:]
+	}
+	return names
+}
+
+var codecNames = map[string]string{
+	"h264": "H.264", "mpeg2video": "MPEG-2", "mpeg4": "MPEG-4", "vc1": "VC-1",
+}
+
+var kindNames = map[media.Kind]string{
+	media.KindSDR: "SDR", media.KindHDR10: "HDR10", media.KindHLG: "HLG", media.KindPQ: "HDR (PQ)",
+	media.KindHDR10Plus: "HDR10+", media.KindDolbyVision: "Dolby Vision",
+}
+
+// releaseFacts are the two lines about a file in the list. What is not known is left out.
+func releaseFacts(s media.Source) string {
+	if len(s.Video) == 0 {
+		return "No picture found in this file"
+	}
+	v := s.Video[0]
+	var picture, data []string
+	if w, h := v.Width.Or(0), v.Height.Or(0); w > 0 && h > 0 {
+		picture = append(picture, fmt.Sprintf("%dx%d", w, h))
+	}
+	if c, ok := v.Codec.Get(); ok {
+		if n := codecNames[c]; n != "" {
+			c = n
+		}
+		picture = append(picture, strings.ToUpper(c))
+	}
+	rate, ok := v.AvgFrameRate.Get()
+	if !ok {
+		rate, ok = v.RealFrameRate.Get()
+	}
+	if ok {
+		picture = append(picture, rateName(rate.Float())+" fps")
+	}
+	if k := kindNames[v.Color.Class.Kind]; k != "" {
+		data = append(data, k)
+	}
+	bits, ok := v.BitRate.Get()
+	if !ok {
+		bits, ok = s.Container.BitRate.Get()
+	}
+	if ok {
+		data = append(data, fmt.Sprintf("%.1f Mb/s", float64(bits)/1e6))
+	}
+	if size, ok := s.Container.Size.Get(); ok {
+		if size >= 1e9 {
+			data = append(data, fmt.Sprintf("%.1f GB", float64(size)/1e9))
+		} else {
+			data = append(data, fmt.Sprintf("%.0f MB", math.Ceil(float64(size)/1e6)))
+		}
+	}
+	return strings.Join(picture, ", ") + "\n" + strings.Join(data, ", ")
+}

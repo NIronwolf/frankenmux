@@ -37,6 +37,11 @@ void composite(panel *, panel *);
 void status_readout(const char *);
 void picture_readout(const char *); // one line over the picture, "" for none
 int strip_pixels(int lines);
+void show_panel(int on);  // window thread: room for the panel beside the picture
+int panel_pixels(void);   // its full width; 0 when it is hidden
+int panel_beside(void);   // its width in the window as it is
+void force_redraw(void);  // the next composite draws, whatever it thinks has changed
+void panel_resize(panel *, int, int);
 double process_cpu(void);
 long peak_memory_kib(void);
 

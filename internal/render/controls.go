@@ -148,8 +148,8 @@ func (b *inputBacklog) next(read func() int) int {
 // keyQuit is the decoded key code for quit: Q, or the window's close button.
 const keyQuit = 81
 
-// keyEscape gets out of an action in progress, which is manual sync mode; otherwise it
-// does nothing.
+// keyEscape gets out of an action in progress, which is a release being dragged or manual
+// sync mode; otherwise it does nothing.
 const keyEscape = 256
 
 // keyAltDigit is Alt+0, and Alt+1 to Alt+9 follow it. The queue gives them codes of
@@ -192,14 +192,17 @@ func naturalSize(a, canvas [2]int) [2]int {
 }
 
 // windowSize is the window content that shows a picture of size natural at scale
-// (0: as large as fits) with strip pixels below it, within room. A scale that does
-// not fit becomes the largest that does.
-func windowSize(natural [2]int, scale float64, room [2]int, strip int) [2]int {
-	fit := math.Min(float64(room[0])/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
+// (0: as large as fits) with strip pixels below it and the panel beside it, within
+// room. A scale that does not fit becomes the largest that does. The panel is that many
+// pixels wide, or a third of the window if that is less (beside in native.c).
+func windowSize(natural [2]int, scale float64, room [2]int, strip, panel int) [2]int {
+	wide := max(room[0]-panel, room[0]*2/3)
+	fit := math.Min(float64(wide)/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
 	if scale == 0 || scale > fit {
 		scale = fit
 	}
-	return [2]int{max(1, int(math.Round(float64(natural[0])*scale))), max(1, int(math.Round(float64(natural[1])*scale))) + strip}
+	w := max(1, int(math.Round(float64(natural[0])*scale)))
+	return [2]int{w + min(panel, w/2), max(1, int(math.Round(float64(natural[1])*scale))) + strip}
 }
 
 // isUIKey reports whether a control only prints or changes the window, so it
@@ -208,7 +211,7 @@ func windowSize(natural [2]int, scale float64, room [2]int, strip int) [2]int {
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyDumpOptions || key == keyFullscreen || isHelpKey(key)
+	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isHelpKey(key)
 }
 
 // GLFW key codes for the help key. H is 72. The slash key is 47; with Shift it
@@ -248,6 +251,11 @@ var hotkeys = []struct{ keys, action string }{
 	{"R / Shift+R", "cycle the rate used for A / B: from the index, then 23.976, 24, 25, ..."},
 	{"Backspace", "undo the automatic or locked sync"},
 	{"Mouse drag (left button)", "move the vertical split"},
+	{"Down / Up", "next / previous release on the right (Shift: on the left)"},
+	{"X", "swap left and right"},
+	{"P / Shift+P", "mark the right / left release as your pick, or take the mark away"},
+	{"C", "show / hide the list of releases"},
+	{"Mouse on the list", "click: to the right (Shift: to the left); or drag onto either half of the film"},
 	{"D", "print all effective mpv options (not in manual sync)"},
 	{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200% of A, or what fits"},
 	{"Alt+4", "window for the largest picture that fits the display"},

@@ -38,18 +38,18 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
 picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
-status strip comes on top of that size. A picture that does not fit the usable part of the
+status strip and the panel with the releases come on top of that size. A picture that does not fit the usable part of the
 display gets the largest size that does. After resizing by hand the picture fits the
 window and is never stretched. The strip's last line always starts with the real
 percentage, and a new one shows over the picture for a moment. When A and B have
 different shapes, both lie in one frame with the shape of the larger file, and the
 window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
 
-F, and only F, turns full screen on and off. It shows the picture without the strip, on
+F, and only F, turns full screen on and off. It shows the picture without the strip and the panel, on
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
-which is manual sync mode; otherwise it does nothing. Q and the window's close button quit.
+which is manual sync mode or the drag of a release; otherwise it does nothing. Q and the window's close button quit.
 
 On Wayland a program is not told where its window is or how much of the display is free.
 The app asks once at the start, with a maximized window that is never shown, so the size
@@ -57,6 +57,35 @@ that fits is that of the display the desktop chose then. The desktop alone place
 the window: after growing it may reach past the edge of the screen. Full screen
 goes to the first display, and GNOME may maximize a window that opens almost as large as
 the display (black bars at the sides; the size keys undo that).
+
+**Several releases.** Give two or more files of one film:
+
+```sh
+bin/frankenmux-wipe 'release 1.mkv' 'release 2.mkv' 'release 3.mkv'
+```
+
+The first two are shown left and right (A and B in the status strip). A panel beside the film
+lists all of them with the part of the name that differs, the size, codec, picture rate, SDR or
+HDR, bit rate and file size, and which one is on the left and right. A long list scrolls inside
+the panel. To put another release on a side:
+
+- click it for the right side, Shift+click for the left;
+- or drag it onto the left or right half of the film; Escape or letting go elsewhere cancels;
+- or press Down or Up for the next or previous one on the right, with Shift on the left.
+
+A release that is on the other side already changes places with the one there; X does that too.
+The other side keeps its picture, and the place in the film, the split and playing or pausing
+stay as they are. The new pair is synced like a pair that is opened: from the stored result at
+once, or in the background with the progress over the picture. What was given for the first pair
+on the command line (`--offset-*`, `--aligned-*`) does not apply to later pairs, which are
+synced automatically unless `--no-auto-sync` is given. Manual sync mode ends without locking
+when a side changes. While a file opens the old picture stays and says `RIGHT: LOADING 3`.
+
+P marks the release on the right as your pick, Shift+P the left one, and the button in the list
+any of them; the same again takes the mark away. It is only a mark, for as long as the window is open.
+C hides the panel or shows it again. The window keeps its size through all of this; the size
+keys go by the release that is on the left when they are pressed. The panel is 300 units wide, but never
+more than a third of the window. A build without the `imgui` tag has the keys but no panel.
 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both

@@ -87,3 +87,26 @@ func TestWholeFilmPictures(t *testing.T) {
 		t.Error("the map in force was changed in place")
 	}
 }
+
+// The inverse names, for every moment both files have, the moment it came from.
+func TestTimeMapInverse(t *testing.T) {
+	for _, m := range []TimeMap{
+		{Scale: 1, Segments: []Segment{{0, 3}}},
+		{Scale: 1, Segments: []Segment{{0, 0}, {8, -4}}},                 // Only A has 4 to 8.
+		{Scale: 24. / 25, Segments: []Segment{{0, 2}, {10, 5}, {20, 4}}}, // Then only B has something, then A.
+	} {
+		inverse := m.Inverse()
+		if e := inverse.Validate(); e != nil {
+			t.Fatal(e)
+		}
+		for a := .05; a < 30; a += .1 {
+			b, ok := m.At(a)
+			if !ok {
+				continue
+			}
+			if back, ok := inverse.At(b); !ok || math.Abs(back-a) > 1e-9 {
+				t.Errorf("%+v: A %.2f is B %.2f, and that is A %.2f (%t)", m, a, b, back, ok)
+			}
+		}
+	}
+}

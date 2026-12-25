@@ -212,10 +212,11 @@ func run() error {
 		if o.Duration == 0 && o.Measure {
 			o.Duration = 60
 		}
-	} else if flag.NArg() == 2 {
-		o.Paths = [2]string{flag.Arg(0), flag.Arg(1)}
-		// A sync given on the command line is the one to use.
-		o.AutoSync = !noAutoSync && !o.Measure && !alignmentRequested && !offsetRequested
+	} else if flag.NArg() == 2 || flag.NArg() > 2 && !o.Measure {
+		o.Paths, o.More = [2]string{flag.Arg(0), flag.Arg(1)}, flag.Args()[2:]
+		// A sync given on the command line is the one to use, for the pair it was given for.
+		o.AutoSyncOthers = !noAutoSync && !o.Measure
+		o.AutoSync = o.AutoSyncOthers && !alignmentRequested && !offsetRequested
 		if !o.Measure {
 			// Real files: remember their measured timing between runs. A failure
 			// to open the cache only costs the re-measuring.
@@ -232,7 +233,7 @@ func run() error {
 			o.Duration = 60
 		}
 	} else if !o.Diag {
-		return fmt.Errorf("provide two paths, or --measure / --diag")
+		return fmt.Errorf("provide two or more releases of one film (exactly two with --measure), or --measure / --diag")
 	}
 	return render.Run(o)
 }

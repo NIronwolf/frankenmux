@@ -233,6 +233,47 @@ func (r *renderOwner) refresh(c *core) {
 	c.renders = r.renders[i]
 	c.id = r.ids[i]
 }
+
+// swap changes the two sides over: each player goes on with what it has.
+func (r *renderOwner) swap(cs *[2]core) {
+	r.call(func() {
+		r.panels[0], r.panels[1] = r.panels[1], r.panels[0]
+		r.serial[0], r.serial[1] = r.serial[1], r.serial[0]
+		r.renders[0], r.renders[1] = r.renders[1], r.renders[0]
+		r.ids[0], r.ids[1] = r.ids[1], r.ids[0]
+		r.images[0], r.images[1] = r.images[1], r.images[0]
+		cs[0], cs[1] = cs[1], cs[0]
+		cs[0].coreIndex, cs[1].coreIndex = 0, 1
+	})
+}
+
+// resize gives both sides another picture size. The window keeps what it shows until
+// publish.
+func (r *renderOwner) resize(w, h int) {
+	r.call(func() {
+		r.published = false
+		for i := range r.panels {
+			C.panel_resize(r.panels[i], C.int(w), C.int(h))
+			r.images[i] = nil
+		}
+	})
+}
+
+// publish shows what both sides have now, whatever was on screen before. The caller has
+// paused and settled them.
+func (r *renderOwner) publish(cs *[2]core) {
+	r.call(func() {
+		for i := range cs {
+			r.refresh(&cs[i])
+			C.panel_commit(cs[i].p)
+			r.panels[i].front_revision = cs[i].p.front_revision
+		}
+		C.force_redraw()
+		C.composite(cs[0].p, cs[1].p)
+		r.published = true
+	})
+}
+
 func (r *renderOwner) close() {
 	// Both render contexts are gone before either client is terminated.
 	r.call(func() {
@@ -379,6 +420,9 @@ func windowState() (w, h int, percent float64, full bool) {
 	})
 	return
 }
+
+// panelBeside is the width of the panel in the window as it is.
+func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); return }
 
 func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(a), C.int(m)) }) }
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }

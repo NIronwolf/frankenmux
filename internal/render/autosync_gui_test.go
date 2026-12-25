@@ -181,7 +181,9 @@ func TestAutoSyncHoldsWhereBHasNothing(t *testing.T) {
 			return e
 		}
 		holding := 0
-		for end := time.Now().Add(15 * time.Second); r.cs[0].framePTS() < 9; {
+		// Not up to 9 s: a second after the gap the stalled seek is sent once more, and
+		// B rightly shows a later picture.
+		for end := time.Now().Add(15 * time.Second); r.cs[0].framePTS() < 8.7; {
 			if time.Now().After(end) {
 				return fmt.Errorf("A did not get past the gap, it is at %.3f s", r.cs[0].framePTS())
 			}

@@ -49,10 +49,20 @@ func LoadPairSync(ctx context.Context, store TimingStore, paths [2]string) (time
 	return r.Map, ok
 }
 
+// loadPair also finds a sync that was only stored with the sides the other way round.
 func loadPair(ctx context.Context, store TimingStore, paths [2]string) (pairRecord, bool) {
 	if store == nil {
 		return pairRecord{}, false
 	}
+	if r, ok := loadOrdered(ctx, store, paths); ok {
+		return r, true
+	}
+	r, _ := loadOrdered(ctx, store, [2]string{paths[1], paths[0]})
+	r = r.swapped()
+	return r, r.Schema != 0
+}
+
+func loadOrdered(ctx context.Context, store TimingStore, paths [2]string) (pairRecord, bool) {
 	e, err := store.Pair(ctx, paths)
 	if err != nil {
 		return pairRecord{}, false
@@ -69,10 +79,32 @@ func savePairSync(ctx context.Context, store TimingStore, paths [2]string, m tim
 	return savePair(ctx, store, paths, pairRecord{Schema: pairSchema, Map: m})
 }
 
+// savePair stores r for the pair, and turned round for the same pair with its sides
+// swapped, so that both always say the same.
 func savePair(ctx context.Context, store TimingStore, paths [2]string, r pairRecord) error {
 	if store == nil {
 		return nil
 	}
+	if err := saveOrdered(ctx, store, paths, r); err != nil || paths[0] == paths[1] {
+		return err
+	}
+	return saveOrdered(ctx, store, [2]string{paths[1], paths[0]}, r.swapped())
+}
+
+// swapped is r for the pair with its sides swapped, both playing as fast as before. The
+// zero record, which reads as absent, has no other form.
+func (r pairRecord) swapped() pairRecord {
+	if r.Map.Validate() != nil {
+		return pairRecord{}
+	}
+	out := pairRecord{Schema: r.Schema, Map: r.Map.Inverse(), RateOfB: !r.RateOfB && math.Abs(r.Map.Scale-1) > 1e-9}
+	if out.Map.Validate() != nil {
+		return pairRecord{}
+	}
+	return out
+}
+
+func saveOrdered(ctx context.Context, store TimingStore, paths [2]string, r pairRecord) error {
 	e, err := store.Pair(ctx, paths)
 	if err != nil {
 		return err
@@ -92,6 +124,10 @@ type pairSync struct {
 	mu     sync.Mutex
 	locked bool
 	under  pairRecord // What unlock stores again; the zero record reads as absent.
+
+	// Playback loop only: the sides on screen are the other way round than paths. What
+	// comes from the automatic sync, and what lock stores, is turned round then.
+	turned bool
 }
 
 // found stores an automatic sync.
@@ -111,7 +147,11 @@ func (p *pairSync) lock(ctx context.Context, m timeline.TimeMap, rateOfB bool) e
 	defer p.mu.Unlock()
 	p.locked = true
 	p.under, _ = loadPair(ctx, p.store, p.paths)
-	return savePair(ctx, p.store, p.paths, pairRecord{pairSchema, m, rateOfB})
+	r := pairRecord{pairSchema, m, rateOfB}
+	if p.turned {
+		r = r.swapped()
+	}
+	return savePair(ctx, p.store, p.paths, r)
 }
 
 // unlock stores again what was there before lock, if that was the last thing stored.
@@ -158,6 +198,30 @@ func autoSync(ctx context.Context, pair *pairSync, percent *atomic.Int32, out ch
 		}
 	}
 	out <- autoFound{m: r.Map, final: true, err: err}
+}
+
+// swapped is the answer for the pair with its sides swapped.
+func (f autoFound) swapped() autoFound {
+	if f.err == nil {
+		r := pairRecord{pairSchema, f.m, f.rateOfB}.swapped()
+		if f.m, f.rateOfB = r.Map, r.RateOfB; r.Schema == 0 {
+			f.err = fmt.Errorf("the sync cannot be turned round")
+		}
+	}
+	return f
+}
+
+// swapped is the relation for the pair with its sides swapped. offsetA is A's content
+// offset; the result needs none on either side.
+func (r syncRelation) swapped(offsetA float64) syncRelation {
+	if r.alignment == nil && r.offsetB == offsetA {
+		return syncRelation{}
+	}
+	p := pairRecord{pairSchema, r.timeMap(offsetA), r.rateOfB}.swapped()
+	if p.Schema == 0 {
+		return syncRelation{}
+	}
+	return syncRelation{mode: syncAuto, rateOfB: p.RateOfB, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &p.Map}}
 }
 
 func mapText(m timeline.TimeMap) string {
