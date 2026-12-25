@@ -143,8 +143,8 @@ func cancelDrag() bool {
 }
 
 // overlayWants decides on the startup thread whether an event is ImGui's. A press on a
-// group belongs to it until the release, so the split does not follow that drag; a drag
-// of the split goes on across a group.
+// group belongs to it until the release. The split does not follow the mouse on a group or
+// in such a drag.
 func overlayWants(e overlayEvent) bool {
 	o := &ov
 	want := false
@@ -174,7 +174,6 @@ func overlayWants(e overlayEvent) bool {
 				o.alted.Store(e.mods&C.GLFW_MOD_ALT != 0)
 				o.pressed = true
 				o.held.Store(true)
-				C.overlay_grab(1)
 				if steps := o.steps.Load(); steps != nil {
 					for _, b := range *steps {
 						if b.has(o.x, o.y) {
@@ -188,13 +187,13 @@ func overlayWants(e overlayEvent) bool {
 			want = o.pressed
 			o.pressed = false
 			o.held.Store(false)
-			C.overlay_grab(0)
 			if o.stepping != 0 {
 				C.overlay_key(C.int(o.stepping), C.GLFW_RELEASE, e.mods)
 				o.stepping = 0
 			}
 		}
 	}
+	C.overlay_grab(glfwBool(o.inside || o.pressed))
 	if want {
 		o.input.Store(true)
 	}
@@ -590,6 +589,11 @@ func injectMouse(x, y float64, press bool, mods int) {
 		frankenmuxOverlayEvent(1, C.ov_cursor, 0, 0, 0, C.double(x), C.double(y))
 		frankenmuxOverlayEvent(1, C.ov_button, C.GLFW_MOUSE_BUTTON_LEFT, glfwBool(press), C.int(mods), 0, 0)
 	})
+}
+
+// injectMove only moves the pointer, whatever is pressed.
+func injectMove(x, y float64) {
+	onMain(func() { frankenmuxOverlayEvent(1, C.ov_cursor, 0, 0, 0, C.double(x), C.double(y)) })
 }
 
 // injectWheel turns the wheel by lines where the pointer is, for GUI tests.

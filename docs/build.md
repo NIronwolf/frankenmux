@@ -229,14 +229,18 @@ IN REFERENCE`, and so does `FULL SCAN DONE`. Long messages
 are cut at a word boundary with `...`; the console keeps the full text. Runs with
 `--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair.
 
-Drag with the left mouse button to move the vertical split. D prints all effective
+The vertical split follows the mouse over the picture, without a click. A thin white line marks
+it and fades out about a second after the mouse rests. The split stays where it was
+when the mouse leaves the picture, and the row, the panel and the buttons do not move it. A click on the
+picture (press and let go in place) holds the split; another click lets it follow again. The sound
+panel shows one picture, without a split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
 A build without the `imgui` tag has no row and no buttons; there ? prints the list of all keys to stdout. The [status glossary](status-glossary.md) explains every term in the status
 strip, title and console warnings.
 The title shows playing/paused, both PTS, HDR and playback-health warnings.
 Status properties arrive through typed mpv observations; the title updates at
 most four times per second. The compositor retains unchanged frames, redrawing
-for video, split, geometry and expose changes.
+for video, split, its line, geometry and expose changes.
 Only A is heard; B is always muted. Both retain their audio clocks. Paused seek/step reads the
 reference's reported double-precision PTS after playback restart, exact-seeks B,
 and verifies its reported PTS, retrying up to three times. Timeline mapping is
@@ -287,7 +291,7 @@ never committed under an older PTS. `pause(true)` publishes "no deferred waits" 
 the render owner before it pauses either core (it used to wait for the first
 settle pump). A Windows pause from playback waits for 100 ms without new frames,
 then exact-follows B if the covered pair differs. That wait keeps servicing input:
-the wipe split follows a drag, quit is honoured at once, and the controls that
+the split follows the mouse, quit is honoured at once, and the controls that
 never touch a picture (help, window size, fullscreen, volume, options dump) run immediately; other keys
 pressed meanwhile are queued in order and dispatched afterwards, because a
 control (especially a frame step) must not count the late picture as its own, so
@@ -347,7 +351,7 @@ to a scratch drive before building/testing when system-drive space is limited.
 
 Laptop checklist: record GPU, driver, mpv/FFmpeg versions and selected backend;
 open paths containing spaces and Unicode and a drive-letter/UNC pair; run visibly
-for at least 60 seconds, pause/resume, seek, step both directions, drag the split;
+for at least 60 seconds, pause/resume, seek, step both directions, move the split;
 confirm aspect ratios and the HDR warning. Run both measurement variants below,
 record drops, CPU/GPU time and memory. Compare color against standalone mpv with
 the same options and obtain owner verification of color and wipe.

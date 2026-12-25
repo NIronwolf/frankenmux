@@ -427,6 +427,13 @@ func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); retur
 // rowPixels is the height kept free for the row of controls under the film.
 func rowPixels() (h int) { onMain(func() { h = int(C.row_pixels()) }); return }
 
+// splitState is where the split is, 0 to 1, whether it is held there, and how much of its
+// line shows.
+func splitState() (at float64, held bool, line float64) {
+	onMain(func() { at, held, line = float64(C.split()), C.split_held() != 0, float64(C.split_line()) })
+	return
+}
+
 func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(a), C.int(m)) }) }
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }
 func takeKey() (int, int)   { return decodeInput(int(mainInt(func() C.int { return C.input() }))) }

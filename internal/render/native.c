@@ -7,6 +7,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GL/glcorearb.h>
 #include <GLFW/glfw3.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -315,6 +316,68 @@ static void draw_picture_text(rect r, int w) {
   draw_text(picture_text, x, y, pixel, w);
 }
 
+// The mouse on the film (window thread). The split follows it there and stays where it
+// was elsewhere. A click, which is a press let go in place, holds the split; another one
+// lets it follow again.
+enum { click_units = 4 };
+static double mouse_x, mouse_y, press_x, press_y;
+static int film_pressed, film_dragged, split_hold;
+static _Atomic double split_shown = -1e9; // When the mouse last moved on the film.
+static int on_film(double *at) {
+  int w, h;
+  unsigned long long g = geometry;
+  rect r = picture_rect(g);
+  glfwGetWindowSize(window, &w, &h);
+  if (measuring || single || w <= 0 || h <= 0 || r.w <= 0) return 0;
+#ifdef FRANKENMUX_IMGUI
+  if (overlay_mouse) return 0;
+#endif
+  double x = mouse_x * geometry_w(g) / w - r.x, y = mouse_y * geometry_h(g) / h - (geometry_h(g) - r.y - r.h);
+  if (x < 0 || x > r.w || y < 0 || y > r.h) return 0;
+  *at = x / r.w;
+  return 1;
+}
+static void split_follow(void) {
+  double at;
+  if (!on_film(&at)) return;
+  split_shown = glfwGetTime();
+  if (!split_hold) wipe = at;
+}
+void film_move(double x, double y) {
+  if (x == mouse_x && y == mouse_y) return;
+  mouse_x = x; mouse_y = y;
+  if (film_pressed && (fabs(x - press_x) > click_units || fabs(y - press_y) > click_units))
+    film_dragged = 1; // Not a click any more: here a drag of the film can move the window (#127).
+  split_follow();
+}
+void film_button(int pressed) {
+  double at;
+  if (pressed) {
+    film_pressed = on_film(&at); film_dragged = 0;
+    press_x = mouse_x; press_y = mouse_y;
+    return;
+  }
+  if (film_pressed && !film_dragged) {
+    split_hold = !split_hold;
+    split_follow();
+  }
+  film_pressed = 0;
+}
+#ifndef FRANKENMUX_IMGUI
+static void on_cursor(GLFWwindow *w, double x, double y) { (void)w; film_move(x, y); }
+static void on_button(GLFWwindow *w, int button, int action, int mods) {
+  (void)w; (void)mods;
+  if (button == GLFW_MOUSE_BUTTON_LEFT) film_button(action == GLFW_PRESS);
+}
+#endif
+// split_line is how much of the white line at the split shows: all of it while the mouse
+// moves, and none a good second after that.
+float split_line(void) {
+  double left = 1.3 - (glfwGetTime() - split_shown);
+  return single || left <= 0 ? 0 : left >= .3 ? 1 : (float)(left / .3);
+}
+
+static int uniform_mark, uniform_mark_wide;
 static int uniform_a, uniform_b, uniform_wipe, uniform_size, uniform_origin, uniform_view;
 static _Atomic int perf_enabled;
 static double profile_draw, profile_swap, profile_swap_max, profile_panel, profile_panel_max;
@@ -791,6 +854,12 @@ int window_open(int w, int h, int visible) {
   composed_ids[0] = composed_ids[1] = -1;
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
+  wipe = .5; split_shown = -1e9;
+  mouse_x = mouse_y = -1; film_pressed = split_hold = 0;
+#ifndef FRANKENMUX_IMGUI
+  glfwSetCursorPosCallback(window, on_cursor);
+  glfwSetMouseButtonCallback(window, on_button);
+#endif
   glfwGetFramebufferSize(window, &w, &h);
   set_geometry(w, h);
   status_text[0] = picture_text[0] = 0; strip_height = row_on = 0;
@@ -803,10 +872,11 @@ int window_open(int w, int h, int visible) {
                                 "Position=vec4(p*2.-1.,0,1);}");
   unsigned f =
       compile(GL_FRAGMENT_SHADER,
-              "#version 330\nuniform sampler2D a,b;uniform float wipe;uniform "
+              "#version 330\nuniform sampler2D a,b;uniform float wipe,mark,mark_wide;uniform "
               "vec2 size,origin,view;out vec4 color;void main(){ivec2 "
               "p=clamp(ivec2((gl_FragCoord.xy-origin)/view*size),ivec2(0),ivec2(size)-1);p.y=int(size.y)-1-p.y;color=p.x<int("
-              "size.x*wipe)?texelFetch(a,p,0):texelFetch(b,p,0);}");
+              "size.x*wipe)?texelFetch(a,p,0):texelFetch(b,p,0);"
+              "if(abs(gl_FragCoord.x-origin.x-view.x*wipe)<mark_wide/2.)color=mix(color,vec4(1),mark);}");
   program = glCreateProgram();
   glAttachShader(program, v);
   glAttachShader(program, f);
@@ -825,6 +895,8 @@ int window_open(int w, int h, int visible) {
   uniform_a = glGetUniformLocation(program, "a");
   uniform_b = glGetUniformLocation(program, "b");
   uniform_wipe = glGetUniformLocation(program, "wipe");
+  uniform_mark = glGetUniformLocation(program, "mark");
+  uniform_mark_wide = glGetUniformLocation(program, "mark_wide");
   uniform_size = glGetUniformLocation(program, "size");
   uniform_origin = glGetUniformLocation(program, "origin");
   uniform_view = glGetUniformLocation(program, "view");
@@ -863,26 +935,10 @@ int input(void) {
   int result = 0;
   result=forward_dequeue();if (!result) result=dequeue_key();
   if (measuring && result) fprintf(stderr, "key_dequeue encoded=%d queue=%d/%d\n", result, key_head, key_tail);
-#ifdef FRANKENMUX_IMGUI
-  if (!measuring && !single && !overlay_mouse && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
-#else
-  if (!measuring && !single && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
-#endif
-    double x, y;
-    int w, h;
-    unsigned long long g = geometry;
-    rect r = picture_rect(g);
-    glfwGetCursorPos(window, &x, &y);
-    glfwGetWindowSize(window, &w, &h);
-    wipe = w > 0 && r.w > 0 ? (x * geometry_w(g) / w - r.x) / r.w : .5;
-    if (wipe < 0)
-      wipe = 0;
-    if (wipe > 1)
-      wipe = 1;
-  }
   return result;
 }
 float split(void) { return wipe; }
+int split_held(void) { return split_hold; }
 void title(const char *s) { glfwSetWindowTitle(window, s); }
 void fullscreen(void) {
   if (glfwGetWindowMonitor(window)) {
@@ -1110,19 +1166,30 @@ void composite(panel *a, panel *b) {
   if (w <= 0 || h <= 0) return;
   static unsigned long long last_g;
   static unsigned long last_a, last_b;
-  static float last_wipe;
+  static float last_wipe, last_line;
+  static double last_drawn, last_picture, cost; // cost is how long a frame takes, on average.
+  const double now = glfwGetTime();
+  const int picture = a->front_revision != last_a || b->front_revision != last_b;
+  if (picture) last_picture = now;
+  // While the film plays, what the mouse moves gets at most a third of the time: on a
+  // slow GPU a frame for every move would take the time that the pictures need.
+  const double pace = now - last_picture < .1 ? 3 * cost : 0;
+  // The line fades at 60 steps a second at most.
+  const float line = split_line();
+  if (line != last_line && now - last_drawn >= fmax(1.0 / 60, pace)) redraw = 1;
 #ifdef FRANKENMUX_IMGUI
   // The overlay asks for frames while it is active or has input, capped near 60 Hz so
   // neither a busy UI nor a moving mouse can spin the owner.
   if ((overlay_frames || overlay_input) && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
 #endif
   // Retain the front buffer until video, split, geometry or an expose changes.
-  if (!redraw && g == last_g && a->front_revision == last_a &&
-      b->front_revision == last_b && wipe == last_wipe) return;
+  if (!redraw && g == last_g && !picture && (wipe == last_wipe || now - last_drawn < pace)) return;
   redraw = 0;
   last_a = a->front_revision;
   last_b = b->front_revision;
   last_wipe = wipe;
+  last_line = line;
+  last_drawn = now;
   if (g != last_g) {
     fprintf(stderr,"framebuffer=%dx%d canvas=%dx%d\n",w,h,a->w,a->h);
     last_g = g;
@@ -1150,7 +1217,9 @@ void composite(panel *a, panel *b) {
   glBindTexture(GL_TEXTURE_2D, b->front_tex);
   glUniform1i(uniform_a, 0);
   glUniform1i(uniform_b, 1);
-  glUniform1f(uniform_wipe, single ? 1 : wipe);
+  glUniform1f(uniform_wipe, single ? 1 : last_wipe);
+  glUniform1f(uniform_mark, line);
+  glUniform1f(uniform_mark_wide, (3 * panel_wide / panel_units + 1) / 2); // 2 pixels, more on a scaled display.
   glUniform2f(uniform_size, a->w, a->h);
   glUniform2f(uniform_origin, x, y);
   glUniform2f(uniform_view, vw, vh);
@@ -1219,6 +1288,7 @@ void composite(panel *a, panel *b) {
     }
   }
   // GPU results are reported later, never synchronously returned.
+  cost += (fmin(glfwGetTime() - now, .05) - cost) / 8; // One slow frame does not count for much.
 }
 #include <time.h>
 #ifndef _WIN32

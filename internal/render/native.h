@@ -20,6 +20,10 @@ int poll_events(void);
 void pump_events(void);
 void wake_main(void); // Windows only; does nothing elsewhere
 float split(void);
+int split_held(void);     // a click holds the split where it is
+float split_line(void);   // how much of the line at the split shows, 0 to 1
+void film_move(double x, double y); // window thread: the mouse, in window coordinates
+void film_button(int pressed);      // and its left button
 void show_single(int on); // the left picture alone
 void title(const char *);
 void fullscreen(void);
@@ -99,7 +103,7 @@ int on_startup_thread(void);
 #ifdef FRANKENMUX_IMGUI
 void overlay_state(int frames, int kb, int mouse);
 void overlay_want(int frames);   // render owner: more frames are needed
-void overlay_grab(int pressed);  // startup thread: the overlay has the mouse button
+void overlay_grab(int pressed);  // startup thread: the mouse is on the overlay
 void overlay_dirty(void);
 void overlay_key(int key, int action, int mods); // startup thread: a step key by mouse
 #endif

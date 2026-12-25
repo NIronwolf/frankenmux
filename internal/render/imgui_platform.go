@@ -12,6 +12,8 @@ package render
 #include <GLFW/glfw3.h>
 void overlay_dirty(void);
 void overlay_touch(void);
+void film_move(double x, double y);
+void film_button(int pressed);
 */
 import "C"
 
@@ -346,9 +348,6 @@ func glfwBool(value bool) C.int {
 
 //export frankenmuxOverlayEvent
 func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.double) {
-	if !platform.ready.Load() {
-		return
-	}
 	if kind == C.ov_cursor {
 		if w := platform.startupWindows[uintptr(id)]; w != nil {
 			if snapshot := w.state.Load(); snapshot != nil {
@@ -357,7 +356,16 @@ func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.doubl
 		}
 	}
 	event := overlayEvent{uintptr(id), kind, a, b, mods, x, y}
-	if !overlayWants(event) {
+	want := platform.ready.Load() && overlayWants(event)
+	if id == 1 { // The film takes what is not on the layer.
+		switch {
+		case kind == C.ov_cursor:
+			C.film_move(x, y)
+		case kind == C.ov_button && a == C.GLFW_MOUSE_BUTTON_LEFT:
+			C.film_button(glfwBool(b == C.GLFW_PRESS))
+		}
+	}
+	if !want {
 		return
 	}
 	platform.Lock()

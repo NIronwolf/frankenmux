@@ -827,7 +827,7 @@ func run(o Options, startupOnly bool) error {
 	// a control never anchors or measures before that picture. Bounded at 1 s.
 	//
 	// Input stays serviced while it waits: input() polls window events and keeps
-	// the wipe split following a drag, quit is honoured at once, and the pure
+	// the split following the mouse, quit is honoured at once, and the pure
 	// window/print controls (isUIKey: help, fullscreen, options dump) run
 	// immediately. Other dequeued key events go to the backlog and are dispatched
 	// in order by the main loop. A frame-affecting control pressed in the window
