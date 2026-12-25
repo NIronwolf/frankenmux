@@ -8,8 +8,12 @@ Read a linked doc only when your task touches it.
 
 ## Non-negotiables
 
-- **Never modify, move, or delete media inputs.** Write only to a configured staging dir.
-  Owner media is read-only validation material. It is never a test dependency.
+- **Agents and tests never modify, move, or delete the owner's media.** It is read-only
+  validation material and never a test dependency.
+- **The app never changes what is inside a media file.** It renames or deletes one only when
+  the person asks for that exact file, under the limits of
+  [ADR 0005](docs/decisions/0005-cleanup-of-originals.md). New files go only to a configured
+  staging dir.
 - **The repo will become public, including all of its history.** Never commit personal
   paths, hosts, inventories, secrets, copyrighted media, or private operational records.
   Owner-only material lives in `local/` (gitignored). Defaults come from the OS.
