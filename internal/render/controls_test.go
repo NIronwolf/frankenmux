@@ -361,11 +361,11 @@ func TestSyncKeys(t *testing.T) {
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"
 	}
-	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R"} {
+	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R", keySuggest: "S", keyNextCut: "N", keyPrevCut: "P", keyGoBack: "Backspace"} {
 		if other, clash := taken[k]; clash {
 			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
 		}
-		if !isSyncKey(k) || isUIKey(k) || isHelpKey(k) {
+		if isSyncKey(k) == isReviewKey(k) || isUIKey(k) || isHelpKey(k) {
 			t.Fatalf("sync key %s misclassified", name)
 		}
 		taken[k] = name

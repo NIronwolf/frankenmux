@@ -27,6 +27,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unsafe"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/autoalign"
 )
 
 var propertyCalls int
@@ -909,6 +911,9 @@ func run(o Options, startupOnly bool) error {
 	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
 	var native [2]float64   // Picture rates read from the installed packet index.
 	var nativeConstant [2]bool
+	var unverified []autoalign.Stretch // Of the accepted suggestion in force, if any.
+	var review alignReview
+	var undo *reviewPlace // The place before the last accepted suggestion, until sync is changed by hand.
 	// nativeFPS is what the status shows as each source's own rate: the index
 	// rate once installed, mpv's container rate before. mean is true when the
 	// packets are not at one constant rate, so the figure is an average.
@@ -1176,6 +1181,7 @@ func run(o Options, startupOnly bool) error {
 			cs[1].offset = cs[0].offset + actual[0] - actual[1]
 		}
 		aligning = false
+		unverified, undo = nil, nil
 		return nil
 	}
 	if o.Measure {
@@ -1413,6 +1419,47 @@ func run(o Options, startupOnly bool) error {
 		}
 		return seek(target)
 	}
+	currentRelation := func() syncRelation {
+		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}, unverified: unverified}
+		if o.FrameAlignment != nil {
+			a := *o.FrameAlignment // adoptPair changes it in place.
+			r.alignment = &a
+		}
+		return r
+	}
+	// commitRelation is the one way a relation comes into force. The caller has
+	// paused the pair, and re-follows or re-seeks B afterwards.
+	commitRelation := func(r syncRelation) error {
+		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(r.alignment)), false); e != nil {
+			return e
+		}
+		o.FrameAlignment, mode, override, unverified = r.alignment, r.mode, r.override, r.unverified
+		cs[1].offset = r.offsetB
+		for i := range cs {
+			cs[i].alignedFPS = r.fps[i]
+		}
+		return nil
+	}
+	// validateRelation checks an alignment against the mapping the cores would
+	// have once it is committed.
+	validateRelation := func(a *timeline.FrameAlignment) error {
+		src := sources()
+		for i := range src {
+			src[i].Frames = cs[i].src.Timeline
+			if a.Kind == timeline.TimestampOffset {
+				continue
+			}
+			src[i].FPS = a.LocalFPS(i)
+			if cs[i].gridOnly {
+				src[i].Frames = nil // Mapped by the grid; the packet list is not one picture per step.
+			}
+			if len(src[i].Frames) == 0 && !gridFits(i, a.LocalFPS(i)) {
+				g, _ := timing.grid(i)
+				return fmt.Errorf("source %d rate %.5f does not fit its measured %.5f over the whole film", i, a.LocalFPS(i), g.Rate)
+			}
+		}
+		return a.Validate(src)
+	}
 	// setSync tries each choice in order inside one pause and commits the first
 	// that validates, then re-follows B under it, so the pair on screen is the
 	// anchor pair of the new relation. It is a control like seek: it runs on the
@@ -1437,21 +1484,7 @@ func run(o Options, startupOnly bool) error {
 			if c.mode != syncTimestamp && !anchoredReady() {
 				err = refuse(refuseNeedsIndex, 0, "anchored modes need the rate check or the packet index (still running, or unavailable)")
 			} else {
-				plan, err = planSync(c.mode, c.override, native, nativeConstant, pair, func(a *timeline.FrameAlignment) error {
-					// Validate against the mapping the cores would have once committed.
-					src := sources()
-					for i := range src {
-						src[i].FPS = a.LocalFPS(i)
-						if cs[i].gridOnly {
-							src[i].Frames = nil // Mapped by the grid; the packet list is not one picture per step.
-						}
-						if len(src[i].Frames) == 0 && !gridFits(i, a.LocalFPS(i)) {
-							g, _ := timing.grid(i)
-							return fmt.Errorf("source %d rate %.5f does not fit its measured %.5f over the whole film", i, a.LocalFPS(i), g.Rate)
-						}
-					}
-					return a.Validate(src)
-				})
+				plan, err = planSync(c.mode, c.override, native, nativeConstant, pair, validateRelation)
 			}
 			if err == nil {
 				chosen, found = c, true
@@ -1476,13 +1509,14 @@ func run(o Options, startupOnly bool) error {
 			fmt.Printf("sync note: skipped %s\n", why)
 		}
 		notices.post(time.Now(), syncChangedNotice(chosen.mode, skips, indexPhaseNow() == indexFailed))
-		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(plan.alignment)), false); e != nil {
+		relation := syncRelation{mode: plan.mode, alignment: plan.alignment, override: chosen.override, offsetB: cs[1].offset, fps: plan.rates}
+		if plan.alignment == nil {
+			relation.offsetB = cs[0].offset + pair[0] - pair[1]
+		}
+		if e := commitRelation(relation); e != nil {
 			return e
 		}
-		if plan.alignment == nil {
-			cs[1].offset = cs[0].offset + pair[0] - pair[1]
-		}
-		o.FrameAlignment, mode, override = plan.alignment, plan.mode, chosen.override
+		undo = nil
 		if plan.mode != syncTimestamp {
 			for i := range chosen.override {
 				if note := overrideNote(i, chosen.override[i], native[i]); note != "" {
@@ -1490,9 +1524,6 @@ func run(o Options, startupOnly bool) error {
 					notices.post(time.Now(), note)
 				}
 			}
-		}
-		for i := range cs {
-			cs[i].alignedFPS = plan.rates[i]
 		}
 		aligning = false
 		if e := follow(); e != nil {
@@ -1506,6 +1537,210 @@ func run(o Options, startupOnly bool) error {
 			return pause(false)
 		}
 		return nil
+	}
+	// Suggested alignments (review.go). A search runs in the background on a copy
+	// of the brightness logs; its result opens a review, which only previews
+	// pairs. Accepting is the one step that commits a relation.
+	type suggestion struct {
+		pieces []autoalign.Piece
+		reason string
+		err    error
+	}
+	foundCh := make(chan suggestion, 1)
+	searching := false
+	var found *suggestion
+	var place reviewPlace // Where the open review was entered.
+	startSuggest := func() {
+		notice := "COMPARING THE CUTS SEEN SO FAR ..."
+		switch {
+		case !o.SuggestAlignment:
+			notice = "SUGGESTIONS ARE OFF - START WITH --SUGGEST-ALIGNMENT"
+		case searching:
+		case !indexInstalled && (timing.fullPhase == fullOff || timing.fullPhase == fullFailed):
+			notice = "NO SUGGESTION - THE FULL SCAN OF THE FILES DID NOT RUN"
+		case !indexInstalled:
+			notice = "NO SUGGESTION YET - STILL READING BOTH FILES - KEEP WATCHING"
+		default:
+			searching = true
+			var logs [2]brightLog
+			var src [2]timeline.Source
+			var rate [2]float64
+			hdr := [2]bool{cs[0].isHDR || cs[0].src.HDR, cs[1].isHDR || cs[1].src.HDR}
+			for i := range cs {
+				logs[i], src[i] = cs[i].bright.snapshot(), cs[i].brightnessSource()
+				rate[i], _ = nativeFPS(i)
+			}
+			playhead := cs[0].framePTS()
+			go func() {
+				t := time.Now()
+				var sides [2]autoalign.Side
+				for i := range sides {
+					sides[i] = logs[i].side(o.Paths[i], src[i], rate[i], hdr[i])
+				}
+				res, err := autoalign.Suggest(ctx, sides[0], sides[1], autoalign.DefaultParams())
+				for i, p := range res.Pieces {
+					landed, fellBack := p.LandingAnchor(playhead)
+					if fellBack != nil {
+						fmt.Printf("suggest note: anchored on the middle match: %v\n", fellBack)
+					}
+					res.Pieces[i] = asAccepted(landed, src)
+				}
+				fmt.Printf("suggest pictures=%d/%d suggestions=%d reason=%q elapsed_ms=%.0f\n", len(sides[0].Samples), len(sides[1].Samples), len(res.Pieces), res.Reason, time.Since(t).Seconds()*1000)
+				foundCh <- suggestion{res.Pieces, res.Reason, err}
+			}()
+		}
+		notices.post(time.Now(), notice)
+	}
+	// showPair shows one picture of each side, paused, whatever the relation says.
+	showPair := func(at [2]float64) error {
+		controlling = true
+		defer func() { controlling = false }()
+		for i := range cs {
+			c := &cs[i]
+			if math.Abs(c.framePTS()-at[i]) < 1e-3 {
+				continue // A seek to the picture shown may report no new picture.
+			}
+			c.p.unpaced = 1
+			defer func() { c.p.unpaced = 0 }()
+			if e := c.cmd("seek-picture", strconv.FormatFloat(at[i], 'f', 9, 64), "absolute+exact"); e != nil {
+				return e
+			}
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		for i := range cs {
+			cs[i].rebase(cs[i].mapping().ObservedStart(cs[i].pts()))
+			if got := cs[i].framePTS(); math.Abs(got-at[i]) > 2e-3 {
+				fmt.Printf("review landing warning: %c target %.6f actual %.6f\n", "AB"[i], at[i], got)
+			}
+		}
+		return nil
+	}
+	reviewing := reviewControls{
+		show: showPair,
+		apply: func(p autoalign.Piece) error {
+			controlling = true
+			defer func() { controlling = false }()
+			a := p.Alignment
+			if e := validateRelation(&a); e != nil {
+				return e
+			}
+			e := commitRelation(syncRelation{mode: alignmentMode(&a), alignment: &a, offsetB: cs[1].offset, fps: [2]float64{a.LocalFPS(0), a.LocalFPS(1)}, unverified: p.Unverified})
+			if e == nil {
+				e = follow()
+			}
+			if e == nil {
+				e = settle()
+			}
+			if e != nil {
+				_ = commitRelation(place.relation)
+				return e
+			}
+			aligning = false
+			before := place
+			undo = &before
+			fmt.Printf("suggest accepted: %s, %d matched cuts\n", syncTitle(mode, &a, 0), len(p.Pairs))
+			notices.post(time.Now(), "ACCEPTED - SPACE PLAYS - BACKSPACE UNDOES IT")
+			return nil
+		},
+		leave: func(resume bool) error {
+			controlling = true
+			defer func() { controlling = false }()
+			if e := commitRelation(place.relation); e != nil {
+				return e
+			}
+			aligning = place.aligning
+			if e := showPair(place.at); e != nil {
+				return e
+			}
+			notices.post(time.Now(), "SUGGESTION NOT USED - EVERYTHING IS AS IT WAS")
+			if resume && place.playing {
+				paused = false
+				return pause(false)
+			}
+			return nil
+		},
+	}
+	// undoAccept restores the relation from before the last accepted suggestion. A
+	// stays where it is, unless what was there was a pair stepped by hand.
+	undoAccept := func() error {
+		if undo == nil {
+			notices.post(time.Now(), "NOTHING TO GO BACK TO")
+			return nil
+		}
+		controlling = true
+		defer func() { controlling = false }()
+		if e := pause(true); e != nil {
+			return e
+		}
+		if e := commitRelation(undo.relation); e != nil {
+			return e
+		}
+		back := *undo
+		undo = nil
+		notices.post(time.Now(), "SUGGESTION UNDONE - SYNC IS AS IT WAS BEFORE")
+		if aligning = back.aligning; aligning {
+			paused = true
+			return showPair(back.at)
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		if !paused {
+			return pause(false)
+		}
+		return settle()
+	}
+	// pollSuggest acts on a finished search. A review pauses the pair, so it waits
+	// for a held or tapped step key to finish.
+	pollSuggest := func() {
+		if found == nil {
+			select {
+			case f := <-foundCh:
+				found, searching = &f, false
+			default:
+				return
+			}
+		}
+		if len(found.pieces) == 0 {
+			reason := found.reason
+			if found.err != nil {
+				reason = found.err.Error()
+			}
+			found = nil
+			notices.post(time.Now(), noSuggestionNotice(reason, brightOn))
+			return
+		}
+		down := false
+		onMain(func() { down = C.forward_read().down != 0 })
+		if down || holdSide >= 0 || tapResume {
+			return
+		}
+		pieces := found.pieces
+		found = nil
+		notices = noticeBoard{}
+		enter := func() error {
+			controlling = true
+			defer func() { controlling = false }()
+			place = reviewPlace{playing: !paused}
+			paused = true
+			if e := pause(true); e != nil {
+				return e
+			}
+			place.relation, place.aligning = currentRelation(), aligning
+			place.at = [2]float64{cs[0].framePTS(), cs[1].framePTS()}
+			aligning = true // The pairs shown are not the relation's.
+			return nil
+		}
+		e := enter()
+		if e == nil {
+			e = review.open(pieces, place.at[0], reviewing)
+		}
+		if e != nil {
+			fmt.Printf("control warning: %v\n", e)
+			notices.post(time.Now(), controlNotice(e))
+		}
 	}
 	// pollTiming takes what the background timing work has produced: sampled
 	// rates, then the full scan, and acts on it. It runs from the main loop and
@@ -1540,6 +1775,7 @@ func run(o Options, startupOnly bool) error {
 			}
 			notices.post(time.Now(), fitNotice("FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC", noticeMax))
 		}
+		pollSuggest()
 		playingFlag.Store(!paused)
 		// The yielding state is read on every poll; each failure kind is reported
 		// once. A priority failure must not hide a later suspension failure.
@@ -2126,19 +2362,28 @@ func run(o Options, startupOnly bool) error {
 			af, am, as, ak := rateOf(0)
 			bf, bm, bs, bk := rateOf(1)
 			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
-			if aligning {
+			if review.active() {
+				status += " REVIEW"
+			} else if aligning {
 				status += " ALIGNING (UNVALIDATED)"
 			} else if pairWaiting {
 				status += " PAIR WAIT"
 			} else if !valid {
 				status += noMatchStatus(outside)
+			} else if unverifiedAt(unverified, frontPTS[0]) {
+				status += " UNVERIFIED STRETCH"
 			}
 			readout := syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
 			if tag := timing.verified(); mode != syncTimestamp && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
-			status += statusNote + "\n" + readout
-			if !o.Measure {
+			status += statusNote + "\n"
+			if review.active() {
+				status += review.lines(notices.active(time.Now()))
+			} else {
+				status += readout
+			}
+			if !o.Measure && !review.active() {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
 				// scoring was built on.
@@ -2184,7 +2429,22 @@ func run(o Options, startupOnly bool) error {
 		if key != 0 && key != 46 {
 			tapResume = false
 		}
+		if review.active() {
+			if handled, err := review.key(key, side, reviewing); handled || err != nil {
+				return err
+			}
+		}
 		switch key {
+		case keySuggest:
+			startSuggest()
+		case keyNextCut, keyPrevCut:
+			if o.SuggestAlignment {
+				notices.post(time.Now(), "NO SUGGESTION TO STEP THROUGH - PRESS S FIRST")
+			}
+		case keyGoBack:
+			if o.SuggestAlignment {
+				e = undoAccept()
+			}
 		case 32:
 			paused = !paused
 			e = pause(paused)
@@ -2521,7 +2781,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || o.SuggestAlignment && isReviewKey(key) || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented

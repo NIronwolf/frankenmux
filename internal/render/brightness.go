@@ -3,6 +3,7 @@ package render
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/autoalign"
@@ -139,6 +140,12 @@ func (b *brightLog) keep(w *brightWait) {
 	last := &b.kept[len(b.kept)-1]
 	*last = append(*last, p)
 	b.n++
+}
+
+// snapshot is a copy another goroutine can read while this log grows: kept
+// measurements and runs are only ever appended, never changed.
+func (b *brightLog) snapshot() brightLog {
+	return brightLog{runs: slices.Clone(b.runs), kept: slices.Clone(b.kept), n: b.n}
 }
 
 // each visits every kept measurement with the packet index's exact timestamp and

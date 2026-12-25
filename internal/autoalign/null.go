@@ -78,7 +78,8 @@ func (m *matcher) null(ctx context.Context, piece, b []point, h hypothesis, t0, 
 	stretches := intersect(clip(m.scannedB, lo, hi+m.tau), aInB)
 	sum := sha256.Sum256([]byte(m.a.ID + "\x00" + m.b.ID + "\x00" + DetectorVersion))
 	seed1, seed2 := binary.LittleEndian.Uint64(sum[:8]), binary.LittleEndian.Uint64(sum[8:16])
-	workers := min(runtime.GOMAXPROCS(0), nullBatch)
+	// Half the processors: a search runs while the pair plays.
+	workers := min(max(1, runtime.GOMAXPROCS(0)/2), nullBatch)
 	if len(b) > 0 && len(piece) > 0 && (b[len(b)-1].t-b[0].t+piece[len(piece)-1].t-piece[0].t)/m.tau > manyBins {
 		workers = min(workers, 4) // Each worker holds its own histogram.
 	}

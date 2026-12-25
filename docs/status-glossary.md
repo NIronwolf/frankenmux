@@ -35,6 +35,12 @@ The third reads like
 | NO MATCH | B has no picture matching A's position, for example when B is shorter. |
 | NO MATCH OUTSIDE ALIGNED RANGE | The alignment in force covers only part of A (a scoped alignment), and A is outside it. There is no mapping there, so B holds the mapped picture of the nearest end of that stretch, and the position is never counted as a match or a mismatch ([ADR 0004](decisions/0004-scoped-alignment-no-matching-frame.md)). |
 | RANGE A x-y | The stretch of A, in local seconds, that a scoped alignment covers. Shown after the anchors. Setting an anchor by hand replaces it with the whole file. |
+| REVIEW | You are looking at a suggested alignment. The pictures shown are a matched cut; the sync you had is unchanged until you press Enter. |
+| SUGGESTED: B 3.000 S LATER - A 0:00:03 TO 0:01:24 | (Replaces the sync line during a review.) What Enter would apply: each moment comes 3 seconds later in file B, for that stretch of A. `B AT 0.959x SPEED` means B is played at that speed, picture for picture, as for a PAL speed-up. `1 OF 2 (S: NEXT)` means there are more suggestions. |
+| UNVERIFIED 0:12:01 (in a review) | How much of that stretch has no evidence behind it, mostly parts you have not played. The same alignment is assumed to hold there. |
+| SCORE 0.62 | How clearly the suggestion passed its weakest check: 0.50 just passed, 1.00 is the most. It is not a probability that the pictures match. |
+| CUT 3 OF 25 SAME PICTURE? | Which matched cut is on screen. Your eyes decide whether both sides show the same picture. |
+| UNVERIFIED STRETCH | You accepted a suggestion and A is in a part of it without evidence. The pair follows it all the same. |
 | PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED | The picture list could not be read and A and B have different frame rates, so the program keeps playing from the frame rates you declared on the command line without being able to check them. |
 
 The fourth line carries messages. While the picture list (the packet index) is
@@ -63,6 +69,10 @@ than expected replaces it for 5 seconds.
 | ANCHORED ... - SKIPPED (mode): (reason) | M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
 | SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
 | BRIGHTNESS MEASURING OFF - (reason) | The program stopped measuring the brightness of the pictures you play (used for alignment suggestions) for the rest of this session, because playback dropped pictures or could not keep up, or the graphics card was too slow. Playback itself is unaffected and what was measured so far is kept. `--no-brightness` never starts it. |
+| NO SUGGESTION YET - (reason) - WATCH MORE OF BOTH FILES | S found too few cuts that line up in what you have played. Keep playing and press S again. |
+| NO SUGGESTION - (reason) - TRY ANOTHER PART | The cuts seen fit more than one alignment, fit only roughly, or are too regular (or flicker), so none is offered. |
+| SUGGESTIONS ARE OFF - START WITH --SUGGEST-ALIGNMENT | S does nothing until the program is started with that option. |
+| ACCEPTED ... / SUGGESTION NOT USED ... / SUGGESTION UNDONE ... / NOTHING TO GO BACK TO | What Enter or Backspace just did. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

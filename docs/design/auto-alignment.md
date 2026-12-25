@@ -672,6 +672,10 @@ the only way to reach Accept, so the evidence is always on screen:
 
 When the widget layer lands, this view is replaced by a table with the same data.
 
+> **First version (#88).** Text only, in the existing strip: the graphical event
+> timeline is left out. Keys are S (suggest, next suggestion), N and P (cuts), Enter
+> (accept) and Backspace (go back); Escape still quits.
+
 ## 11. Synthetic fixtures needed
 
 `internal/testmedia` already has: shot lists with hard cuts, dissolves, fades through black, a
