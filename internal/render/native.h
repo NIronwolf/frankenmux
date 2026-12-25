@@ -20,6 +20,7 @@ int poll_events(void);
 void pump_events(void);
 void wake_main(void); // Windows only; does nothing elsewhere
 float split(void);
+void show_single(int on); // the left picture alone
 void title(const char *);
 void fullscreen(void);
 void dump_options(mpv_handle *, int);

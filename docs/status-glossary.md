@@ -1,8 +1,8 @@
 # Status glossary
 
 What the words in the comparison window mean. Each term below is one the wipe
-prototype (`bin/frankenmux-wipe`) actually shows or prints. Press H or ? in the
-window to print the hotkeys and the path to this file.
+prototype (`bin/frankenmux-wipe`) actually shows or prints. Press ? in the
+window to show the keys.
 
 Film analogy used throughout: a source file is a reel. Each picture is a frame
 on that reel. The status strip is like the frame counter and footage counter on a
@@ -26,8 +26,9 @@ The third reads like
 | SYNC TIMESTAMP | B follows A by timestamp. `B OFFSET s` appears when the pair you last set moved B's timeline by `s` seconds. |
 | SYNC ANCHORED SAME CADENCE | A and B share one declared rate and are tied together at the two anchor pictures. |
 | SYNC ANCHORED UNEQUAL CADENCE | A and B have different declared rates (for example 23.976 and 25, a PAL speed-up) and are tied together at the two anchor pictures; B plays at the speed that makes the pictures line up. |
-| ANCHORS A x B y | The local timestamps of the two pictures declared to be the same moment. Set with Enter, by switching mode, by resuming or seeking after stepping, or with the `--aligned-frame-*` flags. |
-| (OVERRIDE A), (OVERRIDE B) | That side's rate was set by hand (the R key or an `--aligned-fps*` flag) instead of read from its picture list. |
+| SOUND 3 OF 11 FROM RELEASE 1 - DELAY 20.510 S | (Second line, in the sound panel.) The selected sound track, and how much later than its own file's time it is played, in seconds, nudge included. Negative is earlier. `NOT HEARD` means it is silent at the moment; the panel says why. |
+| ANCHORS A x B y | The local timestamps of the two pictures declared to be the same moment. Set with Enter, by resuming or seeking after stepping, or with the `--aligned-frame-*` flags. |
+| (OVERRIDE A), (OVERRIDE B) | That side's rate was set by hand (an `--aligned-fps*` flag) instead of read from its picture list. |
 | INDEX | The picture's number counted from the start of the file, like a frame counter. `?` means no number could be worked out. |
 | PACKET SERIAL EST | INDEX was counted from the file's own list of picture timestamps. It is still an estimate (EST): it is not read from the picture itself. |
 | CFR EST | INDEX was calculated as time times frame rate, assuming a steady frame rate (CFR, constant frame rate). Used until the file's picture list is ready, so it can be off if the file's timing is irregular. |
@@ -47,28 +48,27 @@ than expected replaces it for 5 seconds.
 | SYNCED - B 21.6 S LATER (over the picture) (- CHANGES ONCE / 2 TIMES) | The whole film is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
 | NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same film after all. Shown over the picture until you press a key, as is the next one. |
 | NOT SYNCED - COULD NOT READ BOTH FILES | Reading or decoding one of the files in the background failed. Nothing was changed; the console says why. |
-| CHECKING RATES 3 S - ANCHORED SYNC NEEDS IT | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. Anchored sync (M, R) becomes available when it ends. |
-| RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED) | The quick check finished. Anchored sync works from the measured rates; the full scan is still running to verify them. |
-| FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL DONE | The background full read of file B's picture list has run for 42 seconds. It runs at low priority and slows down while the pair plays. |
-| FULL SCAN DONE - ANCHORED SYNC VERIFIED | The full scan agreed with the measured rates. |
+| CHECKING RATES 3 S | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. |
+| RATES MEASURED | The quick check finished. The full scan is still running to verify them. |
+| FULL SCAN (B) 42 S | The background full read of file B's picture list has run for 42 seconds. It runs at low priority and slows down while the pair plays. |
+| FULL SCAN DONE | The full scan agreed with the measured rates. |
 | FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC | The full scan showed that the anchored relation does not hold (the pictures are not on one steady rate). The window returned to timestamp sync with the pair on screen as the offset; the console says why. |
 | RATES SAMPLED - NO FULL SCAN WILL RUN / FULL SCAN FAILED - RATES STAY UNVERIFIED | The full scan was switched off (`--no-full-scan`) or failed. The measured rates are used as they are. |
 | A LABEL 23.81 IS 23.976 | File A says it runs at 23.81 pictures a second but its timestamps run at 23.976. The measured rate is used. |
 | A ODD RATE 23.986 (LABEL 23.81) | File A runs at a steady rate that is not a standard one, so it drifts against a standard copy over the running time. The measured rate is used. |
 | B DROPPED PICTURES: 20 - FIRST AT 240 S | Whole pictures are missing from file B (about 20, the first at 240 seconds). Counting pictures from an anchor slips by one at each. |
-| A TIMING VARIABLE OR SPLICED | File A's pictures are not on one steady rate (a variable-rate or spliced file). Anchored sync is off for it unless you give a rate with R. |
+| A TIMING VARIABLE OR SPLICED | File A's pictures are not on one steady rate (a variable-rate or spliced file). Anchored sync is off for it unless you give its rate with `--aligned-fps`. |
 | DRIFT 11.5 MS OVER FILM VS 23.976 | (Console only.) A steady rate a hair off the standard one; the drift is under a quarter picture, so the file is usable. |
 | (UNVERIFIED), (SAMPLED) on the sync line | The anchored mode runs on measured rates the full scan has not confirmed yet (UNVERIFIED), or will not confirm (SAMPLED). |
-| INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT | The picture list of file A (or B) has been read for 12 seconds so far. Anchored sync modes (Shift+M, R) cannot start until it is done. There is no percentage: the reader does not report one. |
-| INDEX UNAVAILABLE - ANCHORED SYNC OFF | Reading the picture list failed. Anchored modes stay unavailable. |
-| PACKET INDEX READY - ANCHORED SYNC AVAILABLE | The picture list finished loading. |
-| WAIT: STILL INDEXING - SYNC UNCHANGED | You pressed Shift+M or R before the index was ready. Nothing changed and nothing is queued: press the key again once indexing is done. |
-| SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
-| ANCHORED ... - SKIPPED (mode): (reason) | Shift+M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
-| SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
+| INDEXING PACKETS (A) 12 S | The picture list of file A (or B) has been read for 12 seconds so far. There is no percentage: the reader does not report one. |
+| INDEX UNAVAILABLE | Reading the picture list failed. Anchored modes stay unavailable. |
+| PACKET INDEX READY | The picture list finished loading. |
+| SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN` or `RATE DOES NOT FIT PACKETS`. |
 | RIGHT: LOADING 3, LEFT: LOADING 3 | (Over the picture.) Release 3 of the list is being opened for that side. The old picture stays until it is there. |
 | RIGHT: 3 OF 8, LEFT: 3 OF 8, SWAPPED - RIGHT: 3 OF 8 | (Over the picture, only while the panel with the releases is hidden.) What is on that side now, or that the two changed places. |
-| PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that release with P, or took the mark away. |
+| PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that release with G, or took the mark away. |
+| SOUND 3 OF 11: RELEASE 1 FRENCH - 10 MS LATER - KEPT | (Same, in the sound panel.) The sound track you selected, its nudge if it has one, and whether you keep it. |
+| SOUND OFF, SOUND ON, VOLUME 80% | (Over the picture.) M, - or = was pressed. |
 | COULD NOT OPEN RELEASE 3 | (Over the picture.) The file did not open, so the side shows what it showed before. |
 | SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync, or the one you locked. |
 | SYNC LOCKED - B 3.042 S LATER | (Over the picture.) You locked the pair on screen in manual sync mode. It holds for the whole film and is used again next time. |

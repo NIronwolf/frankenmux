@@ -30,7 +30,7 @@ const noticeMax = 70
 // statusGlyphSet is every character the strip can draw (status_chars in
 // native.c, plus the line break). TestStatusGlyphSetMatchesNative keeps the two
 // in step.
-const statusGlyphSet = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%\n"
+const statusGlyphSet = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%J\n"
 
 // noticeBoard holds the one control notice that is on screen. A newer notice
 // replaces an older one.
@@ -160,9 +160,9 @@ func reasonNotice(err error, indexFailed bool) string {
 		}
 		return "STILL INDEXING"
 	case refuseRateUnknown:
-		return side + " RATE UNKNOWN - PRESS R"
+		return side + " RATE UNKNOWN"
 	case refuseRateNotConst:
-		return side + " TIMING NOT CONSTANT - PRESS R"
+		return side + " TIMING NOT CONSTANT"
 	case refuseUnequalRates:
 		return "NEEDS EQUAL RATES"
 	case refuseGridMismatch:
@@ -242,9 +242,9 @@ const (
 func indexLine(phase indexPhase, side int, elapsed time.Duration) string {
 	switch phase {
 	case indexBuilding:
-		return fmt.Sprintf("INDEXING PACKETS (%s) %d S - ANCHORED SYNC NEEDS IT", string("AB"[side&1]), int(elapsed.Seconds()))
+		return fmt.Sprintf("INDEXING PACKETS (%s) %d S", string("AB"[side&1]), int(elapsed.Seconds()))
 	case indexFailed:
-		return "INDEX UNAVAILABLE - ANCHORED SYNC OFF"
+		return "INDEX UNAVAILABLE"
 	}
 	return ""
 }

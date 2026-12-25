@@ -32,7 +32,7 @@ window is the run-up plus about 4 seconds of picture, not the file.
 - **Short and trimmed files.** The tolerance is a quarter picture over the file's own
   span. A physically trimmed or short file is judged over its shorter span, so a rate
   that is a little off can fit it: over a 10 s clip 24 fits a 23.976 file (10 ms of
-  drift against a 10.4 ms limit). When a manual rate (R, or a declared one) differs
+  drift against a 10.4 ms limit). When a declared rate differs
   from the measured rate by more than 0.05 %, the window says so
   (`B SET TO 24 - MEASURED 23.976`).
 - **What it cannot see.** Whole pictures dropped *between* windows leave the grid
@@ -61,7 +61,7 @@ will (`--no-full-scan`, or it failed), and nothing once it agreed.
 
 | Feature | Sampled check | Full scan |
 | --- | --- | --- |
-| Anchored modes, rate used, R key | yes | verifies; rates then come from the gap-aware grid, so files with a gap or late start stay usable |
+| Anchored modes, rate used | yes | verifies; rates then come from the gap-aware grid, so files with a gap or late start stay usable |
 | Timestamp mode on constant-rate files | yes (grid mapping) | exact per-packet mapping |
 | Exact stepping and picture index (`PACKET SERIAL EST`) | grid estimate (`CFR EST`) | yes |
 | Variable-rate or edited files in timestamp mode | approximate | needed |

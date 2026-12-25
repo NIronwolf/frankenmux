@@ -63,7 +63,7 @@ func TestManualSyncInApp(t *testing.T) {
 			return e
 		}
 		took, auto = time.Since(t0), stored(store)
-		if e := errFirst(r.drive(200*time.Millisecond), r.dispatch(48+3, 0), r.dispatch(32, 0), r.drive(500*time.Millisecond), press(r, keySyncMode, 0)); e != nil {
+		if e := errFirst(r.drive(200*time.Millisecond), r.dispatch(48+3, 0), r.dispatch(32, 0), r.drive(500*time.Millisecond), press(r, keyManualSync, 0)); e != nil {
 			return e
 		}
 		at := r.ids()
@@ -104,7 +104,7 @@ func TestManualSyncInApp(t *testing.T) {
 			return fmt.Errorf("cancelling changed the stored sync to %+v", got)
 		}
 		// The same when B had been stepped alone before.
-		if e := errFirst(r.step(1, 2), press(r, keySyncMode, 0), press(r, keyRightForward, 0), press(r, keyEscape, 0), apart(r, 0)); e != nil {
+		if e := errFirst(r.step(1, 2), press(r, keyManualSync, 0), press(r, keyRightForward, 0), press(r, keyEscape, 0), apart(r, 0)); e != nil {
 			return fmt.Errorf("after stepping B, then cancelling: %w", e)
 		}
 		// Lock, by the buttons where there are any.
@@ -113,7 +113,7 @@ func TestManualSyncInApp(t *testing.T) {
 			do = clickButton
 		}
 		at = r.ids()
-		if e := errFirst(press(r, keySyncMode, 0), r.drive(200*time.Millisecond), do(r, keyLeftBack, 0), do(r, keyLeftForward, 0), do(r, keyRightForward, shift), do(r, keyRightBack, shift), do(r, keyRightForward, 0)); e != nil {
+		if e := errFirst(press(r, keyManualSync, 0), r.drive(200*time.Millisecond), do(r, keyLeftBack, 0), do(r, keyLeftForward, 0), do(r, keyRightForward, shift), do(r, keyRightBack, shift), do(r, keyRightForward, 0)); e != nil {
 			return e
 		}
 		if got := r.ids(); got != [2]int{at[0], at[1] + 1} {
@@ -140,7 +140,7 @@ func TestManualSyncInApp(t *testing.T) {
 		if got := stored(store); !reflect.DeepEqual(got, auto) {
 			return fmt.Errorf("stored after Backspace: %+v, want %+v", got, auto)
 		}
-		return errFirst(press(r, keySyncMode, 0), press(r, keyRightForward, 0), press(r, keyRightForward, 0), press(r, keySetAnchor, 0))
+		return errFirst(press(r, keyManualSync, 0), press(r, keyRightForward, 0), press(r, keyRightForward, 0), press(r, keySetAnchor, 0))
 	})
 	runAnchorExercise(t, Options{Paths: paths, AutoSync: true, Timings: store}, func(r anchorRig) error {
 		if e := r.drive(300 * time.Millisecond); e != nil {
@@ -154,7 +154,7 @@ func TestManualSyncInApp(t *testing.T) {
 	// A lock while the automatic sync is still being found stays, on screen and stored.
 	fresh := &memStore{}
 	runAnchorExercise(t, Options{Paths: paths, AutoSync: true, Timings: fresh}, func(r anchorRig) error {
-		if e := errFirst(press(r, keySyncMode, 0), press(r, keyRightForward, 0), press(r, keySetAnchor, 0)); e != nil {
+		if e := errFirst(press(r, keyManualSync, 0), press(r, keyRightForward, 0), press(r, keySetAnchor, 0)); e != nil {
 			return e
 		}
 		locked, want := stored(fresh), r.ids()
@@ -227,7 +227,7 @@ func TestManualSyncTwoRates(t *testing.T) {
 			return fmt.Errorf("S and K outside the mode: %w", e)
 		}
 		// On entry the running times choose picture for picture; that alone fits here.
-		if e := errFirst(press(r, keySyncMode), r.drive(200*time.Millisecond), speeds(r, 1, ratio), apart(r, 0)); e != nil {
+		if e := errFirst(press(r, keyManualSync), r.drive(200*time.Millisecond), speeds(r, 1, ratio), apart(r, 0)); e != nil {
 			return fmt.Errorf("on entry: %w", e)
 		}
 		if e := errFirst(press(r, keyEscape), speeds(r, 1, 1)); e != nil {
@@ -237,7 +237,7 @@ func TestManualSyncTwoRates(t *testing.T) {
 			return fmt.Errorf("cancelled at pictures %v, from %v", got, before)
 		}
 		// The choices keep the pair on screen, here one picture apart.
-		if e := errFirst(press(r, keySyncMode), press(r, keyRightForward), r.drive(200*time.Millisecond)); e != nil {
+		if e := errFirst(press(r, keyManualSync), press(r, keyRightForward), r.drive(200*time.Millisecond)); e != nil {
 			return e
 		}
 		pair := r.ids()
@@ -272,7 +272,7 @@ func TestManualSyncTwoRates(t *testing.T) {
 			return fmt.Errorf("cancelled again at pictures %v, from %v", got, before)
 		}
 		// Lock at B's rate.
-		if e := errFirst(press(r, keySyncMode), press(r, keyRightForward), choose(r, keyRightRate), press(r, keySetAnchor)); e != nil {
+		if e := errFirst(press(r, keyManualSync), press(r, keyRightForward), choose(r, keyRightRate), press(r, keySetAnchor)); e != nil {
 			return e
 		}
 		if e := errFirst(speeds(r, 1/ratio, 1), apart(r, 1)); e != nil {
@@ -280,7 +280,7 @@ func TestManualSyncTwoRates(t *testing.T) {
 		}
 		_, e = r.jump(2)
 		return errFirst(e, plays(r, 1), press(r, keyUndo), speeds(r, 1, 1),
-			press(r, keySyncMode), press(r, keyRightForward), choose(r, keyRightRate), press(r, keySetAnchor))
+			press(r, keyManualSync), press(r, keyRightForward), choose(r, keyRightRate), press(r, keySetAnchor))
 	})
 	// Opened again: B's rate, the same pairs; then locked at A's rate.
 	o.AutoSync = true
@@ -288,7 +288,7 @@ func TestManualSyncTwoRates(t *testing.T) {
 		if e := errFirst(r.drive(300*time.Millisecond), speeds(r, 1/ratio, 1), apart(r, 1)); e != nil {
 			return fmt.Errorf("opened again: %w", e)
 		}
-		return errFirst(press(r, keySyncMode), r.drive(100*time.Millisecond), choose(r, keyLeftRate), press(r, keySetAnchor), speeds(r, 1, ratio), apart(r, 1))
+		return errFirst(press(r, keyManualSync), r.drive(100*time.Millisecond), choose(r, keyLeftRate), press(r, keySetAnchor), speeds(r, 1, ratio), apart(r, 1))
 	})
 	runAnchorExercise(t, o, func(r anchorRig) error {
 		if e := errFirst(r.drive(300*time.Millisecond), speeds(r, 1, ratio), apart(r, 1)); e != nil {
@@ -334,7 +334,7 @@ func TestManualSyncFullScreen(t *testing.T) {
 	injectKey(keyFullscreen, 1, 0)
 	until("full screen", full(true))
 	until("no button in full screen", groups(0))
-	injectKey(keySyncMode, 1, 0)
+	injectKey(keyManualSync, 1, 0)
 	injectKey(keyRightForward, 1, 0)
 	until("a step in full screen", moved)
 	until("the mode's buttons", groups(3))

@@ -113,7 +113,10 @@ static int measuring, injecting_key, test_input;
 void set_test_input(int enabled) {test_input=enabled;}
 void set_measurement(int enabled) { measuring = enabled; }
 static _Atomic float wipe = .5;
+// The left picture alone, over the whole width. The split stays where it was.
+static _Atomic int single;
 static _Atomic int redraw = 1;
+void show_single(int on) { single = on; atomic_store(&redraw, 1); }
 void force_redraw(void) { atomic_store(&redraw, 1); }
 #ifdef FRANKENMUX_IMGUI
 void overlay_dirty(void) { atomic_store(&redraw, 1); }
@@ -191,7 +194,7 @@ void picture_readout(const char *text) {
   snprintf(picture_text, sizeof(picture_text), "%s", text);
   redraw = 1;
 }
-static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%";
+static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%J";
 static const unsigned char status_glyphs[][7] = {
   {14,17,19,21,25,17,14}, // 0
   {4,12,4,4,4,4,14}, // 1
@@ -238,6 +241,7 @@ static const unsigned char status_glyphs[][7] = {
   {0,4,4,0,4,4,0}, // :
   {31,1,2,4,8,16,31}, // Z
   {25,25,2,4,8,19,19}, // %
+  {7,2,2,2,2,18,12}, // J
 };
 // draw_text draws lines of text from the left edge x, the first at height y, up to
 // the right edge w.
@@ -720,6 +724,7 @@ void show_window(void) { if (!glfwGetWindowAttrib(window, GLFW_VISIBLE)) glfwSho
 int window_open(int w, int h, int visible) {
   if (!on_startup_thread()) return -4;
   redraw = 1;
+  single = 0;
   perf_enabled = 0;
  glfwSetErrorCallback(glfw_error);
 #if defined(__linux__) && defined(GLFW_WAYLAND_LIBDECOR)
@@ -840,9 +845,9 @@ int input(void) {
   result=forward_dequeue();if (!result) result=dequeue_key();
   if (measuring && result) fprintf(stderr, "key_dequeue encoded=%d queue=%d/%d\n", result, key_head, key_tail);
 #ifdef FRANKENMUX_IMGUI
-  if (!measuring && !overlay_mouse && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
+  if (!measuring && !single && !overlay_mouse && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
 #else
-  if (!measuring && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
+  if (!measuring && !single && glfwGetMouseButton(window, 0) == GLFW_PRESS) {
 #endif
     double x, y;
     int w, h;
@@ -1126,7 +1131,7 @@ void composite(panel *a, panel *b) {
   glBindTexture(GL_TEXTURE_2D, b->front_tex);
   glUniform1i(uniform_a, 0);
   glUniform1i(uniform_b, 1);
-  glUniform1f(uniform_wipe, wipe);
+  glUniform1f(uniform_wipe, single ? 1 : wipe);
   glUniform2f(uniform_size, a->w, a->h);
   glUniform2f(uniform_origin, x, y);
   glUniform2f(uniform_view, vw, vh);

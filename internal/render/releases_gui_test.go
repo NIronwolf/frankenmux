@@ -111,7 +111,7 @@ func TestReleasesSwap(t *testing.T) {
 			}
 		}
 		// A sync by hand, two pictures off, that is not stored: gone from the store.
-		if e := errFirst(r.press(keySyncMode, 0), r.press(keyRightForward, 0), r.press(keyRightForward, 0), r.press(keySetAnchor, 0), r.drive(150*time.Millisecond)); e != nil {
+		if e := errFirst(r.press(keyManualSync, 0), r.press(keyRightForward, 0), r.press(keyRightForward, 0), r.press(keySetAnchor, 0), r.drive(150*time.Millisecond)); e != nil {
 			return e
 		}
 		store.mu.Lock()
@@ -264,7 +264,7 @@ func TestReleasesInApp(t *testing.T) {
 		// In manual sync mode with a step made: the mode ends, and nothing of it stays.
 		// Release 1 comes back to the right side of 3: a stored sync, used at once.
 		at = r.ids()
-		if e := errFirst(press(keySyncMode, 0), press(keyRightForward, 0), r.press(keyNextRelease, 0)); e != nil {
+		if e := errFirst(press(keyManualSync, 0), press(keyRightForward, 0), r.press(keyNextRelease, 0)); e != nil {
 			return e
 		}
 		if got := r.ids(); got != at {

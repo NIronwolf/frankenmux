@@ -158,8 +158,8 @@ const keyAltDigit = 1000
 
 // Keys for the controls that never touch a core's picture.
 const (
-	keyDumpOptions = 68 // D
-	keyFullscreen  = 70 // F
+	keyDumpOptions = 68  // D
+	keyFullscreen  = 300 // F11
 	keySizeHalf    = keyAltDigit + 1
 	keySizeFull    = keyAltDigit + 2
 	keySizeDouble  = keyAltDigit + 3
@@ -211,65 +211,101 @@ func windowSize(natural [2]int, scale float64, room [2]int, strip, panel int) [2
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isHelpKey(key)
+	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key)
 }
 
-// GLFW key codes for the help key. H is 72. The slash key is 47; with Shift it
-// types '?' on a US layout. Shift is a modifier carried in the queue, so the
-// slash key is matched by code alone and both '/' and '?' show the help.
-const (
-	keyHelpH     = 72
-	keyHelpSlash = 47
-)
+// keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by
+// code alone, so both '/' and '?' show and hide the keys.
+const keyHelp = 47
 
-// isHelpKey reports whether a decoded key code asks for the hotkey list.
-func isHelpKey(key int) bool { return key == keyHelpH || key == keyHelpSlash }
+// isHelpKey reports whether a decoded key code asks for the list of keys.
+func isHelpKey(key int) bool { return key == keyHelp }
 
 // glossaryPath is where the help text sends the reader for the meaning of the
 // terms in the status line and window title.
 const glossaryPath = "docs/status-glossary.md"
 
-// hotkeys is the one list of bindings the help text prints. Keep it in step
-// with dispatchControl in render.go and with docs/build.md.
-var hotkeys = []struct{ keys, action string }{
-	{"Space", "pause / resume (resume keeps the pair you aligned)"},
-	{"Left / Right", "seek both back / forward 5 seconds (with --no-auto-sync: A alone)"},
-	{"Shift+Left / Shift+Right", "seek B back / forward 5 seconds"},
-	{"0", "return to the start"},
-	{"1 to 9", "jump to 10% to 90% of A's duration"},
-	{"PgUp / PgDn", "previous / next chapter of A (B follows)"},
-	{", / .", "step both back / forward one picture, hold . to play (with --no-auto-sync: A alone)"},
-	{"Shift+, / Shift+.", "step B back / forward one picture (hold . to play B alone)"},
-	{"Enter", "set the shown A and B pictures as the sync anchor (while paused)"},
-	{"M", "manual sync: step the two pictures separately until they match"},
-	{"  A / D", "manual sync: left picture back / forward one (Shift: one second)"},
-	{"  J / L", "manual sync: right picture back / forward one (Shift: one second)"},
-	{"  S / K", "manual sync: both at the left / right film's picture rate; again: each at its own speed"},
-	{"  0 to 9", "manual sync: jump, keeping the correction so far"},
-	{"  Enter / Escape", "manual sync: lock the pair shown for the whole film / cancel"},
-	{"Shift+M", "switch sync mode: timestamp, anchored same-cadence, anchored unequal-cadence"},
-	{"R / Shift+R", "cycle the rate used for A / B: from the index, then 23.976, 24, 25, ..."},
-	{"Backspace", "undo the automatic or locked sync"},
-	{"Mouse drag (left button)", "move the vertical split"},
-	{"Down / Up", "next / previous release on the right (Shift: on the left)"},
-	{"X", "swap left and right"},
-	{"P / Shift+P", "mark the right / left release as your pick, or take the mark away"},
-	{"C", "show / hide the list of releases"},
-	{"Mouse on the list", "click: to the right (Shift: to the left); or drag onto either half of the film"},
-	{"D", "print all effective mpv options (not in manual sync)"},
-	{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200% of A, or what fits"},
-	{"Alt+4", "window for the largest picture that fits the display"},
-	{"F", "full screen on / off (picture only)"},
-	{"H or ?", "print this help"},
-	{"Q", "quit"},
+// hotkey is one line of the list of keys.
+type hotkey struct{ keys, action string }
+
+// keySection is the keys of one panel or mode.
+type keySection struct {
+	title string
+	keys  []hotkey
 }
 
-// helpText is printed to stdout by the help key.
-func helpText() string {
+// The one list of keys, which the window shows and helpText prints. Keep it in step with
+// dispatchControl in render.go and with docs/build.md.
+var (
+	pictureKeys = keySection{"Picture panel", []hotkey{
+		{"Down / Up", "next / previous release on the right (Shift: on the left)"},
+		{"X", "swap left and right"},
+		{"G / Shift+G", "pick the right / left release, or take the mark away"},
+		{"Mouse on the list", "click: to the right (Shift: to the left); or drag onto either half of the film"},
+		{"Mouse on the film", "move the split between left and right"},
+		{"Y", "manual sync: step the two pictures until they match"},
+		{"Shift+Y", "find the automatic sync again"},
+		{"Backspace", "undo the automatic or locked sync"},
+		{"Enter", "take the two pictures shown as matching (while paused)"},
+		{"Shift+Left / Shift+Right", "right film alone back / forward 5 seconds"},
+		{"Shift+, / Shift+.", "right film alone back / forward one picture"},
+	}}
+	soundKeys = keySection{"Sound panel", []hotkey{
+		{"Down / Up", "hear the next / previous sound track (or click it)"},
+		{"T", "flip between the last two tracks"},
+		{"G", "keep the track, or let it go"},
+		{"Shift+G", "make the track the default"},
+		{"F / H", "nudge the track 10 ms earlier / later (Shift: 100 ms, Alt: 1 ms)"},
+		{"Backspace", "remove the nudge"},
+	}}
+	manualKeys = keySection{"Manual sync", []hotkey{
+		{"A / D", "left picture back / forward one (Shift: one second)"},
+		{"J / L", "right picture back / forward one (Shift: one second)"},
+		{"S / K", "both at the left / right film's picture rate; again: each at its own speed"},
+		{"0 to 9", "jump, keeping the correction so far"},
+		{"Enter / Escape", "lock the pair shown for the whole film / cancel"},
+	}}
+	commonKeys = keySection{"Everywhere", []hotkey{
+		{"Tab", "change between the picture panel and the sound panel"},
+		{"Space", "pause / resume"},
+		{"Left / Right", "back / forward 5 seconds (left film alone with --no-auto-sync)"},
+		{", / .", "back / forward one picture; hold . to play (left film alone with --no-auto-sync)"},
+		{"0", "back to the start"},
+		{"1 to 9", "jump to 10% to 90% of the film"},
+		{"PgUp / PgDn", "previous / next chapter"},
+		{"M", "sound off / on"},
+		{"- / =", "quieter / louder"},
+		{"F11", "full screen on / off (picture only)"},
+		{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200%, or what fits"},
+		{"Alt+4", "window for the largest picture that fits the display"},
+		{"C", "show / hide the panel"},
+		{"D", "print all mpv options to the console (not in manual sync)"},
+		{"?", "show / hide these keys"},
+		{"Escape", "get out of manual sync or of dragging a release"},
+		{"Q", "quit"},
+	}}
+)
+
+// keySections is the list of keys with those in use first.
+func keySections(manual, sound bool) []keySection {
+	switch {
+	case manual:
+		return []keySection{manualKeys, commonKeys, pictureKeys, soundKeys}
+	case sound:
+		return []keySection{soundKeys, commonKeys, pictureKeys, manualKeys}
+	}
+	return []keySection{pictureKeys, commonKeys, soundKeys, manualKeys}
+}
+
+// helpText is printed to stdout by the help key where the window cannot show the keys.
+func helpText(manual, sound bool) string {
 	var b strings.Builder
 	b.WriteString("frankenmux wipe hotkeys\n")
-	for _, h := range hotkeys {
-		fmt.Fprintf(&b, "  %-26s %s\n", h.keys, h.action)
+	for _, s := range keySections(manual, sound) {
+		fmt.Fprintf(&b, "%s\n", s.title)
+		for _, h := range s.keys {
+			fmt.Fprintf(&b, "  %-26s %s\n", h.keys, h.action)
+		}
 	}
 	fmt.Fprintf(&b, "Terms in the status line and title are explained in %s\n", glossaryPath)
 	return b.String()

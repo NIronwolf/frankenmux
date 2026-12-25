@@ -166,6 +166,9 @@ type barState struct {
 	moved  string     // movedText, while the mode is on.
 	rates  [2]float64 // The two picture rates when they differ, so that there is a pace to choose.
 	pace   pace
+
+	help  bool // The list of keys is over the picture, those of the panel in use first.
+	sound bool // The sound panel is the one in use.
 }
 
 // barButton is a button and the key it stands for.
@@ -177,7 +180,7 @@ type barButton struct {
 }
 
 var (
-	barOffer = barButton{label: "Manual sync [M]", key: keySyncMode}
+	barOffer = barButton{label: "Manual sync [Y]", key: keyManualSync}
 	barSides = [2][2]barButton{
 		{{label: "Back [A]", key: keyLeftBack}, {label: "Forward [D]", key: keyLeftForward}},
 		{{label: "Back [J]", key: keyRightBack}, {label: "Forward [L]", key: keyRightForward}},

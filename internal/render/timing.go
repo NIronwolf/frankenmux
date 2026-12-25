@@ -108,21 +108,21 @@ func (t *timingState) progress(now time.Time) string {
 	secs := int(now.Sub(t.phaseStart).Seconds())
 	switch {
 	case !t.samplingDone():
-		return fmt.Sprintf("CHECKING RATES %d S - ANCHORED SYNC NEEDS IT", secs)
+		return fmt.Sprintf("CHECKING RATES %d S", secs)
 	case t.fullPhase == fullRunning && t.sampledBoth() && t.unthrottled:
 		return fmt.Sprintf("FULL SCAN (%s) %d S - NOT YIELDING TO PLAYBACK - UNVERIFIED", string("AB"[t.fullSide&1]), secs)
 	case t.fullPhase == fullRunning && t.sampledBoth():
-		return fmt.Sprintf("FULL SCAN (%s) %d S - ANCHORED SYNC UNVERIFIED UNTIL DONE", string("AB"[t.fullSide&1]), secs)
+		return fmt.Sprintf("FULL SCAN (%s) %d S", string("AB"[t.fullSide&1]), secs)
 	case t.fullPhase == fullRunning || t.fullPhase == fullPending:
-		return fmt.Sprintf("INDEXING PACKETS (%s) %d S - ANCHORED SYNC NEEDS IT", string("AB"[t.fullSide&1]), secs)
+		return fmt.Sprintf("INDEXING PACKETS (%s) %d S", string("AB"[t.fullSide&1]), secs)
 	case t.fullPhase == fullFailed && t.sampledBoth():
 		return "FULL SCAN FAILED - RATES STAY UNVERIFIED"
 	case t.fullPhase == fullFailed:
-		return "INDEX UNAVAILABLE - ANCHORED SYNC OFF"
+		return "INDEX UNAVAILABLE"
 	case t.fullPhase == fullOff && t.sampledBoth():
 		return "RATES SAMPLED - NO FULL SCAN WILL RUN"
 	case !t.sampledBoth() && t.fullPhase != fullDone:
-		return "INDEX UNAVAILABLE - ANCHORED SYNC OFF"
+		return "INDEX UNAVAILABLE"
 	}
 	return ""
 }

@@ -4,6 +4,7 @@
 int main(void) {
   assert(repeatable_key(44) && repeatable_key(46));
   assert(repeatable_key(262) && repeatable_key(263));
+  assert(repeatable_key(45) && repeatable_key(61));
   assert(!repeatable_key(32) && !repeatable_key(70));
   assert(!repeatable_key(65) && !repeatable_key(68)); // only in manual sync mode
   manual_keys = 1;
@@ -23,6 +24,9 @@ int main(void) {
     enqueue_key(48+d, 0); assert(dequeue_key() == 48+d);
   }
   enqueue_key(32, 4); assert(dequeue_key() == 32);
+  enqueue_key(70, 4); assert(dequeue_key() == ALT_DIGIT+70);
+  enqueue_key(72, 5); assert(dequeue_key() == ((ALT_DIGIT+72) | 0x10000));
+  enqueue_key(71, 4); assert(dequeue_key() == 71);
   for (int i=0; i<1000; i++) { enqueue_key(46, i%2); assert(dequeue_key() == (46 | ((i%2)<<16))); }
   // Bursts queue all press modifiers before any control is dispatched. Repeat
   // across ring wrap; unlike the single-event loop this exercises backlog.

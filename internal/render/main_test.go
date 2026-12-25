@@ -11,6 +11,8 @@ import (
 
 func TestMain(m *testing.M) {
 	code := 0
+	// Nothing a test plays reaches the machine's sound output.
+	testPlayer = func(int) [][2]string { return [][2]string{{"ao", "null"}} }
 	_ = Main(func() error { code = m.Run(); guiMediaCleanup(); return nil })
 	os.Exit(code)
 }

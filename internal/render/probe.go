@@ -145,6 +145,14 @@ type Options struct {
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }
 
+// testPlayer gives options for a player besides profile, such as where its sound goes.
+// GUI tests set it so that they are not heard; nil in the executable.
+var testPlayer func(player int) [][2]string
+
+// soundInTest has a measurement run read the sound tracks, which it otherwise leaves
+// out. For GUI tests, like testPlayer.
+var soundInTest bool
+
 // displaySize is the size a file is shown at, with square pixels. It reads only
 // stream headers; it does not wait for the packet index.
 func displaySize(ctx context.Context, path string) (int, int) {

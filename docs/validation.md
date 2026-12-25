@@ -45,12 +45,12 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound' -v -count=1
 ```
 
-`TestReleasePanel` moves the pointer in a visible window, so a real mouse over it makes it
-fail. On GNOME the tests can run on a display of their own, which also keeps windows away
+`TestReleasePanel` and `TestSoundPanel` move the pointer in a visible window, so a real mouse over it makes them
+fail. No test plays anything on the sound output: they run with `ao=null` or `ao=pcm`. On GNOME the tests can run on a display of their own, which also keeps windows away
 from the person at the machine:
 
 ```sh
@@ -71,8 +71,9 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   change of offset are checked by the picture numbers on both sides. And
   `TestAutoSyncHoldsWhereBHasNothing` (hidden, about ten seconds): B holds its picture
   over a scene only A has, and goes on with the right one afterwards.
+  `TestAutoSyncAgain` (hidden, about five seconds): Shift+Y over a sync set by hand, and Backspace.
   And `TestWindowSizes` (visible, about ten seconds): the size at opening, Alt+1 to Alt+4,
-  F, Escape and Q, the percentage, and the automatic sync's progress and refusal over the
+  F11, Escape and Q, the percentage, and the automatic sync's progress and refusal over the
   picture, through the ordinary main loop.
   And `TestManualSyncInApp` (hidden, about 20 seconds): manual sync mode by keys and by clicks
   on its buttons, with every step, jump, cancel, lock, Backspace and the stored result checked
@@ -85,9 +86,14 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   numbers. `TestReleasesDeclaredSync` (hidden, two seconds): a sync given on the command line stays with
   the first pair. `TestReleasePanel` (visible, about 15 seconds, only with the `imgui` tag): the panel by mouse, and
   the window's size through all of it.
+  And `TestSoundPlacing` (hidden, about half a minute): which sound track is heard and from which of its
+  samples on, after selecting, jumps, nudges and a change of offset, in both panels. Every sample of
+  its tracks says which one it is. The output goes to files, which mpv fills faster than real time, so
+  this checks the place of each start and not how long the sound is off. `TestSoundPanel` (visible, about 15 seconds,
+  only with the `imgui` tag): the sound panel by keys and mouse, and the list of keys.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
-  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the two
-  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests and the three `TestRelease...` tests. The two unanchored diagnostics
+  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the three
+  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests and the two `TestSound...` tests. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -127,10 +133,11 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
 | `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync` | hidden | composed picture identities after the sync, jumps, keys and through playback |
+| `TestAutoSyncAgain`, `TestSoundPlacing` | hidden | composed picture identities; the samples written by the audio output |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
 | `TestOwnerLifecycle` | hidden | initialization failure cleanup (already hidden before this change) |
 | `TestColorOutput`, `TestDecoderColor` | hidden | the C probe opens its own hidden window and reads the backbuffer before swap (already hidden before this change); not on-screen color |

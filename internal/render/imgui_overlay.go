@@ -64,12 +64,18 @@ type overlay struct {
 	show  int // The release to scroll to, plus one; 0 for none.
 	drag  int // The release being dragged, plus one; 0 for none.
 
+	shownTrack int     // The sound track last scrolled to, plus one.
+	shownHigh  float32 // How high its row was then.
+	below      float32 // The height of what is below the list of tracks, in the last frame.
+	helpHigh   float32 // What the whole list of keys needed, in the last frame.
+
 	dragging  atomic.Bool // drag, for the playback loop.
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
 	input   atomic.Bool               // Events came in since the last frame.
-	shifted atomic.Bool               // Shift was down at the last press.
+	shifted atomic.Bool               // Shift was down at the last press,
+	alted   atomic.Bool               // or Alt.
 
 	// Startup thread only.
 	x, y            float64
@@ -98,6 +104,9 @@ func showPanel(p panelState) {
 		if len(o.panel.rows) == 0 || p.sides[i] != o.panel.sides[i] {
 			o.show = p.sides[i] + 1
 		}
+	}
+	if p.sound != o.panel.sound {
+		o.shownTrack = 0
 	}
 	o.panel, o.settle = p, 4
 	C.overlay_dirty()
@@ -138,6 +147,7 @@ func overlayWants(e overlayEvent) bool {
 			want = o.hit(o.x, o.y)
 			if want {
 				o.shifted.Store(e.mods&C.GLFW_MOD_SHIFT != 0)
+				o.alted.Store(e.mods&C.GLFW_MOD_ALT != 0)
 				o.pressed = true
 				C.overlay_grab(1)
 			}
@@ -186,7 +196,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
 	if panel == 0 {
 		o.drop()
 	}
-	if o.failed || !o.bar.manual && !o.bar.offer && panel == 0 {
+	if o.failed || !o.bar.manual && !o.bar.offer && !o.bar.help && panel == 0 {
 		o.groups.Store(nil)
 		o.hidden = true
 		C.overlay_want(0)
@@ -217,6 +227,9 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
 	}
 	if o.bar.manual || o.bar.offer {
 		o.build(x, y, wide, high, io.DisplaySize(), scale/unit)
+	}
+	if o.bar.help {
+		o.buildHelp(x, y, wide, high, scale/unit)
 	}
 	placed := o.placed
 	o.groups.Store(&placed)
@@ -364,8 +377,12 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	defer imgui.End()
 	o.placed = append(o.placed, barRect{float64(left), 0, float64(left + w), float64(h)})
 
+	o.panelTabs()
+	if o.panel.sound {
+		o.soundList(k, h <= 300*k)
+		return
+	}
 	imgui.PushTextWrapPosV(0)
-	text(textBright, "Which picture?")
 	if h > 300*k { // A low window needs the room for the list.
 		text(textDim, "Click: on the right. Shift+click: on the left. Or drag one onto the film.")
 	}
@@ -376,13 +393,9 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		o.row(i, k)
 	}
 	imgui.EndChild()
-	if imgui.Button("Swap [X]") {
-		click(keySwapSides)
-	}
-	imgui.SameLine()
-	if imgui.Button("Hide [C]") {
-		click(keyPanel)
-	}
+	panelButton("Swap [X]", keySwapSides, false)
+	flowButton("Hide [C]", keyPanel, false)
+	flowButton("Keys [?]", keyHelp, false)
 	o.film(fx, fy, fw, fh, k)
 }
 

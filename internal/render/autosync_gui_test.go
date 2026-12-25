@@ -146,6 +146,63 @@ func TestAutoSyncInApp(t *testing.T) {
 	})
 }
 
+// Shift+Y finds the automatic sync again although one was set by hand and stored, and
+// Backspace goes back to that one, in the store too. Hidden window, about ten seconds.
+//
+//	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestAutoSyncAgain -v -count=1
+func TestAutoSyncAgain(t *testing.T) {
+	guiSampledEnabled(t)
+	var paths [2]string
+	for i, v := range []testmedia.Variant{testmedia.VariantA, testmedia.VariantB} {
+		var err error
+		if paths[i], _, err = testmedia.GenerateShots(context.Background(), autoSyncShots(), v, guiMediaDir(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := &memStore{}
+	stored := func() float64 {
+		m, ok := LoadPairSync(context.Background(), store, paths)
+		if !ok {
+			return -1000
+		}
+		return m.Segments[0].Shift
+	}
+	holdInject = true
+	defer func() { holdInject = false }()
+	runAnchorExercise(t, Options{Paths: paths, AutoSync: true, Timings: store}, func(r anchorRig) error {
+		// lead is how many pictures the right side is ahead, everywhere.
+		lead := func(what string, want int) error {
+			for _, d := range []int{2, 7} {
+				if got, e := r.jump(d); e != nil || got[1]-got[0] != want {
+					return fmt.Errorf("%s: pictures %v (%v), want the right one %d ahead", what, got, e, want)
+				}
+			}
+			return nil
+		}
+		if e := errFirst(r.waitFor(60*time.Second, "the sync", func() bool { return stored() > -1000 }), r.drive(300*time.Millisecond), lead("synced", 0)); e != nil {
+			return e
+		}
+		auto := stored()
+		if e := errFirst(r.press(keyManualSync, 0), r.press(keyRightForward, 0), r.press(keyRightForward, 0), r.press(keySetAnchor, 0), lead("by hand", 2)); e != nil {
+			return e
+		}
+		hand := stored()
+		if hand == auto {
+			return fmt.Errorf("the hand sync is not stored")
+		}
+		if e := errFirst(r.press(keyManualSync, 1), r.waitFor(60*time.Second, "the sync again", func() bool { return stored() == auto }), r.drive(300*time.Millisecond), lead("found again", 0)); e != nil {
+			return e
+		}
+		if e := errFirst(r.press(keyUndo, 0), r.drive(100*time.Millisecond), lead("Backspace", 2)); e != nil {
+			return e
+		}
+		if stored() != hand {
+			return fmt.Errorf("Backspace left shift %f in the store, want %f", stored(), hand)
+		}
+		return nil
+	})
+}
+
 // autoSyncShots is about 140 seconds of irregular cuts, with an opening only B has.
 func autoSyncShots() testmedia.ShotList {
 	l := testmedia.ShotList{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Audio: true}

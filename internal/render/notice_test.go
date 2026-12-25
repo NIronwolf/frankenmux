@@ -119,8 +119,8 @@ func TestSyncRefusedNotice(t *testing.T) {
 		{"still indexing", [2]float64{}, [2]bool{}, false, false, "WAIT: STILL INDEXING - SYNC UNCHANGED"},
 		{"index failed", [2]float64{}, [2]bool{}, false, true, "INDEX UNAVAILABLE - ANCHORED SYNC UNCHANGED"},
 		// Two reasons do not fit in one line; the oldest is dropped first.
-		{"rates unknown", [2]float64{}, [2]bool{}, true, false, "SYNC UNCHANGED - UNEQUAL CADENCE: A RATE UNKNOWN - PRESS R"},
-		{"B not constant", [2]float64{25, 24.7}, [2]bool{true, false}, true, false, "SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT - PRESS R"},
+		{"rates unknown", [2]float64{}, [2]bool{}, true, false, "SYNC UNCHANGED - UNEQUAL CADENCE: A RATE UNKNOWN"},
+		{"B not constant", [2]float64{25, 24.7}, [2]bool{true, false}, true, false, "SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT"},
 	}
 	for _, c := range cases {
 		got := syncRefusedNotice(skipsFor(t, both, c.native, c.constant, c.indexInstalled), c.indexFailed)
@@ -163,8 +163,8 @@ func TestReasonNoticeKinds(t *testing.T) {
 		want string
 	}{
 		{refuse(refuseNeedsIndex, 0, "x"), "STILL INDEXING"},
-		{refuse(refuseRateUnknown, 1, "x"), "B RATE UNKNOWN - PRESS R"},
-		{refuse(refuseRateNotConst, 0, "x"), "A TIMING NOT CONSTANT - PRESS R"},
+		{refuse(refuseRateUnknown, 1, "x"), "B RATE UNKNOWN"},
+		{refuse(refuseRateNotConst, 0, "x"), "A TIMING NOT CONSTANT"},
 		{refuse(refuseUnequalRates, 0, "x"), "NEEDS EQUAL RATES"},
 		{grid, "RATE DOES NOT FIT PACKETS"},
 		{errors.Join(errors.New("other"), grid), "RATE DOES NOT FIT PACKETS"},
@@ -210,13 +210,13 @@ func TestControlNotice(t *testing.T) {
 }
 
 func TestIndexLine(t *testing.T) {
-	if got, want := indexLine(indexBuilding, 0, 12400*time.Millisecond), "INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT"; got != want {
+	if got, want := indexLine(indexBuilding, 0, 12400*time.Millisecond), "INDEXING PACKETS (A) 12 S"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := indexLine(indexBuilding, 1, 0); !strings.Contains(got, "(B) 0 S") {
 		t.Errorf("got %q", got)
 	}
-	if got, want := indexLine(indexFailed, 0, time.Hour), "INDEX UNAVAILABLE - ANCHORED SYNC OFF"; got != want {
+	if got, want := indexLine(indexFailed, 0, time.Hour), "INDEX UNAVAILABLE"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := indexLine(indexReady, 0, time.Hour); got != "" {

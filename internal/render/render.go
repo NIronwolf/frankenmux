@@ -42,7 +42,10 @@ var commandBuilds int
 // Keep SDR peak automatic: a numeric peak is not a harmless display label.
 // On mpv 0.41, 100 inserts a brightness/tone transform even for SDR inputs.
 // See docs/issue6-color-followup.md for the controlled ramp evidence.
-var profile = [][2]string{{"config", "no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"pause", "yes"}, {"keep-open", "always"}, {"terminal", "no"}, {"osd-level", "0"}, {"sub", "no"}, {"hr-seek", "yes"}, {"target-prim", "bt.709"}, {"target-trc", "bt.1886"}, {"target-peak", "auto"}, {"hdr-compute-peak", "no"}, {"tone-mapping", "clip"}, {"scale", "bilinear"}, {"cscale", "bilinear"}, {"dscale", "bilinear"}, {"interpolation", "no"}, {"deband", "no"}, {"dither-depth", "no"}, {"audio-display", "no"}, {"mute", "yes"}, {"audio-pitch-correction", "yes"}}
+var profile = [][2]string{{"config", "no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"pause", "yes"}, {"keep-open", "always"}, {"terminal", "no"}, {"osd-level", "0"}, {"sub", "no"}, {"hr-seek", "yes"}, {"target-prim", "bt.709"}, {"target-trc", "bt.1886"}, {"target-peak", "auto"}, {"hdr-compute-peak", "no"}, {"tone-mapping", "clip"}, {"scale", "bilinear"}, {"cscale", "bilinear"}, {"dscale", "bilinear"}, {"interpolation", "no"}, {"deband", "no"}, {"dither-depth", "no"}, {"audio-display", "no"}, {"mute", "yes"}, {"audio-pitch-correction", "yes"},
+	// Look for the sound a little before the place jumped to: a file read for its sound
+	// alone otherwise starts up to 50 ms into it.
+	{"hr-seek-demuxer-offset", "0.25"}}
 
 type core struct {
 	p                                   *C.panel
@@ -80,6 +83,8 @@ type core struct {
 	speed                               float64
 	speedKnown                          bool
 	playing                             bool // last pause request was "no" (or a forward hold)
+	sound                               coreSound
+	soundRequests                       uint64
 }
 
 func result(e C.int) error {
@@ -342,6 +347,10 @@ func (c *core) pump(measure, draw bool) error {
 		if e.event_id == C.MPV_EVENT_SET_PROPERTY_REPLY && e.error < 0 {
 			return result(e.error)
 		}
+		if e.event_id == C.MPV_EVENT_COMMAND_REPLY && e.reply_userdata >= soundReply {
+			c.soundAdded(uint64(e.reply_userdata)-soundReply, result(e.error))
+			continue
+		}
 		if e.event_id == C.MPV_EVENT_COMMAND_REPLY {
 			c.commandPending = false
 			if e.error < 0 {
@@ -447,7 +456,8 @@ func run(o Options, startupOnly bool) error {
 	// pair has nowhere to arrive.
 	var jobs gosync.WaitGroup
 	endAuto, endTiming := func() {}, func() {}
-	defer func() { cancel(); endAuto(); endTiming(); jobs.Wait() }() // Leave no ffmpeg running.
+	endSearch := func() {}                                                        // The search for the release of a sound track.
+	defer func() { cancel(); endAuto(); endTiming(); endSearch(); jobs.Wait() }() // Leave no ffmpeg running.
 	var index chan indexed
 	var sampledCh chan sampledMsg
 	var autoCh chan autoFound
@@ -456,6 +466,8 @@ func run(o Options, startupOnly bool) error {
 	var autoDone chan struct{} // Closed when the automatic sync no longer reads the files; nil without one.
 	var scanned gosync.Map
 	autoWanted, autoRunning := false, false // An automatic sync may still be applied; is still being found.
+	autoApplied := false                    // Its first answer is in force.
+	autoAgain := false                      // It was asked for again: Backspace goes back to what is in force now.
 	var autoNext *autoFound
 	var playingFlag atomic.Bool     // True while the pair plays; the full scan yields to it.
 	var scanThrottle throttleStatus // Whether the background scan's priority and pausing took effect.
@@ -594,6 +606,13 @@ func run(o Options, startupOnly bool) error {
 				return fmt.Errorf("%s: %w", p[0], e)
 			}
 		}
+		if testPlayer != nil {
+			for _, p := range testPlayer(i) {
+				if e := c.set(p[0], p[1], true); e != nil {
+					return fmt.Errorf("%s: %w", p[0], e)
+				}
+			}
+		}
 		if e := c.set("hwdec", o.HWDec, true); e != nil {
 			return e
 		}
@@ -639,6 +658,10 @@ func run(o Options, startupOnly bool) error {
 	controlling := false
 	paused := true
 	aligning := false
+	// solo is the sound panel: the left picture alone, with B paused where it was. So no
+	// wait for a pair and no repair of one ever touches the sound there.
+	solo := false
+	home := sides // The sides to go back to from it.
 	followerHeld := false
 	var reentry followerReentry // Release of a held follower, once its seek has landed.
 	var holdGeneration C.ulong
@@ -708,7 +731,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		if !controlling && !holdSeen && intent.down != 0 && intent.dispatched == intent.generation && intent.elapsed >= .180 && !cs[side].completionPending && !cs[side].seeking {
 			holdSeen = true
-			if o.AutoSync && side == 0 {
+			if o.AutoSync && side == 0 || solo {
 				pairHold, tapResume, paused = true, false, false
 				return pause(false)
 			}
@@ -876,14 +899,16 @@ func run(o Options, startupOnly bool) error {
 		cs[i].rebase(cs[i].pts())
 	}
 	// startAuto readies the automatic sync of the pair shown, and starts it if find is set.
-	startAuto := func(find bool) {
+	// again finds it anew, whatever is stored.
+	startAuto := func(find, again bool) {
 		endAuto()
 		var autoCtx context.Context
 		autoCtx, endAuto = context.WithCancel(ctx)
 		autoCh, autoPercent = make(chan autoFound, 2), new(atomic.Int32)
 		autoPercent.Store(-1) // Nothing compared: not started, or the answer was stored.
-		stored = &pairSync{store: o.Timings, paths: o.Paths}
+		stored = &pairSync{store: o.Timings, paths: o.Paths, again: again}
 		autoWanted, autoRunning, autoNext, autoDone = find, find, nil, nil
+		autoApplied, autoAgain = false, again
 		if find {
 			autoDone = make(chan struct{})
 			pair, percent, out, done := stored, autoPercent, autoCh, autoDone
@@ -911,19 +936,20 @@ func run(o Options, startupOnly bool) error {
 		job := &timingJob{after: autoDone, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: indexSide, throttle: &scanThrottle, samples: sampledCh, full: index, scanned: &scanned}
 		jobs.Go(func() { job.run(pairCtx) })
 	}
-	startAuto(o.AutoSync)
+	startAuto(o.AutoSync, false)
 	startTiming()
 	// The list in the panel. What it says about each file is read in the background.
 	type releaseRead struct {
 		at    int
 		facts string
 		size  [2]int
+		sound []soundTrack
 	}
 	reads := make(chan releaseRead, len(releases))
 	rows := make([]panelRow, len(releases))
 	for i, name := range shortNames(releases) {
 		rows[i].name = name
-		if o.Measure {
+		if o.Measure && !soundInTest {
 			continue
 		}
 		path := releases[i]
@@ -931,16 +957,25 @@ func run(o Options, startupOnly bool) error {
 			r := releaseRead{at: i, facts: "Could not be read"}
 			if s, err := media.Probe(ctx, path); err == nil {
 				r.facts = releaseFacts(s)
+				r.sound = soundTracks(i, s)
 				r.size[0], r.size[1] = displaySize(ctx, path)
 			}
 			reads <- r
 		})
 	}
+	board := newSoundBoard()
+	var trackLines func() []trackRow // Set below.
+	var listed []trackRow            // As the panel has them.
 	listReleases := func() {
-		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked}
+		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked, sound: solo, volume: board.volume, muted: board.muted}
+		if solo {
+			listed = trackLines()
+			p.tracks = listed
+		}
 		renderer.call(func() { showPanel(p) })
 	}
 	listReleases()
+	helpOn := false
 	dumpOptions := func() {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
@@ -969,8 +1004,18 @@ func run(o Options, startupOnly bool) error {
 			dumpOptions()
 		case keyFullscreen:
 			onMainTop(func() { C.fullscreen() })
+		case keyMute:
+			board.muted = !board.muted
+			onPicture.post(time.Now(), map[bool]string{true: "SOUND OFF", false: "SOUND ON"}[board.muted])
+			listReleases()
+		case keyQuieter, keyLouder:
+			board.volume = max(0, min(100, board.volume+map[int]int{keyQuieter: -5, keyLouder: 5}[key]))
+			onPicture.post(time.Now(), fmt.Sprintf("VOLUME %d%%", board.volume))
+			listReleases()
 		default:
-			fmt.Print(helpText())
+			if helpOn = !helpOn; !barBuilt || o.Measure {
+				fmt.Print(helpText(hand.on, solo))
+			}
 		}
 	}
 	if o.Debug {
@@ -1148,9 +1193,9 @@ func run(o Options, startupOnly bool) error {
 		if o.AutoSync {
 			// Its result is what matters, and must not be replaced on screen.
 		} else if wasSampled {
-			notices.post(time.Now(), "FULL SCAN DONE - ANCHORED SYNC VERIFIED")
+			notices.post(time.Now(), "FULL SCAN DONE")
 		} else {
-			notices.post(time.Now(), "PACKET INDEX READY - ANCHORED SYNC AVAILABLE")
+			notices.post(time.Now(), "PACKET INDEX READY")
 		}
 	}
 	indexPhaseNow := func() indexPhase {
@@ -1196,7 +1241,7 @@ func run(o Options, startupOnly bool) error {
 			timing.phaseStart = time.Now()
 		}
 		if timing.sampledBoth() && !indexInstalled {
-			notices.post(time.Now(), "RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED)")
+			notices.post(time.Now(), "RATES MEASURED")
 		}
 	}
 	consumeIndex := func(r indexed) {
@@ -1249,6 +1294,9 @@ func run(o Options, startupOnly bool) error {
 	follow := func() error {
 		ref := cs[0].pts()
 		cs[0].rebase(ref)
+		if solo {
+			return nil // B follows when it is shown again.
+		}
 		reference := cs[0].mapping().ObservedStart(ref)
 		target, covered := pairTarget(reference)
 		followerTarget = target
@@ -1362,6 +1410,9 @@ func run(o Options, startupOnly bool) error {
 		wasPlaying := stopped
 		for i := range cs {
 			wasPlaying = wasPlaying || cs[i].playing
+			if solo && i == 1 && !v {
+				continue
+			}
 			if e := cs[i].set("pause", s, false); e != nil {
 				return e
 			}
@@ -1384,7 +1435,7 @@ func run(o Options, startupOnly bool) error {
 				// (Windows) or a core that reached EOF first (mixed rates) can
 				// leave a paused pair one picture apart. A is the reference, so
 				// restore B the same way paused controls do.
-				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && valid && !matched {
+				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && !solo && valid && !matched {
 					if e := follow(); e != nil {
 						return e
 					}
@@ -1543,7 +1594,11 @@ func run(o Options, startupOnly bool) error {
 	// commitRelation is the one way a relation comes into force. The caller has
 	// paused the pair, and re-follows or re-seeks B afterwards.
 	commitRelation := func(r syncRelation) error {
-		for i, s := range r.speeds() {
+		speeds := r.speeds()
+		if solo {
+			speeds[0] = 1 // Alone, at its own speed.
+		}
+		for i, s := range speeds {
 			if e := cs[i].set("speed", fmt.Sprint(s), false); e != nil {
 				return e
 			}
@@ -1653,6 +1708,7 @@ func run(o Options, startupOnly bool) error {
 	}
 	// undoAuto restores the relation from before the automatic or locked sync. A
 	// stays where it is.
+	var setLineup func(a, b int, l lineup) // Set below.
 	undoAuto := func() error {
 		if undo == nil {
 			return nil
@@ -1666,6 +1722,9 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		undo, autoWanted = nil, false
+		// Unless there is an older sync, which is in force again, the sound has no place
+		// either. Finding the same one again for it would be against the user's word.
+		setLineup(sides[0], sides[1], lineup{failed: undoneText})
 		if e := stored.unlock(ctx); e != nil {
 			fmt.Printf("sync warning: not stored: %v\n", e)
 		}
@@ -1696,6 +1755,15 @@ func run(o Options, startupOnly bool) error {
 	// applyAuto puts an automatic sync in force. A stays where it is, unless it is the
 	// side that was changed.
 	applyAuto := func(m timeline.TimeMap, atB bool) error {
+		if undo == nil || autoAgain {
+			before := currentRelation()
+			undo = &before
+		}
+		autoApplied, autoAgain = true, false
+		relation := syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset, rateOfB: atB}
+		if solo {
+			return commitRelation(relation) // B comes into place when it is shown again.
+		}
 		controlling = true
 		defer func() { controlling = false }()
 		wasPaused := paused
@@ -1703,11 +1771,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		shown := cs[1].framePTS()
-		if undo == nil {
-			before := currentRelation()
-			undo = &before
-		}
-		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset, rateOfB: atB}); e != nil {
+		if e := commitRelation(relation); e != nil {
 			return e
 		}
 		if leftIsNew {
@@ -1820,6 +1884,7 @@ func run(o Options, startupOnly bool) error {
 		fallbackReason = "" // It was about the sync this replaces.
 		endManual()
 		m := *o.FrameAlignment.Map
+		setLineup(sides[0], sides[1], lineup{known: true, m: m})
 		fmt.Printf("manual sync locked: %s A=%.6f B=%.6f\n", mapText(m), cs[0].framePTS(), cs[1].framePTS())
 		onPicture.post(time.Now(), mapNotice("SYNC LOCKED", m))
 		if e := stored.lock(ctx, m, rateOfB); e != nil {
@@ -1870,6 +1935,18 @@ func run(o Options, startupOnly bool) error {
 		if stored.turned {
 			f = f.swapped()
 		}
+		if f.err == nil && f.final && autoWanted && !aligning { // Else what was set or undone by hand counts.
+			setLineup(sides[0], sides[1], lineup{known: true, m: f.m})
+		}
+		tell := func(stay bool, text string) {
+			switch {
+			case solo: // The list of tracks says what it means for the sound.
+			case stay:
+				onPicture.hold(text)
+			default:
+				onPicture.post(time.Now(), text)
+			}
+		}
 		var e error
 		switch {
 		case !autoWanted || aligning:
@@ -1879,16 +1956,17 @@ func run(o Options, startupOnly bool) error {
 			}
 			return
 		case f.err != nil:
-			if mode == syncAuto { // The first answer did not hold up.
+			if autoApplied { // The first answer did not hold up.
 				e = undoAuto()
 			}
-			onPicture.hold(notSyncedNotice(f.err))
+			setLineup(sides[0], sides[1], lineup{failed: searchFailedText(f.err)})
+			tell(true, notSyncedNotice(f.err))
 		case mode == syncAuto && reflect.DeepEqual(*o.FrameAlignment.Map, f.m):
-			onPicture.post(time.Now(), syncedNotice(f))
+			tell(false, syncedNotice(f))
 		default:
 			if e = applyAuto(f.m, f.rateOfB); e == nil {
 				if f.final { // Until then the progress is on the picture.
-					onPicture.post(time.Now(), syncedNotice(f))
+					tell(false, syncedNotice(f))
 				}
 				fmt.Printf("auto-sync applied elapsed_ms=%.0f final=%t cached=%t A=%.6f B=%.6f\n", time.Since(startup).Seconds()*1000, f.final, f.cached, cs[0].framePTS(), cs[1].framePTS())
 			}
@@ -1901,6 +1979,7 @@ func run(o Options, startupOnly bool) error {
 	// pollTiming takes what the background timing work has produced: sampled
 	// rates, then the full scan, and acts on it. It runs from the main loop and
 	// from service, never inside a control (setSync is not re-entered).
+	var pollSound func() error // Set below.
 	pollTiming := func() error {
 		for drained := false; !drained; {
 			select {
@@ -1919,7 +1998,7 @@ func run(o Options, startupOnly bool) error {
 		if alignmentError != nil {
 			return alignmentError
 		}
-		if fallbackReason != "" && !hand.on {
+		if fallbackReason != "" && !hand.on && !solo {
 			// The full scan shows the anchored relation in force does not hold:
 			// say why and return to timestamp mode, which does not depend on a
 			// constant rate. The pair on screen becomes its offset.
@@ -1935,6 +2014,7 @@ func run(o Options, startupOnly bool) error {
 			select {
 			case r := <-reads:
 				rows[r.at].facts = r.facts
+				board.add(r.sound)
 				if r.size != [2]int{} {
 					sizes[r.at] = r.size
 				}
@@ -1944,6 +2024,9 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		pollAuto()
+		if e := pollSound(); e != nil {
+			fmt.Printf("sound warning: %v\n", e)
+		}
 		playingFlag.Store(!paused)
 		// The yielding state is read on every poll; each failure kind is reported
 		// once. A priority failure must not hide a later suspension failure.
@@ -1956,6 +2039,230 @@ func run(o Options, startupOnly bool) error {
 			notices.post(time.Now(), "FULL SCAN NOT YIELDING TO PLAYBACK - COULD NOT PAUSE IT")
 		}
 		return nil
+	}
+	// How the releases lie to each other, by their numbers: read from the store or found.
+	// The pair on screen goes by the sync in force instead.
+	lineups := map[[2]int]lineup{}
+	setLineup = func(a, b int, l lineup) {
+		lineups[[2]int{a, b}] = l
+		if !l.known {
+			lineups[[2]int{b, a}] = l
+		}
+		if back := (pairRecord{Schema: pairSchema, Map: l.m}).swapped(); l.known && back.Schema != 0 {
+			lineups[[2]int{b, a}] = lineup{known: true, m: back.Map}
+		}
+	}
+	type lookedUp struct {
+		pair [2]int
+		l    lineup
+	}
+	lookups, lookingUp := make(chan lookedUp, 64), map[[2]int]bool{}
+	lineupOf := func(release int) lineup {
+		pair := [2]int{sides[0], release}
+		if release < 0 || releases[release] == releases[sides[0]] {
+			return sameFile
+		}
+		if release == sides[1] && (o.FrameAlignment != nil || cs[0].offset != cs[1].offset) {
+			return lineup{known: true, m: currentRelation().timeMap(cs[0].offset)}
+		}
+		l, ok := lineups[pair]
+		if !ok && !lookingUp[pair] {
+			lookingUp[pair] = true
+			paths := [2]string{releases[pair[0]], releases[pair[1]]}
+			jobs.Go(func() {
+				m, known := LoadPairSync(ctx, o.Timings, paths)
+				select {
+				case lookups <- lookedUp{pair, lineup{known: known, m: m}}:
+				case <-ctx.Done():
+				}
+			})
+		}
+		return l
+	}
+	// The search for the release of the selected track, where no sync is stored.
+	var searchCh chan autoFound
+	var searchPercent *atomic.Int32
+	searching := [2]int{-1, -1}
+	search := func(pair [2]int) {
+		endSearch()
+		var searchCtx context.Context
+		searchCtx, endSearch = context.WithCancel(ctx)
+		searching, searchCh, searchPercent = pair, make(chan autoFound, 2), new(atomic.Int32)
+		job := &pairSync{store: o.Timings, paths: [2]string{releases[pair[0]], releases[pair[1]]}}
+		out, percent := searchCh, searchPercent
+		jobs.Go(func() { autoSync(searchCtx, job, percent, out, make(chan struct{})) })
+	}
+	// soundNow is the moment of the left file that the sound is placed for: the picture
+	// that is up, or in playback the one that mpv has next.
+	soundNow := func() float64 {
+		at := cs[0].framePTS()
+		if !paused && timeline.Finite(cs[0].currentPTS) {
+			at = cs[0].currentPTS
+		}
+		if fps := cs[0].mapping().FPS; fps > 0 {
+			at += .5 / fps // So that a rounded timestamp does not fall before a change of offset.
+		}
+		return at
+	}
+	trackLines = func() []trackRow {
+		at := soundNow()
+		return board.soundRows(rows, func(t soundTrack) string {
+			percent := -1
+			switch pair := [2]int{sides[0], t.id.release}; {
+			case pair == searching:
+				percent = int(searchPercent.Load())
+			case pair == sides && autoRunning:
+				percent = max(0, int(autoPercent.Load()))
+			}
+			l := lineupOf(t.id.release)
+			_, heard := l.placing(at, 0)
+			return trackNote(t, l, percent, !heard)
+		})
+	}
+	// landSound places a track (soundplay.go). Alone, the player can do that while it
+	// plays. In a pair both stop for a moment, so that they go on together.
+	landSound := func(aid int, delay float64) error {
+		c := &cs[0]
+		if e := errFirst(c.mute(true)); e != nil {
+			return e
+		}
+		fmt.Printf("sound track=%d delay=%.6f at=%.6f\n", aid, delay, cs[0].framePTS())
+		if solo && !paused {
+			c.sound.landing = c.restarts + 1
+			return errFirst(c.place(aid, delay), c.request("seek", "0", "relative+exact"))
+		}
+		was := controlling
+		controlling = true
+		defer func() { controlling = was }()
+		if e := pause(true); e != nil {
+			return e
+		}
+		here := c.mapping().ObservedStart(c.framePTS()) // Before the change, which moves mpv's clock.
+		if e := c.place(aid, delay); e != nil {
+			return e
+		}
+		if e := errFirst(c.cmd("seek", strconv.FormatFloat(here, 'f', 9, 64), "absolute+exact"), settle()); e != nil {
+			return e
+		}
+		c.rebase(c.pts())
+		if !aligning {
+			if e := errFirst(follow(), settle()); e != nil {
+				return e
+			}
+			followerHeld = false
+			reentry.reset()
+		}
+		if e := c.mute(board.muted); e != nil {
+			return e
+		}
+		if !paused {
+			return pause(false)
+		}
+		return nil
+	}
+	var soundListed, soundChecked time.Time
+	// pollSound keeps the selected track on the left picture: it finds out how the two
+	// releases lie to each other, places the track, and places it again where that changes.
+	pollSound = func() error {
+		for drained := false; !drained; {
+			select {
+			case r := <-lookups:
+				delete(lookingUp, r.pair)
+				if _, ok := lineups[r.pair]; !ok {
+					setLineup(r.pair[0], r.pair[1], r.l)
+				}
+			default:
+				drained = true
+			}
+		}
+		select {
+		case f := <-searchCh:
+			if !f.final {
+				break
+			}
+			l := lineup{known: true, m: f.m}
+			if f.err != nil {
+				l = lineup{failed: searchFailedText(f.err)}
+			}
+			setLineup(searching[0], searching[1], l)
+			searching = [2]int{-1, -1}
+		default:
+		}
+		if autoRunning && searching == sides { // The pair looks for its own.
+			endSearch()
+			searching, searchCh = [2]int{-1, -1}, nil
+		}
+		if hand.on && board.muted {
+			return cs[0].mute(true)
+		}
+		if len(board.tracks) == 0 || hand.on || holdSide >= 0 {
+			return nil
+		}
+		if now := time.Now(); solo && now.Sub(soundListed) > 100*time.Millisecond {
+			soundListed = now
+			if !slices.Equal(trackLines(), listed) {
+				listReleases()
+			}
+		}
+		board.start(sides[0])
+		c := &cs[0]
+		if c.commandPending || c.seeking || c.completionPending {
+			return nil
+		}
+		if c.sound.volume != board.volume+1 {
+			c.sound.volume = board.volume + 1
+			if e := c.set("volume", strconv.Itoa(board.volume), false); e != nil {
+				return e
+			}
+		}
+		i := board.at(board.now)
+		if i < 0 {
+			return c.mute(true)
+		}
+		t := &board.tracks[i]
+		pair, line := [2]int{sides[0], t.id.release}, lineupOf(t.id.release)
+		if _, asked := lineups[pair]; asked && !line.known && line.failed == "" && pair != searching {
+			// The pair on screen finds its own; and in the picture panel it comes first.
+			if !autoRunning || solo && pair != sides {
+				search(pair)
+			}
+		}
+		delay, heard := line.placing(soundNow(), board.nudge[t.id])
+		if !heard || t.broken != "" {
+			return c.mute(true)
+		}
+		path := releases[t.id.release]
+		if c.sound.aid == 0 && path == releases[sides[0]] && delay == 0 {
+			// The track that mpv has selected has been running with the picture all along.
+			if own := c.audioTracks(0); t.id.n < len(own) && c.get("aid") == strconv.Itoa(own[t.id.n]) {
+				c.sound.aid, c.sound.start = own[t.id.n], t.id
+			}
+		}
+		if c.sound.aid > 0 && c.sound.start == t.id && delay == 0 {
+			return c.mute(board.muted)
+		}
+		ids, failed := c.soundIDs(path)
+		switch {
+		case failed || ids != nil && t.id.n >= len(ids):
+			t.broken = "Cannot be played: the player could not open it."
+			return c.mute(true)
+		case ids == nil:
+			return c.mute(true) // Being opened: silence, not another track than the list says.
+		case !c.placed(ids[t.id.n], delay):
+			soundChecked, c.sound.start = time.Now(), noTrack
+			return landSound(ids[t.id.n], delay)
+		}
+		if c.sound.landing > 0 && c.restarts >= c.sound.landing {
+			c.sound.landing = 0
+		}
+		if since := time.Since(soundChecked); since > 500*time.Millisecond && since < time.Hour {
+			soundChecked = time.Now().Add(-time.Hour) // Once for each placing.
+			if c.lost() {
+				t.broken = "Cannot be played: the player has no way to decode it, or there is no sound output."
+				c.sound.aid = 0
+			}
+		}
+		return c.mute(board.muted || c.sound.landing > 0)
 	}
 	// setAnchor is the one-key anchor: the pair shown now becomes the anchor of
 	// the active mode. It refuses during playback or a hold rather than anchoring
@@ -2291,7 +2598,7 @@ func run(o Options, startupOnly bool) error {
 			paused = true
 			fmt.Println("reference_EOF=held_and_aligned")
 		}
-		if !paused && !controlling {
+		if !paused && !controlling && !solo {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
 			now := time.Since(start).Seconds()
 			busy := cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
@@ -2443,6 +2750,17 @@ func run(o Options, startupOnly bool) error {
 		return nil
 	}
 
+	soundStatus := func() string {
+		i := board.at(board.now)
+		if i < 0 {
+			return "NO SOUND TRACK"
+		}
+		s := fmt.Sprintf("SOUND %d OF %d FROM RELEASE %d", i+1, len(board.tracks), board.now.release+1)
+		if !cs[0].sound.silent || board.muted {
+			return s + fmt.Sprintf(" - DELAY %.3f S", cs[0].sound.delay)
+		}
+		return s + " - NOT HEARD"
+	}
 	pairWaiting := false
 	lastStatus, lastPicture := "", ""
 	lastPercent, percentUntil := 0, time.Time{}
@@ -2451,6 +2769,8 @@ func run(o Options, startupOnly bool) error {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
 			var matched, valid, useFrontB, useFrontA bool
 			switch {
+			case solo:
+				matched, valid, useFrontB = true, true, true
 			case !paused && !controlling && !aligning && budgetGate():
 				// useFrontA keeps the reference picture on screen, useFrontB the follower's.
 				mapped := alignedSources()
@@ -2490,7 +2810,11 @@ func run(o Options, startupOnly bool) error {
 			statusStart := time.Now()
 			af, am, as, ak := rateOf(0)
 			bf, bm, bs, bk := rateOf(1)
-			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
+			second := displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
+			if solo {
+				second = soundStatus()
+			}
+			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + second
 			if aligning {
 				status += " ALIGNING (UNVALIDATED)"
 			} else if pairWaiting {
@@ -2506,9 +2830,12 @@ func run(o Options, startupOnly bool) error {
 			if tag := timing.verified(); mode != syncTimestamp && mode != syncAuto && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
+			if solo {
+				readout = ""
+			}
 			status += statusNote + "\n" + readout
 			full := C.window_full() != 0
-			bar := barState{manual: hand.on, offer: !hand.on && !full && !o.Measure}
+			bar := barState{manual: hand.on, offer: !hand.on && !solo && !full && !o.Measure, help: helpOn && !o.Measure, sound: solo}
 			if hand.on {
 				fps, _ := nativeFPS(1)
 				bar.moved = movedText(movedNow(frontPTS), fps)
@@ -2536,7 +2863,7 @@ func run(o Options, startupOnly bool) error {
 				case picture != "":
 				case hand.on && !barBuilt:
 					picture = bar.textLine()
-				case autoRunning && autoWanted && autoPercent.Load() >= 0:
+				case !solo && autoRunning && autoWanted && autoPercent.Load() >= 0:
 					picture = fmt.Sprintf("SYNCING %d%%", autoPercent.Load())
 				case full:
 					picture = notices.active(now) // The strip is not there to show it.
@@ -2592,6 +2919,9 @@ func run(o Options, startupOnly bool) error {
 		c := &cs[side]
 		c.loaded, c.eof, c.seeking, c.completionPending = false, false, false, false
 		serial := c.serial
+		if e := c.forgetSound(); e != nil {
+			return e
+		}
 		if e := c.cmd("loadfile", o.Paths[side]); e != nil {
 			return e
 		}
@@ -2677,6 +3007,9 @@ func run(o Options, startupOnly bool) error {
 		set(want)
 		if swap {
 			renderer.swap(&cs)
+			if e := cs[1].quiet(); e != nil {
+				return e
+			}
 			name = "SWAPPED - RIGHT"
 			side = 1
 		} else {
@@ -2743,6 +3076,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		} else if o.AutoSync {
 			if r, ok := loadPair(ctx, o.Timings, o.Paths); ok {
+				setLineup(sides[0], sides[1], lineup{known: true, m: r.Map})
 				unsynced := currentRelation()
 				undo, known = &unsynced, &r.Map
 				if e := commitRelation(syncRelation{mode: syncAuto, rateOfB: r.RateOfB, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: known}}); e != nil {
@@ -2754,7 +3088,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		if !swap {
-			startAuto(o.AutoSync && known == nil)
+			startAuto(o.AutoSync && known == nil, false)
 		}
 		startTiming()
 		if side == 0 {
@@ -2781,9 +3115,9 @@ func run(o Options, startupOnly bool) error {
 		switch {
 		case key == keySwapSides:
 			return showSides([2]int{sides[1], sides[0]})
-		case key == keyPick || key >= keyMarkRelease:
+		case key == keyKeep || key >= keyMarkRelease:
 			mark := key - keyMarkRelease
-			if key == keyPick {
+			if key == keyKeep {
 				mark = sides[1-side]
 			}
 			if mark == picked {
@@ -2791,7 +3125,7 @@ func run(o Options, startupOnly bool) error {
 			}
 			picked = mark
 			listReleases()
-			if key == keyPick {
+			if key == keyKeep {
 				text := "PICK REMOVED"
 				if picked >= 0 {
 					text = fmt.Sprintf("PICKED: %d OF %d", picked+1, len(releases))
@@ -2823,6 +3157,135 @@ func run(o Options, startupOnly bool) error {
 			}
 			return showSides(putRelease(sides, target, at))
 		}
+	}
+	// findAgain finds the automatic sync anew. What is in force stays until there is an
+	// answer, and Backspace then goes back to it.
+	findAgain := func() error {
+		if aligning {
+			if e := adoptPair(); e != nil {
+				return e
+			}
+		}
+		startAuto(true, true)
+		return nil
+	}
+	// switchPanel changes between the panels. The sound panel shows the picked picture
+	// alone, or the left one; the sides are put back afterwards. The film goes on where it
+	// is, playing or paused.
+	switchPanel := func() error {
+		if hand.on {
+			return nil
+		}
+		onMain(func() { C.forward_detach() })
+		if e := holdService(); e != nil {
+			return e
+		}
+		playing := !paused && !pairHold
+		pairHold, tapResume, paused = false, false, true
+		if e := pause(true); e != nil {
+			return e
+		}
+		if aligning {
+			if e := adoptPair(); e != nil {
+				return e
+			}
+		}
+		if !solo {
+			home = sides
+			if picked >= 0 && picked != sides[0] {
+				if e := showSides(putRelease(sides, picked, 0)); e != nil {
+					return e
+				}
+			}
+			solo, leftIsNew = true, false
+			followerHeld = false
+			reentry.reset()
+			if e := commitRelation(currentRelation()); e != nil {
+				return e
+			}
+		} else {
+			solo = false
+			if e := errFirst(commitRelation(currentRelation()), follow(), settle()); e != nil {
+				return e
+			}
+			if e := showSides(home); e != nil {
+				return e
+			}
+			for i := range cs {
+				frontPTS[i], frontSerial[i] = cs[i].framePTS(), cs[i].serial
+			}
+			renderer.publish(&cs)
+		}
+		onSide = noticeBoard{}
+		on := C.int(0)
+		if solo {
+			on = 1
+		}
+		renderer.call(func() { C.show_single(on) })
+		listReleases()
+		if e := pollSound(); e != nil {
+			return e
+		}
+		if playing {
+			paused = false
+			controlling = true
+			defer func() { controlling = false }()
+			return pause(false)
+		}
+		return nil
+	}
+	// soundControl is what a key or click does in the sound panel. It reports false for
+	// those that mean the same in both panels.
+	soundControl := func(key, side int) bool {
+		if ms, ok := nudgeStep(key, side); ok {
+			if board.now != noTrack {
+				board.nudge[board.now] += ms
+			}
+		} else {
+			switch {
+			case key == keyNextRelease:
+				board.step(1)
+			case key == keyPrevRelease:
+				board.step(-1)
+			case key == keyFlip:
+				board.choose(board.last)
+			case key == keyUndo:
+				delete(board.nudge, board.now)
+			case key == keyKeep && side == 0:
+				board.keep(board.now)
+			case key == keyKeep:
+				board.makeFirst(board.now)
+			case key >= keyPutTrack:
+				if i := key % 1000; i < len(board.tracks) {
+					id := board.tracks[i].id
+					switch key - i {
+					case keyPutTrack:
+						board.choose(id)
+					case keyMarkTrack:
+						board.keep(id)
+					case keyDefaultTrack:
+						board.makeFirst(id)
+					}
+				}
+			case isReleaseKey(key), isSyncKey(key):
+				return true // Nothing here.
+			default:
+				return false
+			}
+		}
+		if i := board.at(board.now); i >= 0 {
+			t := board.tracks[i]
+			text := fmt.Sprintf("SOUND %d OF %d: RELEASE %d %s", i+1, len(board.tracks), t.id.release+1, t.name)
+			if n := nudgeText(board.nudge[t.id]); n != "" {
+				text += " - " + n
+			}
+			if slices.Contains(board.kept, t.id) {
+				text += " - KEPT"
+			}
+			onSide.post(time.Now(), fitNotice(text, noticeMax))
+		}
+		listReleases()
+		return true
 	}
 	dispatchControl := func(key, side int) error {
 		var e error
@@ -2859,6 +3322,9 @@ func run(o Options, startupOnly bool) error {
 				return nil
 			}
 		}
+		if solo && soundControl(key, side) {
+			return nil
+		}
 		switch key {
 		case keyUndo:
 			e = undoAuto()
@@ -2875,7 +3341,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		case 262, 263, 46, 44:
 			resume := key == 46 && (!paused || tapResume)
-			if o.AutoSync && side == 0 {
+			if o.AutoSync && side == 0 || solo {
 				if aligning {
 					if e = adoptPair(); e != nil {
 						break
@@ -2907,11 +3373,15 @@ func run(o Options, startupOnly bool) error {
 			e = chapter(key == 267)
 		case keySetAnchor:
 			e = setAnchor()
-		case keySyncMode:
+		case keyTab:
+			e = switchPanel()
+		case keyManualSync:
 			if side == 0 {
 				e = startManual()
-				break
+			} else {
+				e = findAgain()
 			}
+		case keySyncMode:
 			choices := []syncChoice{}
 			for _, m := range modesAfter(mode) {
 				choices = append(choices, syncChoice{m, override})
@@ -3222,7 +3692,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || isReleaseKey(key) || key == keyEscape || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || isReleaseKey(key) || key == keyEscape || key == keyTab || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented
@@ -3230,6 +3700,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		if elapsed := time.Since(healthStart).Seconds(); !paused && elapsed >= 2 {
 			d := dropCounts()
+			if solo { // B stands still on purpose.
+				pairPresented[1] = lastRenders[1] + pairPresented[0] - lastRenders[0]
+			}
 			fps := cs[0].fps * currentRelation().speeds()[0]
 			health.Observe(pairPresented[0]-lastRenders[0], pairPresented[1]-lastRenders[1], elapsed*fps, d[0]-lastDrops[0]+d[1]-lastDrops[1])
 			lastDrops = d

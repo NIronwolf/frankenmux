@@ -124,6 +124,7 @@ type pairSync struct {
 	mu     sync.Mutex
 	locked bool
 	under  pairRecord // What unlock stores again; the zero record reads as absent.
+	again  bool       // Asked for by hand: found anew whatever is stored, and stored like a lock.
 
 	// Playback loop only: the sides on screen are the other way round than paths. What
 	// comes from the automatic sync, and what lock stores, is turned round then.
@@ -137,6 +138,10 @@ func (p *pairSync) found(ctx context.Context, m timeline.TimeMap) error {
 	if p.locked {
 		p.under = pairRecord{Schema: pairSchema, Map: m}
 		return nil
+	}
+	if p.again {
+		p.locked = true
+		p.under, _ = loadPair(ctx, p.store, p.paths)
 	}
 	return savePairSync(ctx, p.store, p.paths, m)
 }
@@ -169,7 +174,7 @@ func (p *pairSync) unlock(ctx context.Context) error {
 // percent follows the places compared; it stays as it is for a stored answer.
 func autoSync(ctx context.Context, pair *pairSync, percent *atomic.Int32, out chan<- autoFound, done chan<- struct{}) {
 	defer close(done)
-	if r, ok := loadPair(ctx, pair.store, pair.paths); ok {
+	if r, ok := loadPair(ctx, pair.store, pair.paths); ok && !pair.again {
 		out <- autoFound{m: r.Map, rateOfB: r.RateOfB, final: true, cached: true}
 		return
 	}

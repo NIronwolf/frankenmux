@@ -45,7 +45,7 @@ percentage, and a new one shows over the picture for a moment. When A and B have
 different shapes, both lie in one frame with the shape of the larger file, and the
 window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
 
-F, and only F, turns full screen on and off. It shows the picture without the strip and the panel, on
+F11, and only F11, turns full screen on and off. It shows the picture without the strip and the panel, on
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
@@ -81,11 +81,39 @@ on the command line (`--offset-*`, `--aligned-*`) does not apply to later pairs,
 synced automatically unless `--no-auto-sync` is given. Manual sync mode ends without locking
 when a side changes. While a file opens the old picture stays and says `RIGHT: LOADING 3`.
 
-P marks the release on the right as your pick, Shift+P the left one, and the button in the list
+G marks the release on the right as your pick, Shift+G the left one, and the button in the list
 any of them; the same again takes the mark away. It is only a mark, for as long as the window is open.
 C hides the panel or shows it again. The window keeps its size through all of this; the size
 keys go by the release that is on the left when they are pressed. The panel is 300 units wide, but never
 more than a third of the window. A build without the `imgui` tag has the keys but no panel.
+
+**Sound.** Tab changes from the picture panel to the sound panel in the same place, and back. The
+window and the film keep their size. The film shown there is the picture you picked, alone, or
+the left one if none is picked; going back, both sides are as they were. The panel lists every sound track of
+every release with its language, title, format, channels and bit rate, as far as the file says.
+
+- Down, Up or a click selects a track, which is heard at once at the same moment of the film.
+  T flips between the last two.
+- G keeps the track or lets it go, Shift+G makes it the default. The first one kept is the
+  default until then. The marks last as long as the window is open; no file is written.
+- F and H move the track 10 ms earlier or later, with Shift 100 ms, with Alt 1 ms. Each track has
+  its own nudge, and Backspace removes it. It is hardly ever needed.
+- M turns the sound off and on, - and = change the volume, in both panels.
+
+A track of another release is placed by the sync of the two pictures and nothing else, changes
+of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
+as for any pair, and until then the track is silent and says `Not lined up yet: 40%`. A track
+that cannot be played, or whose release cannot be lined up, says why. One whose release runs at
+another speed than the picture says that using it means re-encoding; it cannot be heard yet.
+The picture panel plays the same track, which is the left release's default one until you
+choose. In a build without the `imgui` tag the keys work, with a line over the picture.
+
+mpv plays the picture and its track in one player on one clock. The track is opened as
+an external file there and moved by `audio-delay`. Because mpv takes a new delay or track over
+only gradually in playback, every selection, nudge and change of offset is followed by an exact seek
+to the same place. The sound is off and the picture stands still while mpv decodes from
+the keyframe before that place: 10 to 60 ms with small test clips, and on a fast desktop, with keyframes 10 s apart,
+up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track of the left release is opened as a second file too, so its data is read twice.
 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both
@@ -100,12 +128,13 @@ remembered, so the same pair is in sync at once the next time, until one of the 
 changes. Two frame rates (23.976, 24 and 25) work, whether the film runs faster or has the
 same length. If the two do not look like the same film, nothing changes, and
 `NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM` stays over the picture until a key
-is pressed. Backspace undoes the sync. Sync set
-by hand (manual sync, Enter, Shift+M, R, or moving B) wins over an automatic result that comes later. Moving
+is pressed. Backspace undoes the sync. Shift+Y finds it anew, also when one is stored or was set by hand, and
+stores the new one; Backspace then goes back to the one before. Sync set
+by hand (manual sync, Enter, or moving B) wins over an automatic result that comes later. Moving
 B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
 
-**Manual sync.** For when the automatic sync is wrong. M, or the "Manual sync" button at
+**Manual sync.** For when the automatic sync is wrong. Y, or the "Manual sync" button at
 the right end of the status strip, pauses and turns the mode on. The two pictures are then
 stepped separately until they match: A and D take the left picture one back and forward, J
 and L the right one; with Shift they go one second, and held down they repeat. The buttons
@@ -119,10 +148,10 @@ far B has moved from the sync there was, for example `B 3 pictures later (0.125 
   the sync there was before, in the store too.
 - **Cancel** (Escape) returns to the sync, the place and the playing there were before.
 - 0 to 9 jump as always, both sides, and keep the correction so far, to check it elsewhere.
-- The other player keys do nothing in the mode. F, the size keys and the help work, and Q
+- The other player keys do nothing in the mode. F11, the size keys, the sound keys (M, -, =) and the help work, and Q
   quits without locking. D prints the mpv options only outside the mode.
 
-In full screen the mode works too; M turns it on, and there are buttons only while it is on.
+In full screen the mode works too; Y turns it on, and there are buttons only while it is on.
 
 **Two picture rates in manual sync.** When the rates differ, for example 23.976 and 25, each
 side has one more button with the rate of its film, the one in use in yellow:
@@ -161,52 +190,39 @@ Space resumes comparison using the selected pair as the new alignment.
 Enter sets the anchor without resuming: step A and B to the same picture, press
 Enter, and that pair becomes the anchor of the active sync mode (the two anchor
 pictures in an anchored mode, B's content offset in timestamp mode). It acts only
-while paused. Shift+M switches the sync mode in the order timestamp, anchored
-same-cadence, anchored unequal-cadence. The pair on screen becomes the new
-mode's anchor, so the switch itself never moves a picture, and B is then
-re-followed under the new mapping; it works paused, playing (playback resumes)
-and at EOF. Anchored modes need each source's measured rate, which the app reads
+while paused. The `--aligned-*` flags start the app in an anchored mode, same-cadence or
+unequal-cadence; there is no key for these modes any more. They need each source's measured rate, which the app reads
 in seconds from short windows of packet timestamps (the sampled check; see
 [picture timing](timing-check.md)) without waiting for the full packet scan. A
 source's rate is the constant rate its pictures sit on, within a quarter picture
 of the grid across the file, whatever its container label says; a source that is
-not at one constant rate must be given a rate. R (Shift+R for B) cycles the rate
-used for A (B): from the measurement, then 23.976, 24, 25, 29.97, 30, 50, 59.94,
-60. In same-cadence mode both sides take the rate together. In an anchored mode,
-a rate that does not fit the file's measured grid over its whole length is skipped.
+not at one constant rate must be given a rate.
 The full scan runs in the background afterwards at low priority (`--no-full-scan`
 skips it) and verifies; anchored modes read `(UNVERIFIED)` until it agrees.
-A mode or rate that cannot be
+A relation that cannot be
 validated leaves the current relation unchanged and prints the reason
 (`control warning: sync unchanged ...`). The same reasons also show in the
 window: the status strip has a fourth line, always reserved so the picture does
-not resize. It starts with the picture's size in percent. While the rates are being measured it reads `CHECKING RATES 3 S -
-ANCHORED SYNC NEEDS IT`, then `FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL
-DONE` (the file being read and the seconds spent; ffprobe reports no progress) and
+not resize. It starts with the picture's size in percent. While the rates are being measured it reads `CHECKING RATES 3 S`,
+then `FULL SCAN (B) 42 S` (the file being read and the seconds spent; ffprobe reports no progress) and
 rotates any timing warnings (`A LABEL 23.81 IS 23.976`, `B DROPPED PICTURES: 20`; see
 [picture timing](timing-check.md)). If the rates could not be measured it falls back
-to `INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT`, or `INDEX UNAVAILABLE -
-ANCHORED SYNC OFF` if that failed too. A
-refused or surprising control replaces that line for 5 seconds: `WAIT: STILL
-INDEXING - SYNC UNCHANGED` (Shift+M or R before the index is ready; the switch is not
-queued, press it again), `SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT
-- PRESS R`, `ANCHORED UNEQUAL-CADENCE - SKIPPED SAME CADENCE: NEEDS EQUAL RATES`,
-`SKIPPED 2 RATES THAT DO NOT FIT PACKETS`, `ANCHOR NEEDS PAUSE ...`, `NO CHAPTERS
-IN REFERENCE`, and `FULL SCAN DONE - ANCHORED SYNC VERIFIED` when the full scan agrees. Long messages
+to `INDEXING PACKETS (A) 12 S`, or `INDEX UNAVAILABLE` if that failed too. A
+refused or surprising control replaces that line for 5 seconds, for example `ANCHOR NEEDS PAUSE ...` or `NO CHAPTERS
+IN REFERENCE`, and so does `FULL SCAN DONE`. Long messages
 are cut at a word boundary with `...`; the console keeps the full text. Runs with
-`--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
-app in an anchored mode and count as rate overrides.
+`--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair.
 
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
-H or ? prints the hotkey list to stdout and points to the
-[status glossary](status-glossary.md), which explains every term in the status
+? shows and hides the list of keys over the picture, with those of the panel in use first (a build
+without the `imgui` tag prints it to stdout). The [status glossary](status-glossary.md) explains every term in the status
 strip, title and console warnings.
 The title shows playing/paused, both PTS, HDR and playback-health warnings.
 Status properties arrive through typed mpv observations; the title updates at
 most four times per second. The compositor retains unchanged frames, redrawing
 for video, split, geometry and expose changes.
-Both cores are muted and retain their audio clocks. Paused seek/step reads the
+Only A is heard; B is always muted. Both retain their audio clocks. Paused seek/step reads the
 reference's reported double-precision PTS after playback restart, exact-seeks B,
 and verifies its reported PTS, retrying up to three times. Timeline mapping is
 currently identity time (no edit/cut offsets). Playback renders each core's update
@@ -254,7 +270,7 @@ the render owner before it pauses either core (it used to wait for the first
 settle pump). A Windows pause from playback waits for 100 ms without new frames,
 then exact-follows B if the covered pair differs. That wait keeps servicing input:
 the wipe split follows a drag, quit is honoured at once, and the controls that
-never touch a picture (help, window size, fullscreen, options dump) run immediately; other keys
+never touch a picture (help, window size, fullscreen, volume, options dump) run immediately; other keys
 pressed meanwhile are queued in order and dispatched afterwards, because a
 control (especially a frame step) must not count the late picture as its own, so
 a frame-affecting key pressed within that 100 ms still waits out the remainder

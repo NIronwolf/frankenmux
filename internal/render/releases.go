@@ -21,7 +21,6 @@ const (
 	keyNextRelease = 264 // Down
 	keyPrevRelease = 265 // Up
 	keySwapSides   = 88  // X
-	keyPick        = 80  // P
 	keyPanel       = 67  // C, for choices.
 
 	// What the mouse asks for in the panel: these plus the number of a release. They
@@ -32,7 +31,7 @@ const (
 
 // isReleaseKey reports whether a key or click is about the list of releases.
 func isReleaseKey(key int) bool {
-	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyPick || key >= keyPutRelease
+	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyKeep || key >= keyPutRelease && key < keyPutTrack
 }
 
 // nextRelease is the release step away from from in a list of n, going round at the
@@ -66,6 +65,12 @@ type panelState struct {
 	rows   []panelRow
 	sides  [2]int // The releases on the left and right.
 	picked int    // -1 for none.
+
+	// The sound panel is there instead of the list of releases.
+	sound  bool
+	tracks []trackRow
+	volume int
+	muted  bool
 }
 
 const (

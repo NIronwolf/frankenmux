@@ -80,10 +80,10 @@ func resolveRate(side int, override, native float64, constant bool) (float64, er
 		return override, nil
 	}
 	if native <= 0 {
-		return 0, refuse(refuseRateUnknown, side, "%s rate unknown: the packet index has not arrived; try again, or set one with R", name)
+		return 0, refuse(refuseRateUnknown, side, "%s rate unknown: the packet index has not arrived; try again", name)
 	}
 	if !constant {
-		return 0, refuse(refuseRateNotConst, side, "%s packet timing is not at one constant rate (%.3f fps mean); set a rate with R if you know it", name, native)
+		return 0, refuse(refuseRateNotConst, side, "%s packet timing is not at one constant rate (%.3f fps mean); give its rate with --aligned-fps if you know it", name, native)
 	}
 	return native, nil
 }
@@ -179,17 +179,21 @@ type syncRelation struct {
 	rateOfB   bool       // B plays at speed one and A follows its rate, not the other way round.
 }
 
-// Keys for the sync controls. GLFW key codes: Enter 257, M 77, R 82, Backspace 259.
+// Keys for the sync controls, as GLFW key codes.
 const (
-	keySetAnchor  = 257
-	keySyncMode   = 77 // Shift+M; M alone turns manual sync mode on.
-	keyRateChoice = 82
-	keyUndo       = 259 // Not a sync key for isSyncKey: it only undoes the automatic or locked sync.
+	keySetAnchor  = 257 // Enter
+	keyManualSync = 89  // Y; Shift+Y finds the automatic sync again.
+	keyUndo       = 259 // Backspace. Not a sync key for isSyncKey: it only undoes the automatic or locked sync.
+
+	// No key and no button gives these. The anchored relations are still what the
+	// --aligned flags start, and their GUI tests reach the rest through these codes.
+	keySyncMode   = 1200
+	keyRateChoice = 1201
 )
 
 // isSyncKey reports whether a decoded key code is one of the sync controls.
 func isSyncKey(key int) bool {
-	return key == keySetAnchor || key == keySyncMode || key == keyRateChoice
+	return key == keySetAnchor || key == keyManualSync || key == keySyncMode || key == keyRateChoice
 }
 
 // syncReadout is the status-strip line for the active relation. It uses only the

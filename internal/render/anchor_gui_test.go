@@ -684,12 +684,3 @@ func TestAnchorsInApp(t *testing.T) {
 		t.Logf("offset %.6f; probes in app == flags: %v", offset, inApp)
 	})
 }
-
-func errFirst(errs ...error) error {
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
-}

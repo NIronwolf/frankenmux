@@ -195,14 +195,14 @@ func TestStepLanding(t *testing.T) {
 func TestHelpKeys(t *testing.T) {
 	// Keys already handled by dispatchControl or the native callback.
 	bound := map[int]string{
-		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 81: "Q", 256: "Escape",
+		32: "space", 44: "comma", 46: "period", 68: "D", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
-		keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R",
+		keySetAnchor: "Enter", keyManualSync: "Y", keyMute: "M", keyLater: "H", keyFullscreen: "F11",
 	}
 	for k := 48; k <= 57; k++ {
 		bound[k] = "digit"
 	}
-	for _, k := range []int{keyHelpH, keyHelpSlash} {
+	for _, k := range []int{keyHelp} {
 		if name, taken := bound[k]; taken {
 			t.Fatalf("help key %d collides with %s", k, name)
 		}
@@ -216,19 +216,30 @@ func TestHelpKeys(t *testing.T) {
 		}
 	}
 	// Shift rides in the queue bit; the decoded key is still the base key.
-	if key, side := decodeInput(keyHelpSlash | 0x10000); !isHelpKey(key) || side != 1 {
+	if key, side := decodeInput(keyHelp | 0x10000); !isHelpKey(key) || side != 1 {
 		t.Fatalf("shifted slash decoded to key=%d side=%d", key, side)
 	}
 }
 
 func TestHelpText(t *testing.T) {
-	text := helpText()
-	if !strings.Contains(text, glossaryPath) {
-		t.Fatal("help does not point to the glossary")
-	}
-	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q ", "full screen", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "mpv options", "Enter", "sync anchor", "M ", "unequal-cadence", "R / Shift+R"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("help is missing %q", want)
+	for first, text := range map[string]string{
+		"Picture panel": helpText(false, false), "Sound panel": helpText(false, true), "Manual sync": helpText(true, false),
+	} {
+		if !strings.Contains(text, glossaryPath) {
+			t.Fatal("help does not point to the glossary")
+		}
+		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "mpv options", "Enter", "  M ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("help is missing %q", want)
+			}
+		}
+		if lines := strings.Split(text, "\n"); lines[1] != first {
+			t.Errorf("the keys begin with %q, want those in use: %q", lines[1], first)
+		}
+		for _, s := range []string{"Picture panel\n", "Sound panel\n", "Manual sync\n", "Everywhere\n"} {
+			if strings.Count(text, s) != 1 {
+				t.Errorf("%q is there %d times", s, strings.Count(text, s))
+			}
 		}
 	}
 }
@@ -339,12 +350,12 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
+	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}
 	}
-	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit, keyEscape, keyNextRelease, keyPrevRelease, keySwapSides, keyPick, keyPutRelease} {
+	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit, keyEscape, keyNextRelease, keyPrevRelease, keySwapSides, keyKeep, keyPutRelease, keyTab, keyEarlier, keyLater, keyFlip, keyManualSync, keyPutTrack} {
 		if isUIKey(key) {
 			t.Errorf("key %d is frame-affecting or quit and must not jump the backlog", key)
 		}
@@ -356,18 +367,18 @@ func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
 // the backlog behind a pause transaction).
 func TestSyncKeys(t *testing.T) {
 	taken := map[int]string{
-		32: "space", 44: "comma", 46: "period", 68: "D", 70: "F", 72: "H", 47: "slash", 81: "Q", 256: "Escape",
+		32: "space", 44: "comma", 46: "period", 68: "D", 47: "slash", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
 		65: "A", 74: "J", 76: "L", 83: "S", 75: "K",
 	}
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"
 	}
-	for k, name := range map[int]string{keySetAnchor: "Enter", keySyncMode: "M", keyRateChoice: "R", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyPick: "P", keyPanel: "C"} {
+	for k, name := range map[int]string{keySetAnchor: "Enter", keyManualSync: "Y", keySyncMode: "old modes", keyRateChoice: "old rates", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyKeep: "G", keyPanel: "C", keyTab: "Tab", keyEarlier: "F", keyLater: "H", keyFlip: "T", keyMute: "M", keyQuieter: "-", keyLouder: "=", keyFullscreen: "F11", keyEarlierFine: "Alt+F", keyLaterFine: "Alt+H"} {
 		if other, clash := taken[k]; clash {
 			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
 		}
-		if isSyncKey(k) != slices.Contains([]int{keySetAnchor, keySyncMode, keyRateChoice}, k) || isUIKey(k) != (k == keyPanel) || isHelpKey(k) {
+		if isSyncKey(k) != slices.Contains([]int{keySetAnchor, keyManualSync, keySyncMode, keyRateChoice}, k) || isUIKey(k) != (k == keyPanel || k == keyFullscreen || isSoundLevelKey(k)) || isHelpKey(k) {
 			t.Fatalf("sync key %s misclassified", name)
 		}
 		taken[k] = name
@@ -376,7 +387,7 @@ func TestSyncKeys(t *testing.T) {
 		t.Fatalf("Shift+R decoded to key=%d side=%d", key, side)
 	}
 	for k := range taken {
-		if isSyncKey(k) && k != keySetAnchor && k != keySyncMode && k != keyRateChoice {
+		if isSyncKey(k) && k != keySetAnchor && k != keyManualSync && k != keySyncMode && k != keyRateChoice {
 			t.Fatalf("key %d is not a sync key", k)
 		}
 	}

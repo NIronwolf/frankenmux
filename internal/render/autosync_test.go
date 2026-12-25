@@ -78,6 +78,6 @@ func TestAutoSyncNotices(t *testing.T) {
 		}
 	}
 	if next := modesAfter(syncAuto); !reflect.DeepEqual(next, []syncMode{syncTimestamp}) {
-		t.Errorf("Shift+M leaves the automatic sync for %v", next)
+		t.Errorf("after the automatic sync comes for %v", next)
 	}
 }

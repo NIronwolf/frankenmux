@@ -193,8 +193,8 @@ func TestReleasePanel(t *testing.T) {
 	until("picked by its button", picked(1))
 	pick(1)
 	until("not picked any more", picked(-1))
-	injectKey(keyPick, 1, 0)
-	until("P picks the right one", picked(2))
+	injectKey(keyKeep, 1, 0)
+	until("G picks the right one", picked(2))
 	if s, _ := state(); s != [2]int{0, 2} {
 		t.Fatalf("picking changed the sides to %v", s)
 	}
