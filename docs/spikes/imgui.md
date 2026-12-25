@@ -12,7 +12,12 @@ ownership](#original-threading-and-context-ownership-51)) but **every viewport r
 row below was taken before the fix** and the viewport-creation check has not been repeated
 (the GPU had 0.26 GiB free). Timing statements are now observations, not verdicts.
 
-This is a spike: the prototype is behind the `imgui` build tag and is not product code.
+**Since #109** the tag `imgui` is part of the normal player build, with a small overlay of its
+own (`imgui_overlay.go`, the manual sync buttons). The prototype described here, with its
+sample panels, detached windows and `FRANKENMUX_IMGUI_*` switches, needs the extra tag
+`imguispike` (`make wipe-imgui-windows-cross` has it); both share the platform adapter.
+
+This is a spike: the prototype is behind a build tag and is not product code.
 Default builds, `make check` and the Windows cross-build are unchanged (evidence below).
 
 ## #89 follow-up
@@ -173,7 +178,7 @@ DLLs on PATH, once the owner has authorized a laptop run.
 
 ```sh
 export CGO_LDFLAGS_ALLOW='-l:cimgui\.a'
-CGO_ENABLED=1 go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe-imgui.exe ./cmd/frankenmux-wipe
+CGO_ENABLED=1 go build -tags 'mpvgl imgui imguispike' -o bin/frankenmux-wipe-imgui.exe ./cmd/frankenmux-wipe
 ffmpeg -nostdin -f lavfi -i testsrc2=size=640x360:rate=24 -t 60 \
   -threads 2 -c:v libx264 -preset ultrafast synthetic.mkv
 export FRANKENMUX_IMGUI_MODE=viewports FRANKENMUX_IMGUI_STRESS=1
@@ -236,10 +241,10 @@ get panels onto a second display on the owner's Wayland session. Details and cos
 ## Tagged build and switches
 
 ```sh
-go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe-imgui ./cmd/frankenmux-wipe
+go build -tags 'mpvgl imgui imguispike' -o bin/frankenmux-wipe-imgui ./cmd/frankenmux-wipe
 ```
 
-`imgui_overlay.go` drives the ImGui UI and OpenGL backend.
+`imgui_spike.go` drives the ImGui UI and OpenGL backend.
 `imgui_platform.go` and `imgui_platform.c` queue commands and input between the
 render and startup threads. Tagged hooks in `native.c` attach the overlay to the
 comparison compositor. Builds without the tag exclude these hooks and have no
@@ -606,7 +611,7 @@ Docking inside the comparison window stays available in all three.
 Build and run the prototype on the owner's real session (a window opens; keep runs short):
 
 ```sh
-go build -tags 'mpvgl imgui' -o /tmp/wipe-imgui ./cmd/frankenmux-wipe
+go build -tags 'mpvgl imgui imguispike' -o /tmp/wipe-imgui ./cmd/frankenmux-wipe
 FRANKENMUX_IMGUI_MODE=panel FRANKENMUX_IMGUI_SHOT=/tmp/shots FRANKENMUX_IMGUI_SHOT_AT=40 \
   /tmp/wipe-imgui --measure --visible --profile --auto-exit 10 --fixture 1080
 magick /tmp/shots/shot-40.ppm /tmp/shots/shot-40.png

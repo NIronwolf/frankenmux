@@ -45,8 +45,8 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync' -v -count=1
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
@@ -65,9 +65,15 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestWindowSizes` (visible, about ten seconds): the size at opening, Alt+1 to Alt+4,
   F, Escape and Q, the percentage, and the automatic sync's progress and refusal over the
   picture, through the ordinary main loop.
+  And `TestManualSyncInApp` (hidden, about 20 seconds): manual sync mode by keys and by clicks
+  on its buttons, with every step, jump, cancel, lock, Backspace and the stored result checked
+  by the picture numbers. `TestManualSyncTwoRates` (hidden, about 20 seconds): the same film at 23.976 and
+  25 pictures a second without an automatic sync, S and K, a lock at either rate checked over the
+  whole film and in playback, and opening it again. `TestManualSyncFullScreen` (visible, a second) has the same mode's
+  buttons come and go. With `-tags mpvgl` all three run without buttons, by keys alone.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the two
-  `TestAutoSync...` tests and `TestWindowSizes`. The two unanchored diagnostics
+  `TestAutoSync...` tests, `TestWindowSizes` and the three `TestManualSync...` tests. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -107,10 +113,10 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
-| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing` | hidden | composed picture identities after the sync, jumps, keys and through playback |
+| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
 | `TestOwnerLifecycle` | hidden | initialization failure cleanup (already hidden before this change) |
 | `TestColorOutput`, `TestDecoderColor` | hidden | the C probe opens its own hidden window and reads the backbuffer before swap (already hidden before this change); not on-screen color |

@@ -11,6 +11,7 @@ package render
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 void overlay_dirty(void);
+void overlay_touch(void);
 */
 import "C"
 
@@ -90,7 +91,7 @@ var platform struct {
 
 //export overlay_main_open
 func overlay_main_open(handle unsafe.Pointer) {
-	mode := os.Getenv("FRANKENMUX_IMGUI_MODE")
+	mode := overlayMode()
 	if mode == "off" {
 		return
 	}
@@ -216,15 +217,11 @@ func overlay_main_close() {
 		C.overlay_destroy_window(platform.shareAnchor)
 		platform.shareAnchor = nil
 	}
-	if ov.printLifecycle {
-		fmt.Fprintf(os.Stderr, "imgui lifecycle: created=%d destroyed=%d failed=%d input_dropped=%d\n",
-			platform.created, platform.destroyed, platform.failed, platform.dropped)
-	}
+	ov.closed()
 	platform.commands = nil
 	platform.eventCount, platform.dropped, platform.overflow = 0, 0, false
 	platform.created, platform.destroyed, platform.failed = 0, 0, 0
 	platform.main, platform.startupWindows, platform.monitors = nil, nil, nil
-	ov = overlay{}
 }
 
 func postWindowCommand(command windowCommand) {
@@ -360,6 +357,9 @@ func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.doubl
 		}
 	}
 	event := overlayEvent{uintptr(id), kind, a, b, mods, x, y}
+	if !overlayWants(event) {
+		return
+	}
 	platform.Lock()
 	events := &platform.events[platform.eventBuffer]
 	count := platform.eventCount
@@ -372,7 +372,7 @@ func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.doubl
 		case C.ov_cursor:
 			events[count-1] = event
 			platform.Unlock()
-			C.overlay_dirty()
+			C.overlay_touch()
 			return
 		}
 	}
@@ -386,7 +386,7 @@ func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.doubl
 	events[count] = event
 	platform.eventCount = count + 1
 	platform.Unlock()
-	C.overlay_dirty()
+	C.overlay_touch()
 }
 
 func startOverlayPlatform(viewports bool) {

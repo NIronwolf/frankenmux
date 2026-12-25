@@ -191,7 +191,7 @@ func TestAnchorsInApp(t *testing.T) {
 			}
 			// 2. M leaves timestamp mode. Same-cadence is refused (23.976 vs 25), so the
 			// next usable mode is unequal-cadence, with the shown pair as its anchors.
-			if e := r.press(keySyncMode, 0); e != nil {
+			if e := r.press(keySyncMode, 1); e != nil {
 				return e
 			}
 			if e := r.drive(50 * time.Millisecond); e != nil {
@@ -287,7 +287,7 @@ func TestAnchorsInApp(t *testing.T) {
 			if e := r.assertPaused("held at EOF"); e != nil {
 				return e
 			}
-			if e := r.press(keySyncMode, 0); e != nil { // unequal -> timestamp
+			if e := r.press(keySyncMode, 1); e != nil { // unequal -> timestamp
 				return e
 			}
 			if r.cs[1].alignedFPS != 0 || r.cs[0].alignedFPS != 0 {
@@ -299,7 +299,7 @@ func TestAnchorsInApp(t *testing.T) {
 			if e := r.assertPaused("timestamp switch at EOF"); e != nil {
 				return e
 			}
-			if e := r.press(keySyncMode, 0); e != nil { // timestamp -> (same refused) unequal
+			if e := r.press(keySyncMode, 1); e != nil { // timestamp -> (same refused) unequal
 				return e
 			}
 			if r.cs[1].alignedFPS != 25 {
@@ -321,7 +321,7 @@ func TestAnchorsInApp(t *testing.T) {
 			if e := r.drive(400 * time.Millisecond); e != nil {
 				return e
 			}
-			if e := r.press(keySyncMode, 0); e != nil {
+			if e := r.press(keySyncMode, 1); e != nil {
 				return e
 			}
 			if r.cs[0].get("pause") != "no" || r.cs[1].get("pause") != "no" {
@@ -433,7 +433,7 @@ func TestAnchorsInApp(t *testing.T) {
 				return fmt.Errorf("stepping: %v", got)
 			}
 			anchors = [2]float64{r.cs[0].framePTS(), r.cs[1].framePTS()}
-			if e := r.press(keySyncMode, 0); e != nil {
+			if e := r.press(keySyncMode, 1); e != nil {
 				return e
 			}
 			if e := errFirst(r.waitSpeed(0, 1), r.waitSpeed(1, 1)); e != nil {

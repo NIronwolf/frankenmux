@@ -26,11 +26,15 @@ static void key(GLFWwindow *w, int k, int scan, int action, int mods) {
 static void character(GLFWwindow *w, unsigned c) {
   frankenmuxOverlayEvent(window_id(w), ov_char, c, 0, 0, 0, 0);
 }
-static void button(GLFWwindow *w, int b, int action, int mods) {
-  frankenmuxOverlayEvent(window_id(w), ov_button, b, action, mods, 0, 0);
-}
 static void point(GLFWwindow *w, double x, double y) {
   frankenmuxOverlayEvent(window_id(w), ov_cursor, 0, 0, 0, x, y);
+}
+static void button(GLFWwindow *w, int b, int action, int mods) {
+  // Where the press is, also if the pointer has not moved since something was drawn there.
+  double x, y;
+  glfwGetCursorPos(w, &x, &y);
+  point(w, x, y);
+  frankenmuxOverlayEvent(window_id(w), ov_button, b, action, mods, 0, 0);
 }
 static void enter(GLFWwindow *w, int entered) {
   if (entered) {

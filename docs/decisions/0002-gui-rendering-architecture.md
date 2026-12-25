@@ -5,6 +5,7 @@
 - **Date:** 2026-11-11
 - **Amendment:** item 4 ("no matching frame") is amended by [0004](0004-scoped-alignment-no-matching-frame.md)
   (accepted 2026-11-21).
+- **Proposed amendment (2026-12-25, #109; not accepted):** item 7, see the end.
 
 ## Context
 
@@ -110,3 +111,20 @@ packet), arbitrary cuts, long (≥ 20 min) drift with a real audio clock, Intel 
 owner follow-ups (#25), repair latency (444 ms median vs the < 250 ms target), semantics
 for tagged and untagged exported stills, and owner same-file/frame color comparison
 against their effective standalone mpv on Linux.
+
+## Proposed amendment, 2026-12-25 (#109): Dear ImGui in the normal build
+
+**Proposed, not accepted.** The buttons of manual sync mode are drawn with Dear ImGui
+(cimgui-go, item 7) inside the comparison window, and the `imgui` tag becomes part of the
+normal player build on Linux and Windows. The selection panels would use the same layer.
+
+- ImGui gets no keyboard input, and the mouse only on its own buttons. Text entry, keyboard
+  navigation between widgets, themes and windows of its own are not decided by this.
+- Measured on Linux (1080p, 24 fps, NVIDIA RTX 3090 Ti, Wayland, two 10 s runs each): about
+  0.06 ms per drawn frame, the same number of presents and the same CPU time as without it, and
+  up to 18 ms once for the first frame.
+- Costs: a C++ compiler, about 90 s more for a first build, a binary 4 MB larger (17 MB
+  here), the C++ runtime on Windows, and a prebuilt `cimgui.a` we do not compile ourselves. GCC
+  16.2 crashed on some first builds during the spike.
+- Item 7 stays provisional for forms, settings and the queue. Windows is compiled only until
+  the laptop has run it.

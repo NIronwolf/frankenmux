@@ -176,14 +176,15 @@ type syncRelation struct {
 	override  [2]float64
 	offsetB   float64
 	fps       [2]float64 // Declared cadences; zero in timestamp mode.
+	rateOfB   bool       // B plays at speed one and A follows its rate, not the other way round.
 }
 
 // Keys for the sync controls. GLFW key codes: Enter 257, M 77, R 82, Backspace 259.
 const (
 	keySetAnchor  = 257
-	keySyncMode   = 77
+	keySyncMode   = 77 // Shift+M; M alone turns manual sync mode on.
 	keyRateChoice = 82
-	keyUndo       = 259 // Not a sync key for isSyncKey: it only undoes the automatic sync.
+	keyUndo       = 259 // Not a sync key for isSyncKey: it only undoes the automatic or locked sync.
 )
 
 // isSyncKey reports whether a decoded key code is one of the sync controls.

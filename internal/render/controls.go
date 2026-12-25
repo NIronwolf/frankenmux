@@ -148,7 +148,8 @@ func (b *inputBacklog) next(read func() int) int {
 // keyQuit is the decoded key code for quit: Q, or the window's close button.
 const keyQuit = 81
 
-// keyEscape gets out of an action in progress. There is none yet, so it does nothing.
+// keyEscape gets out of an action in progress, which is manual sync mode; otherwise it
+// does nothing.
 const keyEscape = 256
 
 // keyAltDigit is Alt+0, and Alt+1 to Alt+9 follow it. The queue gives them codes of
@@ -237,11 +238,17 @@ var hotkeys = []struct{ keys, action string }{
 	{", / .", "step both back / forward one picture, hold . to play (with --no-auto-sync: A alone)"},
 	{"Shift+, / Shift+.", "step B back / forward one picture (hold . to play B alone)"},
 	{"Enter", "set the shown A and B pictures as the sync anchor (while paused)"},
-	{"M", "switch sync mode: timestamp, anchored same-cadence, anchored unequal-cadence"},
+	{"M", "manual sync: step the two pictures separately until they match"},
+	{"  A / D", "manual sync: left picture back / forward one (Shift: one second)"},
+	{"  J / L", "manual sync: right picture back / forward one (Shift: one second)"},
+	{"  S / K", "manual sync: both at the left / right film's picture rate; again: each at its own speed"},
+	{"  0 to 9", "manual sync: jump, keeping the correction so far"},
+	{"  Enter / Escape", "manual sync: lock the pair shown for the whole film / cancel"},
+	{"Shift+M", "switch sync mode: timestamp, anchored same-cadence, anchored unequal-cadence"},
 	{"R / Shift+R", "cycle the rate used for A / B: from the index, then 23.976, 24, 25, ..."},
-	{"Backspace", "undo the automatic sync"},
+	{"Backspace", "undo the automatic or locked sync"},
 	{"Mouse drag (left button)", "move the vertical split"},
-	{"D", "print all effective mpv options"},
+	{"D", "print all effective mpv options (not in manual sync)"},
 	{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200% of A, or what fits"},
 	{"Alt+4", "window for the largest picture that fits the display"},
 	{"F", "full screen on / off (picture only)"},

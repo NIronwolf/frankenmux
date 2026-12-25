@@ -59,14 +59,18 @@ than expected replaces it for 5 seconds.
 | A TIMING VARIABLE OR SPLICED | File A's pictures are not on one steady rate (a variable-rate or spliced file). Anchored sync is off for it unless you give a rate with R. |
 | DRIFT 11.5 MS OVER FILM VS 23.976 | (Console only.) A steady rate a hair off the standard one; the drift is under a quarter picture, so the file is usable. |
 | (UNVERIFIED), (SAMPLED) on the sync line | The anchored mode runs on measured rates the full scan has not confirmed yet (UNVERIFIED), or will not confirm (SAMPLED). |
-| INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT | The picture list of file A (or B) has been read for 12 seconds so far. Anchored sync modes (M, R) cannot start until it is done. There is no percentage: the reader does not report one. |
+| INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT | The picture list of file A (or B) has been read for 12 seconds so far. Anchored sync modes (Shift+M, R) cannot start until it is done. There is no percentage: the reader does not report one. |
 | INDEX UNAVAILABLE - ANCHORED SYNC OFF | Reading the picture list failed. Anchored modes stay unavailable. |
 | PACKET INDEX READY - ANCHORED SYNC AVAILABLE | The picture list finished loading. |
-| WAIT: STILL INDEXING - SYNC UNCHANGED | You pressed M or R before the index was ready. Nothing changed and nothing is queued: press the key again once indexing is done. |
+| WAIT: STILL INDEXING - SYNC UNCHANGED | You pressed Shift+M or R before the index was ready. Nothing changed and nothing is queued: press the key again once indexing is done. |
 | SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
-| ANCHORED ... - SKIPPED (mode): (reason) | M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
+| ANCHORED ... - SKIPPED (mode): (reason) | Shift+M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
 | SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
-| SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync. |
+| SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync, or the one you locked. |
+| SYNC LOCKED - B 3.042 S LATER | (Over the picture.) You locked the pair on screen in manual sync mode. It holds for the whole film and is used again next time. |
+| SYNC LOCKED - BUT NOT STORED FOR NEXT TIME | (Over the picture.) The lock holds now, but could not be saved. |
+| B 3 pictures later (0.125 s) | (Between the manual sync buttons.) File B's picture is 3 pictures further on than the sync before would show. "Not moved" is that sync. |
+| Both at 23.976 fps - picture for picture | (Same place, when the two picture rates differ.) The films are matched picture by picture and both play at that rate, chosen with S or K. "Each film at its own speed" means they are matched by time instead. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

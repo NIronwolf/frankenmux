@@ -96,13 +96,16 @@ int on_startup_thread(void) {return startup_thread;}
 static GLFWwindow *window;
 #ifdef FRANKENMUX_IMGUI
 #include "imgui_platform.h"
-extern void frankenmuxOverlayFrame(int, int);
+extern void frankenmuxOverlayFrame(int, int, int, int, int, int);
 extern void frankenmuxOverlayShutdown(void);
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxOverlayGeometry(uintptr_t);
-static _Atomic int overlay_frames, overlay_kb, overlay_mouse;
+static _Atomic int overlay_frames, overlay_kb, overlay_mouse, overlay_input;
 static double overlay_last;
 void overlay_state(int frames, int kb, int mouse) { overlay_frames = frames; overlay_kb = kb; overlay_mouse = mouse; }
+void overlay_want(int frames) { overlay_frames = frames; }
+void overlay_grab(int pressed) { overlay_mouse = pressed; }
+void overlay_touch(void) { overlay_input = 1; }
 void overlay_make_main_current(void) { glfwMakeContextCurrent(window); }
 #endif
 static unsigned program, vao;
@@ -394,6 +397,7 @@ void profile_report(void) {
   fflush(stdout);
 }
 #include "input_queue.h"
+void set_manual_keys(int on) { manual_keys = on; }
 #include "hold_intent.h"
 static mpv_handle *held_client;
 static int forward_error;
@@ -434,7 +438,7 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   last_key = key; last_action = action; last_mods = mods; last_injected = injecting_key;
   if (measuring && !injecting_key) fprintf(stderr, "measurement ignores physical callback: key=%d scancode=%d action=%d mods=%d queue=%d/%d\n", key, scancode, action, mods, key_head, key_tail);
   (void)scancode;
-#ifdef FRANKENMUX_IMGUI
+#ifdef FRANKENMUX_IMGUI_SPIKE
   if (!injecting_key && action != GLFW_REPEAT)
     frankenmuxOverlayEvent(1, ov_key, key, action, mods, 0, 0);
   if (overlay_kb && !measuring) return; // a focused widget owns the keyboard
@@ -709,7 +713,7 @@ int window_open(int w, int h, int visible) {
   // GLFW before 3.4 has no libdecor integration or corresponding init hint.
   glfwInitHint(GLFW_WAYLAND_LIBDECOR, GLFW_WAYLAND_DISABLE_LIBDECOR);
 #endif
-#ifdef FRANKENMUX_IMGUI
+#ifdef FRANKENMUX_IMGUI_SPIKE
   {
     const char *p = getenv("FRANKENMUX_IMGUI_PLATFORM");
     if (p && !strcmp(p, "x11")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
@@ -1056,9 +1060,9 @@ void composite(panel *a, panel *b) {
   static unsigned long last_a, last_b;
   static float last_wipe;
 #ifdef FRANKENMUX_IMGUI
-  // While the overlay is active it asks for frames, capped near 60 Hz so a busy UI
-  // cannot spin the owner; any input event also marks the window dirty.
-  if (overlay_frames && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
+  // The overlay asks for frames while it is active or has input, capped near 60 Hz so
+  // neither a busy UI nor a moving mouse can spin the owner.
+  if ((overlay_frames || overlay_input) && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
 #endif
   // Retain the front buffer until video, split, geometry or an expose changes.
   if (!redraw && g == last_g && a->front_revision == last_a &&
@@ -1137,8 +1141,11 @@ void composite(panel *a, panel *b) {
   {
     double overlay_start = perf_enabled ? glfwGetTime() : 0;
     overlay_last = glfwGetTime();
-    frankenmuxOverlayFrame(w, h);
+    overlay_input = 0;
+    frankenmuxOverlayFrame(w, h, r.x, h - r.y - r.h, r.w, r.h);
+#ifdef FRANKENMUX_IMGUI_SPIKE
     glfwMakeContextCurrent(window);
+#endif
     if (perf_enabled) { double d = glfwGetTime() - overlay_start; profile_panel_overlay += d; if (d > profile_panel_overlay_max) profile_panel_overlay_max = d; profile_overlays++; }
   }
 #endif
@@ -1192,7 +1199,7 @@ long peak_memory_kib(void) {
 #endif
   return -1;
 }
-#ifdef FRANKENMUX_IMGUI
+#ifdef FRANKENMUX_IMGUI_SPIKE
 // Spike evidence: dump the back buffer (video, status strip and overlay, before the
 // swap) as a binary PPM. Rows are flipped to top-down order.
 int overlay_screenshot(const char *path, int w, int h) {

@@ -86,7 +86,7 @@ func TestSampledAnchoredBeforeFullScan(t *testing.T) {
 	runSampledExercise(t, o, func(r anchorRig) error {
 		var err error
 		if e := r.waitFor(10*time.Second, "anchored sync from the sampled rates", func() bool {
-			err = r.dispatch(keySyncMode, 0)
+			err = r.dispatch(keySyncMode, 1)
 			return err == nil
 		}); e != nil {
 			return fmt.Errorf("%w (last refusal: %v)", e, err)
@@ -210,7 +210,7 @@ func TestAnchoredModesAfterFullScanForGapAndLateStart(t *testing.T) {
 				}
 				// M: same cadence, unequal cadence, timestamp, same cadence again.
 				for i, want := range []bool{true, true, false, true} {
-					if err := r.dispatch(keySyncMode, 0); err != nil {
+					if err := r.dispatch(keySyncMode, 1); err != nil {
 						return fmt.Errorf("M press %d after installation: %w", i+1, err)
 					}
 					if err := anchored(fmt.Sprintf("after M press %d", i+1), want); err != nil {

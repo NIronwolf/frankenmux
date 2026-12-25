@@ -624,6 +624,7 @@ func run(o Options, startupOnly bool) error {
 	// With the automatic sync the plain keys move both files, so holding the
 	// forward key plays the pair until it is released.
 	pairHold := false
+	var hand manualSync // Manual sync mode.
 	var pause func(bool) error
 	var backlog inputBacklog
 	var uiControl func(key int) // set once dumpOptions exists; see isUIKey
@@ -659,6 +660,9 @@ func run(o Options, startupOnly bool) error {
 		if intent.generation != holdGeneration {
 			holdGeneration = intent.generation
 			holdSeen = false
+		}
+		if hand.on {
+			holdSeen = true // The forward key does nothing in manual sync mode.
 		}
 		side := int(intent.side)
 		if pairHold && !controlling && (intent.down == 0 || !holdSeen) {
@@ -784,7 +788,7 @@ func run(o Options, startupOnly bool) error {
 				case key == keyQuit:
 					backlog.push(event)
 					return fmt.Errorf("control interrupted by quit")
-				case isUIKey(key):
+				case isUIKey(key) && !(hand.on && key == keyDumpOptions):
 					uiControl(key) // runs now: it cannot reorder against a frame control
 				default:
 					backlog.push(event)
@@ -831,6 +835,7 @@ func run(o Options, startupOnly bool) error {
 	for i := range cs {
 		cs[i].rebase(cs[i].pts())
 	}
+	stored := &pairSync{store: o.Timings, paths: o.Paths}
 	indexStart = time.Now()
 	timing.phaseStart = indexStart
 	if o.Measure {
@@ -841,14 +846,14 @@ func run(o Options, startupOnly bool) error {
 		if o.AutoSync {
 			done := make(chan struct{})
 			defer func() { cancel(); <-done }() // Leave no ffmpeg running.
-			go autoSync(ctx, o.Paths, o.Timings, &autoPercent, autoCh, done)
+			go autoSync(ctx, stored, &autoPercent, autoCh, done)
 		}
 	} else {
 		var after chan struct{}
 		if o.AutoSync {
 			after = make(chan struct{})
 			defer func() { cancel(); <-after }() // Leave no ffmpeg running.
-			go autoSync(ctx, o.Paths, o.Timings, &autoPercent, autoCh, after)
+			go autoSync(ctx, stored, &autoPercent, autoCh, after)
 		}
 		job := &timingJob{after: after, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
 		if o.NoFullScan {
@@ -934,7 +939,8 @@ func run(o Options, startupOnly bool) error {
 	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
 	var native [2]float64   // Picture rates read from the installed packet index.
 	var nativeConstant [2]bool
-	var undo *syncRelation                            // The relation before the automatic sync, until sync is changed by hand.
+	rateOfB := false                                  // See syncRelation.
+	var undo *syncRelation                            // The relation before the automatic or locked sync, until sync is changed otherwise.
 	autoWanted, autoRunning := o.AutoSync, o.AutoSync // An automatic sync may still be applied; is still being found.
 	var autoNext *autoFound
 	// nativeFPS is what the status shows as each source's own rate: the index
@@ -1355,7 +1361,8 @@ func run(o Options, startupOnly bool) error {
 		return settle()
 	}
 	// Manual controls deliberately publish a pair outside the current relation.
-	manual := func(side int, back, stepping bool) error {
+	// move takes one side seconds back or forward, or by one picture for 0.
+	move := func(side int, back bool, seconds float64) error {
 		controlling = true
 		defer func() { controlling = false }()
 		aligning = true
@@ -1375,7 +1382,7 @@ func run(o Options, startupOnly bool) error {
 		p := selection.ObservedStart(c.pts())
 		last, _ := selection.Target(math.MaxFloat64)
 		p = math.Min(p, last)
-		if stepping {
+		if seconds == 0 {
 			if (!back && (c.eof || p >= last-1e-6)) || (back && p <= c.startPTS+1e-6) {
 				c.rebase(p)
 				return nil
@@ -1388,9 +1395,12 @@ func run(o Options, startupOnly bool) error {
 				return e
 			}
 		} else {
-			delta := 5.0
+			delta := seconds
 			if back {
-				delta = -5
+				delta = -delta
+			}
+			if hand.on && selection.FPS > 0 {
+				delta += .5 / selection.FPS // The nearest picture, so that there and back is where it was.
 			}
 			target, _ := selection.Target(math.Max(c.startPTS, p+delta) + c.offset)
 			if e := c.cmd("seek-picture", fmt.Sprint(target), "absolute+exact"); e != nil {
@@ -1402,6 +1412,12 @@ func run(o Options, startupOnly bool) error {
 		}
 		c.rebase(math.Min(last, selection.ObservedStart(c.pts())))
 		return nil
+	}
+	manual := func(side int, back, stepping bool) error {
+		if stepping {
+			return move(side, back, 0)
+		}
+		return move(side, back, 5)
 	}
 	// Chapter keys move the reference to a chapter of A; B follows the current
 	// mapping through the ordinary seek.
@@ -1425,7 +1441,7 @@ func run(o Options, startupOnly bool) error {
 		return seek(target)
 	}
 	currentRelation := func() syncRelation {
-		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}}
+		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}, rateOfB: rateOfB}
 		if o.FrameAlignment != nil {
 			a := *o.FrameAlignment // adoptPair changes it in place.
 			r.alignment = &a
@@ -1435,9 +1451,12 @@ func run(o Options, startupOnly bool) error {
 	// commitRelation is the one way a relation comes into force. The caller has
 	// paused the pair, and re-follows or re-seeks B afterwards.
 	commitRelation := func(r syncRelation) error {
-		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(r.alignment)), false); e != nil {
-			return e
+		for i, s := range r.speeds() {
+			if e := cs[i].set("speed", fmt.Sprint(s), false); e != nil {
+				return e
+			}
 		}
+		rateOfB = r.rateOfB
 		o.FrameAlignment, mode, override = r.alignment, r.mode, r.override
 		cs[1].offset = r.offsetB
 		for i := range cs {
@@ -1540,8 +1559,8 @@ func run(o Options, startupOnly bool) error {
 		}
 		return nil
 	}
-	// undoAuto restores the relation from before the automatic sync. A stays where
-	// it is.
+	// undoAuto restores the relation from before the automatic or locked sync. A
+	// stays where it is.
 	undoAuto := func() error {
 		if undo == nil {
 			return nil
@@ -1555,6 +1574,9 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		undo, autoWanted = nil, false
+		if e := stored.unlock(ctx); e != nil {
+			fmt.Printf("sync warning: not stored: %v\n", e)
+		}
 		onPicture.post(time.Now(), "SYNC UNDONE - IT IS AS IT WAS BEFORE")
 		aligning = false
 		if e := follow(); e != nil {
@@ -1566,7 +1588,7 @@ func run(o Options, startupOnly bool) error {
 		return settle()
 	}
 	// applyAuto puts an automatic sync in force. A stays where it is.
-	applyAuto := func(m timeline.TimeMap) error {
+	applyAuto := func(m timeline.TimeMap, atB bool) error {
 		controlling = true
 		defer func() { controlling = false }()
 		wasPaused := paused
@@ -1577,7 +1599,7 @@ func run(o Options, startupOnly bool) error {
 			before := currentRelation()
 			undo = &before
 		}
-		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset}); e != nil {
+		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset, rateOfB: atB}); e != nil {
 			return e
 		}
 		if e := follow(); e != nil {
@@ -1588,6 +1610,132 @@ func run(o Options, startupOnly bool) error {
 		}
 		return settle()
 	}
+	// paceRates are the two picture rates if they differ, so that there is a pace to
+	// choose.
+	paceRates := func() (rates [2]float64, ok bool) {
+		for i := range rates {
+			var mean bool
+			if rates[i], mean = nativeFPS(i); mean {
+				return rates, false
+			}
+		}
+		return rates, timeline.MixedRates(rates[0], rates[1])
+	}
+	// movedNow is how far, in seconds, B's shown picture is from the one hand.from names.
+	movedNow := func(shown [2]float64) float64 {
+		target, _ := timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &hand.from}.Target(sources(), cs[0].mapping().ObservedStart(shown[0]))
+		return notBeforeFirst(sources()[1], shown[1]) - target
+	}
+	// startManual turns manual sync mode on. The correction so far is the pair on
+	// screen against hand.before, the sync that cancelManual returns to.
+	startManual := func() error {
+		controlling = true
+		defer func() { controlling = false }()
+		hand = manualSync{on: true, playing: !paused, before: currentRelation(), undo: undo, auto: autoWanted}
+		moved := aligning || cs[1].offset != o.ContentOffsets[1]
+		pairHold, tapResume, paused = false, false, true
+		e := pause(true)
+		if e == nil && aligning { // Moved by hand before: start from that pair.
+			e = adoptPair()
+		}
+		if e != nil {
+			hand = manualSync{}
+			return e
+		}
+		hand.at = cs[0].framePTS()
+		hand.from = hand.before.timeMap(cs[0].offset)
+		onMain(func() { C.set_manual_keys(1) })
+		// With no sync yet, start from what the running times point to: both films from
+		// their first picture on. A pair moved by hand before stays.
+		if rates, ok := paceRates(); ok && mode == syncTimestamp && !moved && likelyPace([2]float64{cs[0].duration, cs[1].duration}, rates) != paceOwn {
+			scale, atB := paceLeft.relation(rates)
+			m := atScale(hand.from, scale)
+			if e := commitRelation(syncRelation{mode: syncAuto, override: override, offsetB: cs[1].offset, rateOfB: atB, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}}); e != nil {
+				return e
+			}
+			hand.from = m
+			return follow()
+		}
+		return nil
+	}
+	endManual := func() {
+		hand = manualSync{}
+		onMain(func() { C.set_manual_keys(0) })
+	}
+	// matchAt makes the pair on screen the match for the whole film: the relation in
+	// force at this scale, moved as a whole.
+	matchAt := func(scale float64, atB bool) error {
+		pair := [2]float64{cs[0].framePTS(), notBeforeFirst(sources()[1], cs[1].framePTS())}
+		m := atScale(currentRelation().timeMap(cs[0].offset), scale)
+		if e := commitRelation(syncRelation{mode: syncAuto, override: override, offsetB: cs[1].offset, rateOfB: atB, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}}); e != nil {
+			return e
+		}
+		moved := o.FrameAlignment.Through(sources(), pair)
+		o.FrameAlignment = &moved
+		aligning = false
+		return nil
+	}
+	matchShown := func() error { return matchAt(syncSpeed(o.FrameAlignment), rateOfB) }
+	// setPace is what S and K do: both films at this one's rate, or if they are, each at
+	// its own speed again. The pair on screen stays the match.
+	setPace := func(p pace) error {
+		rates, ok := paceRates()
+		if !ok {
+			return nil
+		}
+		controlling = true
+		defer func() { controlling = false }()
+		if paceOf(syncSpeed(o.FrameAlignment), rateOfB, rates) == p {
+			p = paceOwn
+		}
+		corrected := movedNow([2]float64{cs[0].framePTS(), cs[1].framePTS()})
+		if e := matchAt(p.relation(rates)); e != nil {
+			return e
+		}
+		hand.from = o.FrameAlignment.Map.Shifted(-corrected)
+		return follow()
+	}
+	// lockManual keeps the pair on screen, stays paused, and stores the sync.
+	lockManual := func() error {
+		controlling = true
+		defer func() { controlling = false }()
+		if e := matchShown(); e != nil {
+			return e
+		}
+		before := hand.before
+		undo, autoWanted = &before, false
+		fallbackReason = "" // It was about the sync this replaces.
+		endManual()
+		m := *o.FrameAlignment.Map
+		fmt.Printf("manual sync locked: %s A=%.6f B=%.6f\n", mapText(m), cs[0].framePTS(), cs[1].framePTS())
+		onPicture.post(time.Now(), mapNotice("SYNC LOCKED", m))
+		if e := stored.lock(ctx, m, rateOfB); e != nil {
+			fmt.Printf("sync warning: not stored: %v\n", e)
+			onPicture.post(time.Now(), "SYNC LOCKED - BUT NOT STORED FOR NEXT TIME")
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		return settle()
+	}
+	// cancelManual is as if the mode had never been on.
+	cancelManual := func() error {
+		was := hand
+		endManual()
+		aligning = false
+		if e := commitRelation(was.before); e != nil {
+			return e
+		}
+		undo, autoWanted = was.undo, was.auto
+		if e := seek(was.at); e != nil {
+			return e
+		}
+		if was.playing {
+			paused = false
+			return pause(false)
+		}
+		return nil
+	}
 	// pollAuto acts on the automatic sync's answers. A sync set by hand meanwhile
 	// wins, and a key being held is not interrupted.
 	pollAuto := func() {
@@ -1596,7 +1744,7 @@ func run(o Options, startupOnly bool) error {
 			autoNext, autoRunning = &f, !f.final
 		default:
 		}
-		if autoNext == nil {
+		if autoNext == nil || hand.on {
 			return
 		}
 		down := false
@@ -1622,7 +1770,7 @@ func run(o Options, startupOnly bool) error {
 		case mode == syncAuto && reflect.DeepEqual(*o.FrameAlignment.Map, f.m):
 			onPicture.post(time.Now(), syncedNotice(f))
 		default:
-			if e = applyAuto(f.m); e == nil {
+			if e = applyAuto(f.m, f.rateOfB); e == nil {
 				if f.final { // Until then the progress is on the picture.
 					onPicture.post(time.Now(), syncedNotice(f))
 				}
@@ -1655,7 +1803,7 @@ func run(o Options, startupOnly bool) error {
 		if alignmentError != nil {
 			return alignmentError
 		}
-		if fallbackReason != "" {
+		if fallbackReason != "" && !hand.on {
 			// The full scan shows the anchored relation in force does not hold:
 			// say why and return to timestamp mode, which does not depend on a
 			// constant rate. The pair on screen becomes its offset.
@@ -2231,6 +2379,16 @@ func run(o Options, startupOnly bool) error {
 				readout += " (" + tag + ")"
 			}
 			status += statusNote + "\n" + readout
+			full := C.window_full() != 0
+			bar := barState{manual: hand.on, offer: !hand.on && !full && !o.Measure}
+			if hand.on {
+				fps, _ := nativeFPS(1)
+				bar.moved = movedText(movedNow(frontPTS), fps)
+				if rates, ok := paceRates(); ok {
+					bar.rates, bar.pace = rates, paceOf(syncSpeed(o.FrameAlignment), rateOfB, rates)
+				}
+			}
+			showBar(bar)
 			if !o.Measure {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
@@ -2238,7 +2396,6 @@ func run(o Options, startupOnly bool) error {
 				now := time.Now()
 				timing.fullSide = int(indexSide.Load())
 				line := rotate(timing.lines(now), now)
-				full := C.window_full() != 0
 				if percent := int(math.Round(float64(C.picture_percent()))); !full && percent != lastPercent {
 					if lastPercent != 0 {
 						percentUntil = now.Add(percentDuration)
@@ -2249,6 +2406,8 @@ func run(o Options, startupOnly bool) error {
 				picture := onPicture.active(now)
 				switch {
 				case picture != "":
+				case hand.on && !barBuilt:
+					picture = bar.textLine()
 				case autoRunning && autoWanted && autoPercent.Load() >= 0:
 					picture = fmt.Sprintf("SYNCING %d%%", autoPercent.Load())
 				case full:
@@ -2283,10 +2442,7 @@ func run(o Options, startupOnly bool) error {
 	}
 	sampleComposed := func() {
 		for i := range cs {
-			want := 1.0
-			if i == 1 && o.FrameAlignment != nil {
-				want = o.FrameAlignment.Speed()
-			}
+			want := currentRelation().speeds()[i]
 			if !cs[i].speedKnown || math.Abs(cs[i].speed-want) > 1e-9 {
 				measurementFailures++
 				fmt.Printf("rate_observation_failure core=%d known=%t actual=%.9f want=%.9f\n", i, cs[i].speedKnown, cs[i].speed, want)
@@ -2306,6 +2462,30 @@ func run(o Options, startupOnly bool) error {
 		}
 		if key != 0 && key != 46 && key != keyEscape {
 			tapResume = false
+		}
+		if hand.on && key != 0 {
+			if s, back, ok := manualStep(key); ok {
+				return move(s, back, float64(side)) // side is 1 with Shift: one second.
+			}
+			switch {
+			case key == keySetAnchor:
+				return lockManual()
+			case key == keyEscape:
+				return cancelManual()
+			case key == keyLeftRate:
+				return setPace(paceLeft)
+			case key == keyRightRate:
+				return setPace(paceRight)
+			case key >= 48 && key <= 57:
+				if aligning {
+					if e := matchShown(); e != nil {
+						return e
+					}
+				}
+			case isUIKey(key):
+			default:
+				return nil
+			}
 		}
 		switch key {
 		case keyUndo:
@@ -2356,6 +2536,10 @@ func run(o Options, startupOnly bool) error {
 		case keySetAnchor:
 			e = setAnchor()
 		case keySyncMode:
+			if side == 0 {
+				e = startManual()
+				break
+			}
 			choices := []syncChoice{}
 			for _, m := range modesAfter(mode) {
 				choices = append(choices, syncChoice{m, override})
@@ -2618,7 +2802,7 @@ func run(o Options, startupOnly bool) error {
 	for o.Duration == 0 || time.Since(start).Seconds() < o.Duration {
 		t := time.Now()
 		loopCount++
-		key, side := decodeInput(backlog.next(func() int { return int(mainInt(func() C.int { return C.input() })) }))
+		key, side := decodeInput(backlog.next(nextInput))
 		if key == keyQuit {
 			break
 		}
@@ -2663,7 +2847,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || key == keyEscape || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented
@@ -2671,7 +2855,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		if elapsed := time.Since(healthStart).Seconds(); !paused && elapsed >= 2 {
 			d := dropCounts()
-			fps := cs[0].fps
+			fps := cs[0].fps * currentRelation().speeds()[0]
 			health.Observe(pairPresented[0]-lastRenders[0], pairPresented[1]-lastRenders[1], elapsed*fps, d[0]-lastDrops[0]+d[1]-lastDrops[1])
 			lastDrops = d
 			lastRenders = pairPresented

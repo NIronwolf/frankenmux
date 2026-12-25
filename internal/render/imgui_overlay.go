@@ -1,270 +1,283 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build cgo && mpvgl && imgui
+//go:build cgo && mpvgl && imgui && !imguispike
 
 package render
 
-// Dear ImGui widget-layer spike (#51, docs/spikes/imgui.md). Findings, not product
-// code: it exists only under -tags imgui and nothing here ships. It drives
-// an asynchronous GLFW platform adapter and imgui_impl_opengl3 (from cimgui-go) against the C-side GLFW
-// window and context in native.c; the frame is built on the render owner, right
-// before the swap.
+// The buttons in the window, drawn with Dear ImGui in the player's own GL context just
+// before the swap (ADR 0002, item 7). So far they are those of manual sync mode.
+//
+// The player must not notice the layer. ImGui gets no keys at all, and of the mouse
+// only what happens on a button group: everything else is the player's, as without it.
+// With nothing to show no ImGui code runs, and a shown button is only drawn again when
+// the picture is, or when the pointer is on it.
 
 /*
 #cgo CFLAGS: -DFRANKENMUX_IMGUI
-#include <stdlib.h>
 #include "native.h"
 #include "imgui_platform.h"
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 */
 import "C"
 
 import (
-	"context"
 	"fmt"
+	"math"
 	"os"
-	"os/exec"
-	"runtime"
-	"strings"
+	"slices"
 	"sync/atomic"
-	"time"
-	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	gl3 "github.com/AllenDang/cimgui-go/impl/opengl3"
 )
 
-// Spike configuration, from the environment so a run needs no new flags:
-//
-//	FRANKENMUX_IMGUI_MODE      off | panel | dock | viewports   (default panel)
-//	FRANKENMUX_IMGUI_PLATFORM  x11 | wayland                    (read in native.c)
-//	FRANKENMUX_IMGUI_ANIMATE   1 = request a UI frame every ~16 ms (worst case)
-//	FRANKENMUX_IMGUI_FONT      TTF path, for non-Latin text
-//	FRANKENMUX_IMGUI_SHOT      directory; writes shot-<frame>.ppm at the frames in _SHOT_AT
-//	FRANKENMUX_IMGUI_SHOT_AT   comma list of overlay frame numbers
-//	FRANKENMUX_IMGUI_DETACH    1 = open Queue in its own window
-//	FRANKENMUX_IMGUI_STRESS    1 = repeatedly open and close the detached Queue
-//	FRANKENMUX_IMGUI_DECORATE  1 = request native borders for detached panels
+const barBuilt = true
+
+// Sizes at 100% display scaling.
+const (
+	barFont      = 18
+	barSidesWide = 520  // The two pairs of step buttons next to each other.
+	barRowWide   = 1200 // Those and the middle group.
+	barRates     = 340  // Added to both by the rate buttons in the same row.
+	barLine      = 44   // The height of one more row of buttons.
+)
+
+// barRect is a button group's place in window coordinates.
+type barRect struct{ x0, y0, x1, y1 float64 }
+
+func (r barRect) has(x, y float64) bool { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1 }
+
 type overlay struct {
-	inited         bool
-	mode           string
-	frame          int
-	idle           int
-	animate        bool
-	shotDir        string
-	shotAt         map[int]bool
-	detach         bool
-	text           string
-	checked        bool
-	slider         float32
-	combo          int32
-	scheme         atomic.Int32 // 0 no preference, 1 dark, 2 light (freedesktop color-scheme)
-	appliedFor     int32
-	lastLog        time.Time
-	logNow         bool
-	lastText       string
-	lastSig        string
-	fontLoaded     string
-	glfwScale      float32
-	viewports      bool
-	settingsOpen   bool
-	queueOpen      bool
-	componentsOpen bool
-	spikeOpen      bool
-	glReady        bool
-	stress         bool
-	printLifecycle bool
-	cancelTheme    context.CancelFunc
-	themeDone      chan struct{}
+	// Render owner only.
+	bar     barState
+	glReady bool
+	failed  bool
+	hidden  bool // The last frame had nothing to show.
+	settle  int  // Frames still to draw, for layout and hover to come to rest.
+	placed  []barRect
+
+	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
+	input   atomic.Bool               // Events came in since the last frame.
+	shifted atomic.Bool               // Shift was down at the last press.
+
+	// Startup thread only.
+	x, y            float64
+	inside, pressed bool
 }
 
 var ov overlay
 
-// cimgui-go v1.6.1 dereferences a nil *WindowClass in DockSpaceOverViewportV
-// (typedefs.go Handle), so pass a real, zeroed one instead of nil.
-var dockClass *imgui.WindowClass
+func overlayMode() string { return "" }
+
+func (o *overlay) closed() { ov = overlay{} }
+
+// showBar sets what the next frame shows. It runs on the render owner.
+func showBar(b barState) {
+	if b == ov.bar {
+		return
+	}
+	ov.bar, ov.settle = b, 4
+	C.overlay_dirty()
+}
+
+// overlayWants decides on the startup thread whether an event is ImGui's. A press on a
+// group belongs to it until the release, so the split does not follow that drag; a drag
+// of the split goes on across a group.
+func overlayWants(e overlayEvent) bool {
+	o := &ov
+	want := false
+	switch e.kind {
+	case C.ov_cursor:
+		o.x, o.y = float64(e.x), float64(e.y)
+		was := o.inside
+		o.inside = o.hit(o.x, o.y)
+		want = o.inside || was || o.pressed
+	case C.ov_leave:
+		want = o.inside
+		o.inside = false
+	case C.ov_button:
+		switch {
+		case e.a != C.GLFW_MOUSE_BUTTON_LEFT:
+		case e.b == C.GLFW_PRESS:
+			want = o.hit(o.x, o.y)
+			if want {
+				o.shifted.Store(e.mods&C.GLFW_MOD_SHIFT != 0)
+				o.pressed = true
+				C.overlay_grab(1)
+			}
+		default:
+			want = o.pressed
+			o.pressed = false
+			C.overlay_grab(0)
+		}
+	}
+	if want {
+		o.input.Store(true)
+	}
+	return want
+}
+
+func (o *overlay) hit(x, y float64) bool {
+	groups := o.groups.Load()
+	return groups != nil && slices.ContainsFunc(*groups, func(r barRect) bool { return r.has(x, y) })
+}
 
 func (o *overlay) init() {
-	o.inited = true
-	o.settingsOpen, o.queueOpen, o.componentsOpen, o.spikeOpen = true, true, true, true
-	o.mode = os.Getenv("FRANKENMUX_IMGUI_MODE")
-	if o.mode == "" {
-		o.mode = "panel"
-	}
-	o.animate = os.Getenv("FRANKENMUX_IMGUI_ANIMATE") == "1"
-	o.detach = os.Getenv("FRANKENMUX_IMGUI_DETACH") == "1"
-	o.stress = os.Getenv("FRANKENMUX_IMGUI_STRESS") == "1"
-	o.printLifecycle = o.stress || o.mode == "viewports"
-	o.shotDir = os.Getenv("FRANKENMUX_IMGUI_SHOT")
-	o.shotAt = map[int]bool{}
-	for _, f := range strings.Split(os.Getenv("FRANKENMUX_IMGUI_SHOT_AT"), ",") {
-		var n int
-		if _, err := fmt.Sscanf(f, "%d", &n); err == nil {
-			o.shotAt[n] = true
-		}
-	}
-	o.text = "/media/música/日本語/ünï.mkv"
-	if o.mode == "off" {
-		return
-	}
 	imgui.CreateContext()
-	dockClass = imgui.NewWindowClass()
 	io := imgui.CurrentIO()
-	flags := imgui.ConfigFlagsNavEnableKeyboard
-	if o.mode == "dock" || o.mode == "viewports" {
-		flags |= imgui.ConfigFlagsDockingEnable
-	}
-	o.viewports = o.mode == "viewports" && platform.supportsViewports && len(platform.monitors) > 0
-	if o.viewports {
-		flags |= imgui.ConfigFlagsViewportsEnable
-		io.SetConfigViewportsNoDecoration(os.Getenv("FRANKENMUX_IMGUI_DECORATE") != "1")
-	}
-	io.SetConfigFlags(flags)
-	io.SetIniFilename("") // no imgui.ini in the working directory during the spike
-	if f := os.Getenv("FRANKENMUX_IMGUI_FONT"); f != "" {
-		io.Fonts().AddFontFromFileTTF(f)
-		o.fontLoaded = f
-	}
+	io.SetConfigFlags(imgui.ConfigFlagsNoKeyboard)
+	io.SetIniFilename("")
+	io.Fonts().AddFontDefaultVector()
 	if !gl3.InitV("#version 330") {
-		fmt.Fprintln(os.Stderr, "imgui: imgui_impl_opengl3 init failed")
-		dockClass.Destroy()
+		fmt.Fprintln(os.Stderr, "buttons unavailable: ImGui's OpenGL part did not start; the keys still work")
 		imgui.DestroyContext()
-		o.mode = "off"
+		o.failed = true
 		return
 	}
+	imgui.StyleColorsDark()
+	imgui.CurrentStyle().SetFontSizeBase(barFont)
+	startOverlayPlatform(false)
 	o.glReady = true
-	startOverlayPlatform(o.viewports)
-	fmt.Fprintf(os.Stderr, "imgui: version=%s mode=%s platform=queued GLFW backend_flags=%d config_flags=%d\n",
-		imgui.Version(), o.mode, io.BackendFlags(), io.ConfigFlags())
-	if !o.viewports && o.mode == "viewports" {
-		fmt.Fprintln(os.Stderr, "imgui: detached panels are unavailable on this platform")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	o.cancelTheme, o.themeDone = cancel, make(chan struct{})
-	go func() {
-		defer close(o.themeDone)
-		o.watchScheme(ctx)
-	}()
 }
 
-// watchScheme polls the freedesktop appearance setting. GLFW and ImGui report no
-// system theme, so the application has to ask the portal (Linux); Windows reads
-// AppsUseLightTheme from the registry. A product build would use a D-Bus library and
-// the SettingChanged signal instead of polling an external tool.
-func (o *overlay) watchScheme(ctx context.Context) {
-	if runtime.GOOS != "linux" {
-		// No Windows adapter exists in this prototype (AppsUseLightTheme is never
-		// read), so follow-system behavior cannot be exercised there.
-		fmt.Fprintln(os.Stderr, "imgui: no system theme adapter for "+runtime.GOOS)
-		return
-	}
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		out, err := exec.CommandContext(ctx, "busctl", "--user", "call", "org.freedesktop.portal.Desktop",
-			"/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "ReadOne", "ss",
-			"org.freedesktop.appearance", "color-scheme").Output()
-		if err == nil {
-			f := strings.Fields(string(out))
-			if len(f) >= 3 {
-				switch f[len(f)-1] {
-				case "1":
-					o.scheme.Store(1)
-				case "2":
-					o.scheme.Store(2)
-				default:
-					o.scheme.Store(0)
-				}
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}
-
-func (o *overlay) applyTheme() {
-	s := o.scheme.Load()
-	if s == o.appliedFor && o.frame > 1 {
-		return
-	}
-	o.appliedFor = s
-	if s == 2 {
-		imgui.StyleColorsLight()
-	} else {
-		imgui.StyleColorsDark()
-	}
-	st := imgui.CurrentStyle()
-	if o.mode == "viewports" {
-		st.SetWindowRounding(0)
-		c := st.Colors()
-		c[imgui.ColWindowBg].W = 1
-		st.SetColors(&c)
-	}
-}
-
+// frankenmuxOverlayFrame draws the layer. The window is w x h framebuffer pixels, with
+// the picture's upper left corner at px, py.
+//
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h C.int) {
+func frankenmuxOverlayFrame(w, h, px, py, pw, ph C.int) {
 	o := &ov
-	if !o.inited {
-		o.init()
-	}
-	if o.mode == "off" {
+	if o.failed || !o.bar.manual && !o.bar.offer {
+		o.groups.Store(nil)
+		o.hidden = true
+		C.overlay_want(0)
 		return
 	}
-	o.frame++
+	if !o.glReady {
+		if o.init(); o.failed {
+			return
+		}
+	}
 	io := imgui.CurrentIO()
-
-	o.glfwScale = overlayPlatformFrame(io, int(w), int(h), o.viewports)
+	if o.input.Swap(false) {
+		o.settle = 4
+	}
+	if o.hidden { // The pointer has moved unseen since.
+		o.hidden = false
+		io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32)
+	}
+	scale := overlayPlatformFrame(io, int(w), int(h), false)
 	gl3.NewFrame()
 	imgui.NewFrame()
-	o.applyTheme()
-	o.build()
+	// Window units are pixels on Windows and X11, and scaled already on Wayland.
+	unit := io.DisplayFramebufferScale().X
+	o.build(float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit, io.DisplaySize(), scale/unit)
 	imgui.Render()
 	gl3.RenderDrawData(imgui.CurrentDrawData())
-	shot := o.shotDir != "" && o.shotAt[o.frame]
-	if o.shotDir != "" {
-		// A scenario asks for a picture by creating <dir>/trigger.
-		if _, err := os.Stat(o.shotDir + "/trigger"); err == nil {
-			os.Remove(o.shotDir + "/trigger")
-			shot = true
+	o.settle = max(0, o.settle-1)
+	C.overlay_want(C.int(min(1, o.settle)))
+}
+
+// build places the button groups. k is the size of things against 100%.
+func (o *overlay) build(x, y, w, h float32, window imgui.Vec2, k float32) {
+	if k <= 0 {
+		k = 1
+	}
+	if o.bar.manual {
+		k = min(k, w/barSidesWide) // A small window gets small buttons.
+	}
+	imgui.CurrentStyle().SetFontScaleDpi(k)
+	pad := imgui.NewVec2(10*k, 6*k)
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, pad)
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
+	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, pad)
+	defer imgui.PopStyleVarV(3)
+	o.placed = nil
+	defer func() { placed := o.placed; o.groups.Store(&placed) }()
+	if !o.bar.manual {
+		// In the strip, out of the picture's way, on its last lines, which are short.
+		o.group("offer", window.X, window.Y, 1, 1, barOffer)
+		return
+	}
+	bottom := y + h - 16*k
+	row, rates, below := float32(barRowWide), o.bar.rates[0] > 0, false
+	if rates {
+		if below = w < (barSidesWide+barRates)*k; !below {
+			row += barRates * 2 // The middle must clear both.
 		}
 	}
-	if shot {
-		path := C.CString(fmt.Sprintf("%s/shot-%d.ppm", o.shotDir, o.frame))
-		C.overlay_screenshot(path, w, h)
-		C.free(unsafe.Pointer(path))
+	for i, steps := range barSides {
+		buttons := steps[:]
+		if rates {
+			b := rateButton(i, o.bar.rates)
+			b.below, b.on = below, o.bar.pace == paceLeft+pace(i)
+			buttons = append(slices.Clone(buttons), b)
+		}
+		o.group([]string{"left", "right"}[i], x+w*(.25+.5*float32(i)), bottom, .5, 1, buttons...)
 	}
-	if o.viewports {
-		imgui.UpdatePlatformWindows()
-		drawSecondaryWindows()
+	if w < row*k {
+		bottom -= 64 * k
+		if below {
+			bottom -= barLine * k
+		}
 	}
+	o.group("middle", x+w/2, bottom, .5, 1, barMiddle[:]...)
+}
 
-	active := io.WantCaptureMouse() || io.WantTextInput() || io.MouseDown()[0] || o.animate || o.stress ||
-		(o.mode == "viewports" && imgui.CurrentPlatformIO().Viewports().Size > 1)
-	if active {
-		o.idle = 0
-	} else if o.idle < 5 {
-		o.idle++ // settle hover and nav highlights for a few frames after the last input
+// group is a row of buttons at x, y, which is the point ax, ay of it (0 to 1 each way).
+func (o *overlay) group(name string, x, y, ax, ay float32, buttons ...barButton) {
+	imgui.SetNextWindowPosV(imgui.NewVec2(x, y), imgui.CondAlways, imgui.NewVec2(ax, ay))
+	imgui.SetNextWindowBgAlpha(1)
+	imgui.BeginV(name, nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoMove|
+		imgui.WindowFlagsNoSavedSettings|imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
+	if name == "middle" {
+		lines := []string{o.bar.moved}
+		if o.bar.rates[0] > 0 {
+			lines = append(lines, paceText(o.bar.pace, o.bar.rates))
+		}
+		for _, line := range lines {
+			free := imgui.ContentRegionAvail().X - imgui.CalcTextSize(line).X
+			imgui.SetCursorPosX(imgui.CursorPosX() + max(0, free/2))
+			imgui.TextUnformatted(line)
+		}
 	}
-	frames := 0
-	if o.idle < 5 {
-		frames = 1
+	for i, b := range buttons {
+		if i > 0 && !b.below {
+			imgui.SameLine()
+		}
+		if b.on { // Dark on amber, against white on blue.
+			amber := imgui.NewVec4(1, .75, .2, 1)
+			imgui.PushStyleColorVec4(imgui.ColButton, amber)
+			imgui.PushStyleColorVec4(imgui.ColButtonHovered, amber)
+			imgui.PushStyleColorVec4(imgui.ColText, imgui.NewVec4(0, 0, 0, 1))
+		}
+		pressed := imgui.Button(b.label)
+		if b.on {
+			imgui.PopStyleColorV(3)
+		}
+		if pressed {
+			event := b.key
+			if _, _, step := manualStep(b.key); step && o.shifted.Load() {
+				event |= 0x10000
+			}
+			select {
+			case buttonKeys <- event:
+			default:
+			}
+		}
 	}
-	// Keyboard arbitration (NOT exclusive, known weak: see docs/spikes/imgui.md): the
-	// decision follows the pointer, is published after the frame, and a widget action can
-	// reach both ImGui and the player. Text entry always owns the keyboard; otherwise ImGui
-	// owns it only while a panel has nav focus and the pointer is over a panel, so the
-	// video hotkeys (space, F, arrows, q) keep working after a click on the video.
-	kb, mouse := 0, 0
-	if io.WantTextInput() || (io.WantCaptureKeyboard() && io.WantCaptureMouse()) {
-		kb = 1
-	}
-	if io.WantCaptureMouse() {
-		mouse = 1
-	}
-	C.overlay_state(C.int(frames), C.int(kb), C.int(mouse))
+	p, s := imgui.WindowPos(), imgui.WindowSize()
+	o.placed = append(o.placed, barRect{float64(p.X), float64(p.Y), float64(p.X + s.X), float64(p.Y + s.Y)})
+	imgui.End()
+}
+
+// injectMouse puts the pointer at x, y and presses or releases the left button there,
+// through the entry of real events. For GUI tests, like injectKey.
+func injectMouse(x, y float64, press bool, mods int) {
+	onMain(func() {
+		frankenmuxOverlayEvent(1, C.ov_cursor, 0, 0, 0, C.double(x), C.double(y))
+		frankenmuxOverlayEvent(1, C.ov_button, C.GLFW_MOUSE_BUTTON_LEFT, glfwBool(press), C.int(mods), 0, 0)
+	})
 }
 
 //export frankenmuxOverlayShutdown
@@ -273,160 +286,9 @@ func frankenmuxOverlayShutdown() {
 	if !ov.glReady {
 		return
 	}
-	ov.cancelTheme()
-	<-ov.themeDone
-	imgui.DestroyPlatformWindows()
 	gl3.Shutdown()
-	dockClass.Destroy()
-	dockClass = nil
 	imgui.DestroyContext()
-	platform.renderWindows = nil
-	platform.keyOwners = nil
+	platform.renderWindows, platform.keyOwners = nil, nil
 	platform.focused, platform.mouseWindow = false, 0
-	if ov.printLifecycle {
-		fmt.Fprintf(os.Stderr, "imgui secondary: swaps=%d swap_ms=%.3f swap_max_ms=%.3f\n",
-			platform.secondarySwaps, platform.secondarySwapTime.Seconds()*1000, platform.secondarySwapMax.Seconds()*1000)
-	}
-	platform.secondarySwaps, platform.secondarySwapTime, platform.secondarySwapMax = 0, 0, 0
-	C.overlay_state(0, 0, 0)
-}
-
-// at positions a panel relative to the main viewport. With viewports enabled the
-// coordinates are absolute desktop coordinates, so a literal (24, 24) lands outside the
-// window and immediately becomes its own OS window.
-func at(x, y float32) imgui.Vec2 {
-	mv := imgui.MainViewport()
-	return imgui.NewVec2(mv.Pos().X+x, mv.Pos().Y+y)
-}
-
-// ImGui consumes PlatformRequestClose only when Begin receives an open flag.
-func (o *overlay) closeFlag(open *bool) *bool {
-	if o.viewports {
-		return open
-	}
-	return nil
-}
-
-func (o *overlay) build() {
-	io := imgui.CurrentIO()
-	o.logNow = time.Since(o.lastLog) >= time.Second
-	if o.logNow {
-		o.lastLog = time.Now()
-		fmt.Fprintf(os.Stderr, "imgui: status mouse=%v wantkb=%v wanttext=%v wantmouse=%v display=%v fb=%v scale=%.2f scheme=%d fps=%.1f checked=%v combo=%d slider=%.2f\n",
-			imgui.MousePos(), io.WantCaptureKeyboard(), io.WantTextInput(), io.WantCaptureMouse(), io.DisplaySize(), io.DisplayFramebufferScale(), o.glfwScale, o.scheme.Load(), io.Framerate(), o.checked, o.combo, o.slider)
-	}
-	if sig := fmt.Sprintf("checked=%v combo=%d slider=%.2f", o.checked, o.combo, o.slider); sig != o.lastSig {
-		o.lastSig = sig
-		fmt.Fprintf(os.Stderr, "imgui: change %s\n", sig)
-	}
-	if o.text != o.lastText {
-		o.lastText = o.text
-		fmt.Fprintf(os.Stderr, "imgui: text=%q bytes=% x\n", o.text, []byte(o.text))
-	}
-	if o.mode == "dock" || o.mode == "viewports" {
-		// The central node passes input through to the video underneath.
-		imgui.DockSpaceOverViewportV(0, imgui.MainViewport(), imgui.DockNodeFlagsPassthruCentralNode, dockClass)
-	}
-	if o.settingsOpen {
-		imgui.SetNextWindowPosV(at(24, 24), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(380, 330), imgui.CondFirstUseEver)
-		visSettings := imgui.BeginV("Settings", o.closeFlag(&o.settingsOpen), imgui.WindowFlagsNoFocusOnAppearing)
-		o.logWindow("Settings")
-		if visSettings {
-			imgui.Text("File path (UTF-8, any script):")
-			imgui.InputTextWithHint("##path", "/path/to/file.mkv", &o.text, 0, nil)
-			imgui.Text(fmt.Sprintf("%d bytes, %d runes", len(o.text), len([]rune(o.text))))
-			imgui.Checkbox("Follow system theme", &o.checked)
-			imgui.SliderFloatV("Wipe", &o.slider, 0, 1, "%.2f", 0)
-			items := "Timestamp\x00Anchored (same cadence)\x00Anchored (unequal cadence)\x00"
-			imgui.ComboStrV("Sync mode", &o.combo, items, -1)
-			if imgui.Button("Apply") {
-				o.text += "!"
-			}
-			imgui.SameLine()
-			imgui.Button("Cancel")
-		}
-		imgui.End()
-	}
-
-	if o.stress && o.frame%24 == 0 {
-		o.queueOpen = true
-	}
-	if o.queueOpen && (!o.stress || o.frame/12%2 == 0) {
-		if o.viewports && (o.detach || o.stress) {
-			// Born outside the main window: with viewports enabled it gets its own OS window.
-			cond := imgui.CondFirstUseEver
-			if o.stress {
-				cond = imgui.CondAlways
-			}
-			mv := imgui.MainViewport()
-			imgui.SetNextWindowPosV(imgui.NewVec2(mv.Pos().X+mv.Size().X+60, mv.Pos().Y+40), cond, imgui.NewVec2(0, 0))
-		} else {
-			imgui.SetNextWindowPosV(at(24, 380), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		}
-		imgui.SetNextWindowSizeV(imgui.NewVec2(380, 160), imgui.CondFirstUseEver)
-		visQueue := imgui.BeginV("Queue", o.closeFlag(&o.queueOpen), imgui.WindowFlagsNoFocusOnAppearing)
-		o.logWindow("Queue")
-		if visQueue {
-			for i := 0; i < 5; i++ {
-				imgui.SelectableBoolV(fmt.Sprintf("job %d — compare A/B", i), i == 1, 0, imgui.NewVec2(0, 0))
-			}
-		}
-		imgui.End()
-	}
-
-	if o.componentsOpen {
-		imgui.SetNextWindowPosV(at(430, 24), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(340, 240), imgui.CondFirstUseEver)
-		visComponents := imgui.BeginV("Components", o.closeFlag(&o.componentsOpen), imgui.WindowFlagsNoFocusOnAppearing)
-		o.logWindow("Components")
-		if visComponents {
-			if imgui.BeginTable("c", 3) {
-				imgui.TableSetupColumn("Kind")
-				imgui.TableSetupColumn("Source")
-				imgui.TableSetupColumn("Pick")
-				imgui.TableHeadersRow()
-				for i, k := range []string{"video", "audio", "subs"} {
-					imgui.TableNextColumn()
-					imgui.Text(k)
-					imgui.TableNextColumn()
-					imgui.Text([]string{"A", "B", "A"}[i])
-					imgui.TableNextColumn()
-					imgui.Checkbox(fmt.Sprintf("##p%d", i), &o.checked)
-				}
-				imgui.EndTable()
-			}
-		}
-		imgui.End()
-	}
-
-	// Diagnostics for the spike itself.
-	if o.spikeOpen {
-		imgui.SetNextWindowPosV(at(430, 290), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(420, 250), imgui.CondFirstUseEver)
-		visSpike := imgui.BeginV("Spike", o.closeFlag(&o.spikeOpen), imgui.WindowFlagsNoFocusOnAppearing)
-		o.logWindow("Spike")
-		if visSpike {
-			imgui.Text("Platform backend: GLFW")
-			imgui.Text(fmt.Sprintf("display %v fb scale %v glfw scale %.2f", io.DisplaySize(), io.DisplayFramebufferScale(), o.glfwScale))
-			imgui.Text(fmt.Sprintf("scheme %d  fps %.1f", o.scheme.Load(), io.Framerate()))
-			imgui.Text(fmt.Sprintf("WantKeyboard %v WantText %v WantMouse %v", io.WantCaptureKeyboard(), io.WantTextInput(), io.WantCaptureMouse()))
-			if o.mode == "viewports" {
-				imgui.Text(fmt.Sprintf("viewports: %d", imgui.CurrentPlatformIO().Viewports().Size))
-			}
-			imgui.Text(fmt.Sprintf("docked: %v", imgui.IsWindowDocked()))
-		}
-		imgui.End()
-	}
-
-}
-
-// logWindow prints one panel's placement (viewport, docking) once a second.
-func (o *overlay) logWindow(name string) {
-	if !o.logNow {
-		return
-	}
-	vp := imgui.WindowViewport()
-	fmt.Fprintf(os.Stderr, "imgui: panel=%s viewport=%x pos=%v size=%v main=%v docked=%v dockid=%x viewports=%d wpos=%v wsize=%v mainpos=%v\n", name, vp.ID(), vp.Pos(), vp.Size(),
-		vp.ID() == imgui.MainViewport().ID(), imgui.IsWindowDocked(), imgui.WindowDockID(), imgui.CurrentPlatformIO().Viewports().Size, imgui.WindowPos(), imgui.WindowSize(), imgui.MainViewport().Pos())
+	ov.glReady = false
 }

@@ -6,7 +6,12 @@ checks these portable paths, including a Windows stub. A stub executable is
 **not** a Windows rendering build. `make wipe` builds the real Linux renderer;
 `make wipe-windows-cross` compile-checks the real Windows renderer from Linux
 (see below; it runs nothing).
-No new Go modules are used. System mpv, GLFW and OpenGL remain runtime dependencies;
+Tag `imgui` adds the buttons in the window, drawn with Dear ImGui through the
+prebuilt `cimgui-go` module (C++, so a C++ compiler is needed too). `make wipe` and
+`make wipe-windows-cross` use both tags. With `mpvgl` alone the player has no buttons
+and works by its keys. The first build with `imgui` compiles about a minute and a half
+longer; later ones do not. If GCC itself crashes on that first build (`internal compiler
+error`, seen now and then with GCC 16.2), run it again. System mpv, GLFW and OpenGL remain runtime dependencies;
 redistribution must include applicable GPL notices and sources.
 
 ## Linux
@@ -43,8 +48,8 @@ window has the shape of that frame. `--width` and `--height` open at a fixed siz
 F, and only F, turns full screen on and off. It shows the picture without the strip, on
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
-except the size keys, which do nothing. Escape is for getting out of an action in progress;
-there is none yet, so it does nothing. Q and the window's close button quit.
+except the size keys, which do nothing. Escape is for getting out of an action in progress,
+which is manual sync mode; otherwise it does nothing. Q and the window's close button quit.
 
 On Wayland a program is not told where its window is or how much of the display is free.
 The app asks once at the start, with a maximized window that is never shown, so the size
@@ -67,9 +72,42 @@ changes. Two frame rates (23.976, 24 and 25) work, whether the film runs faster 
 same length. If the two do not look like the same film, nothing changes, and
 `NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM` stays over the picture until a key
 is pressed. Backspace undoes the sync. Sync set
-by hand (Enter, M, R, or moving B) wins over an automatic result that comes later. Moving
+by hand (manual sync, Enter, Shift+M, R, or moving B) wins over an automatic result that comes later. Moving
 B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
+
+**Manual sync.** For when the automatic sync is wrong. M, or the "Manual sync" button at
+the right end of the status strip, pauses and turns the mode on. The two pictures are then
+stepped separately until they match: A and D take the left picture one back and forward, J
+and L the right one; with Shift they go one second, and held down they repeat. The buttons
+over the picture do the same, Shift included, each pair on its own side. Between them stands how
+far B has moved from the sync there was, for example `B 3 pictures later (0.125 s)`.
+
+- **Lock sync here** (Enter) makes the pair on screen the match for the whole film and stays
+  paused. If the offset changes along the film, the changes stay and all of it moves by the
+  same correction. The result is stored, so the pair opens with it next time, and an automatic
+  sync never replaces it, not even one still being computed. Backspace afterwards returns to
+  the sync there was before, in the store too.
+- **Cancel** (Escape) returns to the sync, the place and the playing there were before.
+- 0 to 9 jump as always, both sides, and keep the correction so far, to check it elsewhere.
+- The other player keys do nothing in the mode. F, the size keys and the help work, and Q
+  quits without locking. D prints the mpv options only outside the mode.
+
+In full screen the mode works too; M turns it on, and there are buttons only while it is on.
+
+**Two picture rates in manual sync.** When the rates differ, for example 23.976 and 25, each
+side has one more button with the rate of its film, the one in use in yellow:
+
+- **S** plays both films picture for picture at the left film's rate: the right one runs slower
+  or faster to fit. **K** does the same at the right film's rate, and the left one adapts.
+  Which picture belongs to which is the same for both.
+- Pressing the one in use again plays each film at its own speed. That is right when both
+  have the same running time.
+
+A change keeps the pair on screen as the match. Lock stores the choice too, and Escape takes it
+back. If there was no sync yet, the mode starts with S when the running times say that one film is
+the other run at another speed, and moves B to the matching place, counting from the start
+of both files. A pair you stepped by hand before stays, and so does the speed; press S or K then.
 
 It can miss a sync, or part of one: when one release has far more material before the film
 (over about 45 seconds; up to two and a half minutes is tried in a second round), when an
@@ -94,7 +132,7 @@ Space resumes comparison using the selected pair as the new alignment.
 Enter sets the anchor without resuming: step A and B to the same picture, press
 Enter, and that pair becomes the anchor of the active sync mode (the two anchor
 pictures in an anchored mode, B's content offset in timestamp mode). It acts only
-while paused. M switches the sync mode in the order timestamp, anchored
+while paused. Shift+M switches the sync mode in the order timestamp, anchored
 same-cadence, anchored unequal-cadence. The pair on screen becomes the new
 mode's anchor, so the switch itself never moves a picture, and B is then
 re-followed under the new mapping; it works paused, playing (playback resumes)
@@ -121,7 +159,7 @@ rotates any timing warnings (`A LABEL 23.81 IS 23.976`, `B DROPPED PICTURES: 20`
 to `INDEXING PACKETS (A) 12 S - ANCHORED SYNC NEEDS IT`, or `INDEX UNAVAILABLE -
 ANCHORED SYNC OFF` if that failed too. A
 refused or surprising control replaces that line for 5 seconds: `WAIT: STILL
-INDEXING - SYNC UNCHANGED` (M or R before the index is ready; the switch is not
+INDEXING - SYNC UNCHANGED` (Shift+M or R before the index is ready; the switch is not
 queued, press it again), `SYNC UNCHANGED - UNEQUAL CADENCE: B TIMING NOT CONSTANT
 - PRESS R`, `ANCHORED UNEQUAL-CADENCE - SKIPPED SAME CADENCE: NEEDS EQUAL RATES`,
 `SKIPPED 2 RATES THAT DO NOT FIT PACKETS`, `ANCHOR NEEDS PAUSE ...`, `NO CHAPTERS
@@ -222,17 +260,20 @@ and make sure the UCRT64 compiler and DLL directory precede other toolchains in 
 
 ```sh
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-ffmpeg
-CGO_ENABLED=1 go build -tags mpvgl -o bin/frankenmux-wipe.exe ./cmd/frankenmux-wipe
+export CGO_LDFLAGS_ALLOW='-l:cimgui\.a'
+CGO_ENABLED=1 go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe.exe ./cmd/frankenmux-wipe
 bin/frankenmux-wipe.exe --diag
 bin/frankenmux-wipe.exe 'C:\Media\source A.mkv' '\\server\share\source B.mkv'
 ```
 
-Keep the UCRT64 DLLs discoverable through PATH. The Windows GL entry points are
+`CGO_LDFLAGS_ALLOW` lets through the one linker option of cimgui-go that Go does not
+know. Keep the UCRT64 DLLs discoverable through PATH; `imgui` adds `libstdc++-6.dll` and
+`libgcc_s_seh-1.dll`, which come with the compiler. The Windows GL entry points are
 resolved through GLFW. See [Windows runtime evidence](runtime-windows.md) for
 native build results and remaining owner checks.
 
 For an Optimus high-performance driver hint, build a separate executable:
-`go build -tags "mpvgl optimus" -o bin/frankenmux-wipe-nvidia.exe ./cmd/frankenmux-wipe`.
+`go build -tags "mpvgl imgui optimus" -o bin/frankenmux-wipe-nvidia.exe ./cmd/frankenmux-wipe`.
 The optional `optimus` tag exports `NvOptimusEnablement` and
 `AmdPowerXpressRequestHighPerformance` on Windows. Omit it for the default adapter.
 This is a startup driver hint, not a runtime flag; Windows per-app preferences
@@ -252,8 +293,8 @@ the same options and obtain owner verification of color and wipe.
 
 `make wipe-windows-cross` cross-compiles the native renderer for Windows from Linux.
 CI runs it on every PR (job `windows-native`), because the only runner is Linux.
-It builds `frankenmux-wipe` with `-tags mpvgl` (and `mpvgl optimus`) through cgo,
-runs `go vet -tags mpvgl ./...`, compiles every test binary without running it
+It builds `frankenmux-wipe` with `-tags 'mpvgl imgui'` (and with `optimus`) through cgo,
+runs `go vet` with and without `imgui`, compiles every test binary without running it
 (`go test -run '^$' -exec /bin/true`), and compiles the C test harnesses in
 `internal/render/testdata` with the Windows compiler. That catches Windows-only
 compile errors and link errors such as a missing GL entry point.
@@ -263,8 +304,8 @@ runtime behavior are still checked only on the Windows laptop (see
 `needs/windows-validation` in [validation](validation.md)). A green job does not show
 that the program starts, renders or links against the right DLL versions at runtime.
 
-Requirements: `x86_64-w64-mingw32-gcc` (Debian/Ubuntu `gcc-mingw-w64-x86-64`, Arch
-`mingw-w64-gcc`), `pkg-config`, `curl`, `zstd`, Go matching go.mod. The mpv and GLFW
+Requirements: `x86_64-w64-mingw32-gcc` and `-g++` (Debian/Ubuntu `gcc-mingw-w64-x86-64`
+and `g++-mingw-w64-x86-64`, Arch `mingw-w64-gcc`), `pkg-config`, `curl`, `zstd`, Go matching go.mod. The mpv and GLFW
 headers and import libraries come from pinned MSYS2 UCRT64 packages, fetched by exact
 filename from `repo.msys2.org` and verified against SHA-256 sums in
 `scripts/windows-cross-deps.sh`. They are extracted (headers and `.dll.a` only, no DLLs)

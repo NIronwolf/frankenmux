@@ -5,6 +5,10 @@ int main(void) {
   assert(repeatable_key(44) && repeatable_key(46));
   assert(repeatable_key(262) && repeatable_key(263));
   assert(!repeatable_key(32) && !repeatable_key(70));
+  assert(!repeatable_key(65) && !repeatable_key(68)); // only in manual sync mode
+  manual_keys = 1;
+  assert(repeatable_key(65) && repeatable_key(68) && repeatable_key(74) && repeatable_key(76));
+  manual_keys = 0;
   // A shift tap has ended before dispatch; queued events preserve press mods.
   enqueue_key(44, 1); enqueue_key(46, 0); enqueue_key(263, 3);
   enqueue_key(262, 2); enqueue_key(60, 0);

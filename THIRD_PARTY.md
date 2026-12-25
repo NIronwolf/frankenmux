@@ -38,9 +38,9 @@ In the module graph but not compiled into anything we build: `github.com/hashico
 (MPL-2.0, which is also GPL-3.0-compatible), `github.com/google/pprof` (Apache-2.0) and the `modernc.org`
 code generators. `go-licenses` does not report them because no package of theirs is built.
 
-## Optional ImGui spike
+## Dear ImGui (buttons in the window)
 
-The `mpvgl,imgui` build links cimgui-go v1.6.1, Dear ImGui (including the default
+The normal player build (tags `mpvgl,imgui`) links cimgui-go v1.6.1, Dear ImGui (including the default
 Proggy fonts), cimgui and the Dear ImGui OpenGL3 backend. They use MIT terms.
 Dear ImGui also includes stb code under public-domain or MIT terms. The GLFW
 platform adapter has a callback table declaration from cimgui-go's

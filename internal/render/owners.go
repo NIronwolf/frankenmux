@@ -384,6 +384,14 @@ func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }
 func takeKey() (int, int)   { return decodeInput(int(mainInt(func() C.int { return C.input() }))) }
 
+// nextInput is the next key event, or clicked button's, 0 for none.
+func nextInput() int {
+	if k := int(mainInt(func() C.int { return C.input() })); k != 0 {
+		return k
+	}
+	return clickedKey()
+}
+
 var holdInject bool
 
 var ownerFailure string

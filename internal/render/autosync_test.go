@@ -31,7 +31,7 @@ func TestPairSyncIsStored(t *testing.T) {
 	}
 	// A stored answer is given without looking at the files (these do not exist).
 	out, done := make(chan autoFound, 2), make(chan struct{})
-	autoSync(ctx, paths, store, new(atomic.Int32), out, done)
+	autoSync(ctx, &pairSync{store: store, paths: paths}, new(atomic.Int32), out, done)
 	<-done
 	if f := <-out; !f.final || !f.cached || f.err != nil || !reflect.DeepEqual(f.m, want) {
 		t.Errorf("answer %+v", f)
@@ -77,6 +77,6 @@ func TestAutoSyncNotices(t *testing.T) {
 		}
 	}
 	if next := modesAfter(syncAuto); !reflect.DeepEqual(next, []syncMode{syncTimestamp}) {
-		t.Errorf("M leaves the automatic sync for %v", next)
+		t.Errorf("Shift+M leaves the automatic sync for %v", next)
 	}
 }

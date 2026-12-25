@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef FRANKENMUX_INPUT_QUEUE_H
 #define FRANKENMUX_INPUT_QUEUE_H
+// While manual sync mode is on, its step keys A, D, J and L repeat too.
+static int manual_keys;
 static int repeatable_key(int key) {
-  return key == 44 || key == 46 || key == 262 || key == 263;
+  return key == 44 || key == 46 || key == 262 || key == 263 ||
+         (manual_keys && (key == 65 || key == 68 || key == 74 || key == 76));
 }
 // Alt+digit has codes of its own, past every GLFW key: a plain digit jumps through
 // the film. 4 is GLFW_MOD_ALT, 48 to 57 are the digits.
