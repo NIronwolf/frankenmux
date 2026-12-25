@@ -504,7 +504,7 @@ func run(o Options, startupOnly bool) error {
 		return fmt.Errorf("GLFW/GL initialization: %d", e)
 	}
 	onMain(func() { mainWindow = true; C.context_detach(); C.enable_refresh() })
-	defer onMain(func() { mainWindow = false; C.window_close() })
+	defer onMainTop(func() { mainWindow = false; C.window_close() })
 	renderer := startRenderer(o.Measure)
 	defer func() {
 		onMain(func() { C.forward_detach() })
@@ -848,7 +848,7 @@ func run(o Options, startupOnly bool) error {
 		case keyDumpOptions:
 			dumpOptions()
 		case keyFullscreen:
-			onMain(func() { C.fullscreen() })
+			onMainTop(func() { C.fullscreen() })
 		default:
 			fmt.Print(helpText())
 		}
@@ -858,7 +858,7 @@ func run(o Options, startupOnly bool) error {
 	}
 	stamp("interactive")
 	if o.Fullscreen {
-		onMain(func() { C.fullscreen() })
+		onMainTop(func() { C.fullscreen() })
 	}
 	sources := func() [2]timeline.Source { return [2]timeline.Source{cs[0].mapping(), cs[1].mapping()} }
 	// A scoped alignment (ADR 0004) maps only the A positions inside its Range.
@@ -2754,7 +2754,7 @@ func run(o Options, startupOnly bool) error {
 		if o.FullscreenStress && int(time.Since(start).Seconds()/3) > fullscreenCount {
 			fullscreenCount++
 			before := time.Now()
-			onMain(func() { C.fullscreen() })
+			onMainTop(func() { C.fullscreen() })
 			fmt.Printf("fullscreen_transition=%d call_ms=%.3f\n", fullscreenCount, time.Since(before).Seconds()*1000)
 		}
 		if o.ResizeStress && int(time.Since(start).Seconds()/2) > resizeTick {

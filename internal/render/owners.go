@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"runtime"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -22,7 +23,29 @@ import (
 // (or TestMain), leaving that thread exclusively available for GLFW dispatch.
 func init() { runtime.LockOSThread(); C.bind_startup_thread() }
 
-var mainTasks = make(chan func())
+// mainTasks holds one task so that it is already queued when wake_main's message
+// is handled. topTasks are the few that must not run inside a Windows drag.
+var (
+	mainTasks = make(chan func(), 1)
+	topTasks  = make(chan func())
+	// pumping is true while Main may be inside pump_events. Main sets it before a
+	// last look at mainTasks, and onMain queues before reading it, so a task is
+	// always either seen by Main or announced with a message.
+	pumping atomic.Bool
+)
+
+// frankenmuxMainTask runs a waiting task while Windows' move/size loop keeps Main
+// inside pump_events. Every task queued meanwhile posts its own message, so one
+// each is enough.
+//
+//export frankenmuxMainTask
+func frankenmuxMainTask() {
+	select {
+	case f := <-mainTasks:
+		f()
+	default: // Main took it already
+	}
+}
 
 func Main(f func() error) error {
 	if C.on_startup_thread() == 0 {
@@ -38,16 +61,39 @@ func Main(f func() error) error {
 			return err
 		case f := <-mainTasks:
 			f()
+		case f := <-topTasks:
+			f()
 		case <-ticker.C:
 			if mainWindow {
-				C.poll_events()
+				pumping.Store(true)
+				frankenmuxMainTask()
+				C.pump_events()
+				pumping.Store(false)
 			}
 		}
 	}
 }
 
-var mainWindow bool                          // main owner only
-func onMain(f func())                        { done := make(chan struct{}); mainTasks <- func() { f(); close(done) }; <-done }
+var mainWindow bool // main owner only
+
+// onMain runs f on the window thread and waits for it, also while a window is
+// being dragged. f must not dispatch window events on Windows.
+func onMain(f func()) {
+	done := make(chan struct{})
+	mainTasks <- func() { f(); close(done) }
+	if pumping.Load() {
+		C.wake_main()
+	}
+	<-done
+}
+
+// onMainTop is onMain for tasks that destroy or replace the window: they wait
+// until a drag is over.
+func onMainTop(f func()) {
+	done := make(chan struct{})
+	topTasks <- func() { f(); close(done) }
+	<-done
+}
 func mainInt(f func() C.int) (v C.int)       { onMain(func() { v = f() }); return }
 func mainString(f func() *C.char) (v string) { onMain(func() { v = C.GoString(f()) }); return }
 

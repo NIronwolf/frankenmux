@@ -404,13 +404,67 @@ void measurement_key(int key, int action, int mods) {
 void measurement_physical_key(int key, int action, int mods) {
   if (measuring) on_key(window, key, 0, action, mods);
 }
-int poll_events(void) {
+// Windows runs its own message loop inside glfwPollEvents for as long as a title
+// bar or border is held. The playback loop waits for its window-thread tasks, so
+// those must still run meanwhile: onMain posts a message to this hidden window,
+// which Windows' loop dispatches like any other (issue #98).
+#ifdef _WIN32
+extern void frankenmuxMainTask(void);
+static _Atomic(HWND) task_window;
+static LRESULT CALLBACK on_task_message(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg != WM_APP) return DefWindowProcW(w, msg, wp, lp);
+  frankenmuxMainTask();
+  return 0;
+}
+// A press on a title bar makes Windows wait about half a second, dispatching
+// nothing, for the pointer to move. A move message at the same place ends that
+// wait. The thread hook sees the press for every window of ours, panels included.
+static HHOOK press_hook;
+static LRESULT CALLBACK on_thread_message(int code, WPARAM removed, LPARAM lp) {
+  const MSG *m = (const MSG *)lp;
+  if (code == HC_ACTION && removed == PM_REMOVE && m->message == WM_NCLBUTTONDOWN && m->wParam == HTCAPTION) {
+    POINT p = m->pt;
+    ScreenToClient(m->hwnd, &p);
+    PostMessageW(m->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+  }
+  return CallNextHookEx(NULL, code, removed, lp);
+}
+static int task_window_open(void) {
+  press_hook = SetWindowsHookExW(WH_GETMESSAGE, on_thread_message, NULL, GetCurrentThreadId());
+  WNDCLASSW c = {.lpfnWndProc = on_task_message, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"frankenmux-tasks"};
+  RegisterClassW(&c); // fails harmlessly when a second session registers it again
+  task_window = CreateWindowExW(0, c.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, c.hInstance, NULL);
+  return task_window != NULL;
+}
+static void task_window_close(void) {
+  HWND w = atomic_exchange(&task_window, NULL);
+  if (w) DestroyWindow(w);
+  if (press_hook) UnhookWindowsHookEx(press_hook);
+  press_hook = NULL;
+}
+void wake_main(void) {
+  HWND w = task_window;
+  if (w) PostMessageW(w, WM_APP, 0, 0);
+}
+#else
+void wake_main(void) {}
+#endif
+// pump_events dispatches window events. It is the only call that may enter
+// Windows' move/size loop, so on Windows only the idle window thread makes it.
+void pump_events(void) {
   profile_dispatch();
 #ifdef FRANKENMUX_IMGUI
   overlay_main_pump();
 #endif
   glfwPollEvents();
   if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
+}
+// poll_events is the playback loop's poll, which it waits for. On Windows it only
+// reads what Main's own 1 ms pump has already dispatched.
+int poll_events(void) {
+#ifndef _WIN32
+  pump_events();
+#endif
   return glfwWindowShouldClose(window);
 }
 
@@ -567,6 +621,9 @@ int window_open(int w, int h, int visible) {
 #ifdef FRANKENMUX_IMGUI
   overlay_main_open(window);
 #endif
+#ifdef _WIN32
+  if (!task_window_open()) fprintf(stderr, "task window creation failed: video will pause while a window is dragged\n");
+#endif
   return 0;
 }
 void context_attach(void) { glfwMakeContextCurrent(window); }
@@ -580,6 +637,9 @@ void graphics_close(void) {
   glDeleteProgram(program);
 }
 void window_close(void) {
+#ifdef _WIN32
+  task_window_close();
+#endif
 #ifdef FRANKENMUX_IMGUI
   overlay_main_close();
 #endif

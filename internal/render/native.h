@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include "defer_policy.h"
@@ -16,6 +17,8 @@ int window_open(int, int, int);
 void window_close(void);
 int input(void);
 int poll_events(void);
+void pump_events(void);
+void wake_main(void); // Windows only; does nothing elsewhere
 float split(void);
 void title(const char *);
 void fullscreen(void);

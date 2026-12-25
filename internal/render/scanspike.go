@@ -380,7 +380,7 @@ func newSpike(s spikeSetup) (*spike, error) {
 		return nil, fmt.Errorf("GLFW/GL initialization: %d", e)
 	}
 	onMain(func() { mainWindow = true; C.context_detach(); C.enable_refresh() })
-	sp.cleanups = append(sp.cleanups, func() { onMain(func() { mainWindow = false; C.window_close() }) })
+	sp.cleanups = append(sp.cleanups, func() { onMainTop(func() { mainWindow = false; C.window_close() }) })
 	sp.r = startSpikeRenderer(sp.ss)
 	sp.cleanups = append(sp.cleanups, func() {
 		sp.r.close()

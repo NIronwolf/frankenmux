@@ -80,7 +80,9 @@ The other GUI tests keep their own switches and are not part of a tier:
 `FRANKENMUX_GUI_BUDGET=<pair>` (`TestMixedRateBudget`), `FRANKENMUX_GUI_DECODER=1`,
 `FRANKENMUX_GUI_COLOR=1`, `FRANKENMUX_GUI_HOLD=1`, `FRANKENMUX_GUI_BRIGHTNESS=1080|4k`
 (`TestPassiveBrightness`, visible window, about a minute), `FRANKENMUX_GUI_SUGGEST=1`
-(`TestSuggestReview` and `TestSuggestSpeedup`, hidden window, about three and a half minutes; `TestSuggestTooEarly`, visible, seconds), `FRANKENMUX_GUI_LIFECYCLE=1`.
+(`TestSuggestReview` and `TestSuggestSpeedup`, hidden window, about three and a half minutes; `TestSuggestTooEarly`, visible, seconds), `FRANKENMUX_GUI_LIFECYCLE=1`,
+`FRANKENMUX_GUI_DRAG=1` (`TestDragKeepsPlaying`, Windows only, visible, about half a minute: playback and
+injected keys while the window is in Windows' own move and size loops).
 
 ### Hidden or visible window, per test
 
