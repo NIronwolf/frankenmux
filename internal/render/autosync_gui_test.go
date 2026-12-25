@@ -7,10 +7,14 @@ package render
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
 )
 
@@ -22,7 +26,7 @@ import (
 //	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestAutoSync -v -count=1
 func TestAutoSyncInApp(t *testing.T) {
 	guiSampledEnabled(t)
-	l := suggestShots(24, 1)
+	l := autoSyncShots()
 	l.Shots[len(l.Shots)/2].TrimB = 1.5
 	var paths [2]string
 	for i, v := range []testmedia.Variant{testmedia.VariantA, testmedia.VariantB} {
@@ -112,7 +116,7 @@ func TestAutoSyncInApp(t *testing.T) {
 		if got := r.ids(); got[0] != got[1] || got[0] < from[0]+8 {
 			return fmt.Errorf("a hold went from pictures %v to %v", from, got)
 		}
-		if e := errFirst(r.press(keyGoBack, 0), r.drive(100*time.Millisecond)); e != nil {
+		if e := errFirst(r.press(keyUndo, 0), r.drive(100*time.Millisecond)); e != nil {
 			return e
 		}
 		if got := r.ids(); got[0] == got[1] || synced() {
@@ -140,4 +144,91 @@ func TestAutoSyncInApp(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// autoSyncShots is about 140 seconds of irregular cuts, with an opening only B has.
+func autoSyncShots() testmedia.ShotList {
+	l := testmedia.ShotList{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Audio: true}
+	l.Shots = append(l.Shots, testmedia.Shot{Seconds: 3, Look: 7, Only: 2})
+	rng := rand.New(rand.NewPCG(88, 1))
+	for i := range 36 {
+		l.Shots = append(l.Shots, testmedia.Shot{Seconds: 1.5 + min(8, 2.5*rng.ExpFloat64()), Look: i % 8})
+	}
+	return l
+}
+
+// A has four seconds (4 to 8 s) that B lacks. B holds its last picture before them
+// while A plays on. The seek that brings B back is kept unfinished through the
+// reentryStall seam: B must stay paused, also with A past the gap, and go on with the right picture once the seek may finish. Hidden window,
+// about ten seconds.
+//
+//	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestAutoSyncHold -v -count=1
+func TestAutoSyncHoldsWhereBHasNothing(t *testing.T) {
+	guiSampledEnabled(t)
+	const held, apart = 95, 96 // B's last picture before the gap; A's lead after it.
+	path := syncGenerate(t, "base-"+specKey(syncBaseSpec()), syncBaseSpec())
+	m := timeline.TimeMap{Scale: 1, Segments: []timeline.Segment{{From: 0, Shift: 0}, {From: 8, Shift: -4}}}
+	var stalled atomic.Bool
+	reentryStall = stalled.Load
+	defer func() { reentryStall = nil }()
+	o := Options{Paths: [2]string{path, path}, IdentityCorrespondence: true, FrameAlignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}}
+	runAnchorExercise(t, o, func(r anchorRig) error {
+		if ids, e := r.jump(1); e != nil || ids[0] != ids[1] || ids[0] >= held {
+			return fmt.Errorf("before the gap: pictures %v (%v)", ids, e)
+		}
+		stalled.Store(true)
+		if e := r.dispatch(32, 0); e != nil {
+			return e
+		}
+		holding := 0
+		for end := time.Now().Add(15 * time.Second); r.cs[0].framePTS() < 9; {
+			if time.Now().After(end) {
+				return fmt.Errorf("A did not get past the gap, it is at %.3f s", r.cs[0].framePTS())
+			}
+			if e := r.drive(10 * time.Millisecond); e != nil {
+				return e
+			}
+			if at := r.cs[0].framePTS(); at < 4.5 {
+				continue
+			}
+			holding++
+			// Past the gap the seek has really landed, on the first picture after it.
+			if ids := r.ids(); ids[1] != held && (ids[1] != held+1 || r.cs[0].framePTS() < 8) || r.cs[1].get("pause") != "yes" {
+				return fmt.Errorf("A at %.3f s: B shows %d, pause=%s; want it held on %d", r.cs[0].framePTS(), ids[1], r.cs[1].get("pause"), held)
+			}
+		}
+		if holding < 5 {
+			return fmt.Errorf("only %d samples while B was held", holding)
+		}
+		stalled.Store(false)
+		if e := r.waitFor(3*time.Second, "B to play again", func() bool { return r.cs[1].get("pause") == "no" }); e != nil {
+			return e
+		}
+		if e := errFirst(r.drive(1500*time.Millisecond), r.dispatch(32, 0), r.drive(100*time.Millisecond)); e != nil {
+			return e
+		}
+		if ids := r.ids(); ids[0]-ids[1] != apart {
+			return fmt.Errorf("after the gap: pictures %v, want them %d apart", ids, apart)
+		}
+		return nil
+	})
+}
+
+// statusLog collects the status strip's text through the statusHook seam.
+type statusLog struct {
+	mu   sync.Mutex
+	text string
+}
+
+func (l *statusLog) add(s string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text = s
+}
+
+// last is the status text on the strip now: the hook fires only when it changes.
+func (l *statusLog) last() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text
 }

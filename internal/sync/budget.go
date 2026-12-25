@@ -251,7 +251,7 @@ func BudgetMatches(ref, follower Source, refPTS, shownPTS float64) (matched, val
 	return BudgetMatchesIn(Range{}, ref, follower, refPTS, shownPTS)
 }
 
-// BudgetMatchesIn is BudgetMatches for an alignment scoped to r (ADR 0004): a
+// BudgetMatchesIn is BudgetMatches for a mapping that holds only inside r (one segment): a
 // reference picture outside r has no mapping, so it is valid = false like missing
 // coverage, never a match, and out of the budget on both sides. The zero Range
 // is the whole file. The follower's Offset must already carry the alignment's

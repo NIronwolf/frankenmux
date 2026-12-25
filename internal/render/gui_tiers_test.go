@@ -28,7 +28,7 @@ import (
 // what hiding changes). Unset, each test uses its own documented choice.
 //
 // FRANKENMUX_GUI_VSYNC=on|off|auto|adaptive sets the swap interval of the windows
-// of the tests that go through guiVSync (the scoped-alignment tests and the anchor
+// of the tests that go through guiVSync (the anchor and automatic-sync
 // exercises). Unset, they use the program's default (auto). Windows runs at
 // interval 1 where this Linux machine's auto is interval 0, so "on" reproduces it.
 const (

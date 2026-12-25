@@ -11,20 +11,15 @@ import (
 // FrameAlignment is an explicit assertion that two identified pictures correspond.
 // Its Kind says how: OrdinalCadence (the zero value) asserts that the compared span
 // has the supplied constant cadence, without inserted/deleted/repeated content (FPS
-// equality alone cannot establish this); TimestampOffset maps by presentation time
-// plus the offset the anchors imply and asserts no cadence at all.
+// equality alone cannot establish this); WholeFilm maps by a TimeMap and asserts no
+// cadence at all.
 // Anchors are local presentation timestamps, not absolute packet ordinals.
 // Offsets still govern the ordinary timestamp mapping when this is nil.
-//
-// Range scopes the alignment (ADR 0004, scope.go): A positions outside it have no
-// mapping, which is the "no matching frame" state. The zero Range is the whole
-// file, so every unscoped alignment behaves exactly as it always did.
 type FrameAlignment struct {
 	Kind     Kind
 	Anchors  [2]float64
 	FPS      float64    // Same-cadence shorthand, mutually exclusive with Cadences. OrdinalCadence only.
 	Cadences [2]float64 // Explicit local picture rates; never inferred from metadata. OrdinalCadence only.
-	Range    Range      // A frame starts where the mapping is defined; zero is the whole file.
 	Map      *TimeMap   // WholeFilm only, instead of Anchors. Never changed in place.
 }
 
@@ -36,13 +31,10 @@ func (a FrameAlignment) LocalFPS(side int) float64 {
 	return a.Cadences[side]
 }
 
-// Speed is the follower clock rate with A running at speed one. A timestamp offset
-// runs both clocks at one.
+// Speed is the follower clock rate with A running at speed one. A whole film
+// runs at its map's scale.
 func (a FrameAlignment) Speed() float64 {
-	switch a.Kind {
-	case TimestampOffset:
-		return 1
-	case WholeFilm:
+	if a.Kind == WholeFilm {
 		return a.Map.Scale
 	}
 	return a.LocalFPS(0) / a.LocalFPS(1)
@@ -53,17 +45,9 @@ func (a FrameAlignment) Speed() float64 {
 // mux quantization and a few milliseconds of drift over a film; a missing
 // timestamp, VFR excursion or drift past that is rejected. This checks timing
 // only; it cannot detect a same-duration edit.
-//
-// A scoped ordinal alignment checks only the pictures it can map (see
-// validateScoped); an unscoped one checks the whole supplied grid, as before.
 func (a FrameAlignment) Validate(s [2]Source) error {
-	if err := a.Range.validate(); err != nil {
-		return err
-	}
 	switch a.Kind {
 	case OrdinalCadence:
-	case TimestampOffset:
-		return a.validateTimestamp(s)
 	case WholeFilm:
 		if a.Map == nil {
 			return fmt.Errorf("no time map")
@@ -101,12 +85,6 @@ func (a FrameAlignment) Validate(s [2]Source) error {
 		if len(src.Frames) == 0 {
 			continue
 		}
-		if a.Scoped() {
-			if err := a.validateScoped(i, src); err != nil {
-				return err
-			}
-			continue
-		}
 		origin := src.Frames[0].Start
 		for n, f := range src.Frames {
 			if !Finite(f.Start) || !Finite(f.End) {
@@ -137,30 +115,12 @@ func (a FrameAlignment) ordinal(s Source, p float64, side int) int {
 // the first pictures in the files depict the same content. Validate must succeed
 // before use and again when optional packet metadata becomes available.
 //
-// valid is false when no B picture can be named for A's position: B has no
-// picture there (missing coverage), or A is outside the Range (missing
-// alignment, ADR 0004). In the second case the returned time is not clamped to
-// B's file but is the mapped picture of the nearest Range endpoint, the picture
-// B holds: Range[0] before the Range, Range[1] after it.
+// valid is false when no B picture can be named for A's position, because B has
+// none there (missing coverage). The time returned is then the picture B holds.
 func (a FrameAlignment) Target(s [2]Source, reference float64) (float64, bool) {
 	if !Finite(reference) {
 		return s[1].Start, false
 	}
-	if a.Scoped() {
-		switch p := s[0].ObservedStart(reference); {
-		case p < a.Range[0]-muxRounding:
-			t, _ := a.target(s, a.Range[0])
-			return t, false
-		case p > a.Range[1]+muxRounding:
-			t, _ := a.target(s, a.Range[1])
-			return t, false
-		}
-	}
-	return a.target(s, reference)
-}
-
-// target is the mapping itself, with no regard to the Range.
-func (a FrameAlignment) target(s [2]Source, reference float64) (float64, bool) {
 	if a.Kind == WholeFilm {
 		// Judged at the middle of A's picture, so that rounded timestamps cannot tip
 		// the answer to a neighbour. B's own Offset plays no part.
@@ -169,17 +129,6 @@ func (a FrameAlignment) target(s [2]Source, reference float64) (float64, bool) {
 		b.Offset = 0
 		p, covered := b.Target(at)
 		return p, ok && covered
-	}
-	if a.Kind == TimestampOffset {
-		src, content := a.timestampSource(s, reference)
-		return src.Target(content)
-	}
-	if a.Scoped() && len(s[0].Frames) > 0 && len(s[1].Frames) > 0 {
-		// A scoped ordinal alignment cannot number B's pictures from the start of
-		// the file: its grid is only known to be uniform near the Range. Count
-		// pictures from the anchor instead.
-		n := a.pictureIndex(s[1], a.Anchors[1]) + int(math.Round((s[0].ObservedStart(reference)-a.Anchors[0])*a.LocalFPS(0)))
-		return s[1].Frames[max(0, min(n, len(s[1].Frames)-1))].Start, n >= 0 && n < len(s[1].Frames)
 	}
 	n := a.ordinal(s[0], reference, 0) - a.ordinal(s[0], a.Anchors[0], 0) + a.ordinal(s[1], a.Anchors[1], 1)
 	if len(s[1].Frames) > 0 {
@@ -192,16 +141,9 @@ func (a FrameAlignment) target(s [2]Source, reference float64) (float64, bool) {
 }
 
 // Matches reports whether shown (a B local PTS) is the picture the mapping names
-// for A's picture at reference. valid is false in the two no-matching-frame cases
+// for A's picture at reference. valid is false in the no-matching-frame case
 // of Target, and then matched is false too: such a position is never a match.
 func (a FrameAlignment) Matches(s [2]Source, reference, shown float64) (bool, bool) {
-	if a.OutsideRange(s, reference) {
-		return false, false
-	}
-	if a.Kind == TimestampOffset {
-		src, content := a.timestampSource(s, reference)
-		return src.Matches(content, shown)
-	}
 	target, valid := a.Target(s, reference)
 	if a.Kind == WholeFilm && !valid {
 		return false, false

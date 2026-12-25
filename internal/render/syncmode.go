@@ -37,13 +37,12 @@ func (m syncMode) String() string {
 }
 
 // alignmentMode is the mode a given alignment represents. Equal declared rates are
-// the same-cadence form however they were entered. A scoped timestamp offset is
-// the timestamp relation limited to a Range.
+// the same-cadence form however they were entered.
 func alignmentMode(a *timeline.FrameAlignment) syncMode {
 	switch {
 	case a != nil && a.Kind == timeline.WholeFilm:
 		return syncAuto
-	case a == nil || a.Kind == timeline.TimestampOffset:
+	case a == nil:
 		return syncTimestamp
 	case a.FPS != 0 || sameRate(a.Cadences[0], a.Cadences[1]):
 		return syncAnchoredSame
@@ -170,11 +169,21 @@ func overrideAfterKey(mode syncMode, current [2]float64, side int) [2]float64 {
 	return current
 }
 
-// Keys for the sync controls. GLFW key codes: Enter 257, M 77, R 82.
+// syncRelation is everything that says how B follows A.
+type syncRelation struct {
+	mode      syncMode
+	alignment *timeline.FrameAlignment
+	override  [2]float64
+	offsetB   float64
+	fps       [2]float64 // Declared cadences; zero in timestamp mode.
+}
+
+// Keys for the sync controls. GLFW key codes: Enter 257, M 77, R 82, Backspace 259.
 const (
 	keySetAnchor  = 257
 	keySyncMode   = 77
 	keyRateChoice = 82
+	keyUndo       = 259 // Not a sync key for isSyncKey: it only undoes the automatic sync.
 )
 
 // isSyncKey reports whether a decoded key code is one of the sync controls.
@@ -193,21 +202,12 @@ func syncReadout(mode syncMode, a *timeline.FrameAlignment, offset float64, over
 		fmt.Fprintf(&b, "SYNC ANCHORED UNEQUAL CADENCE A %.3f B %.3f FPS", a.LocalFPS(0), a.LocalFPS(1))
 	default:
 		b.WriteString("SYNC TIMESTAMP")
-		if a != nil {
-			offset = a.Anchors[0] - a.Anchors[1] // A timestamp offset lives in the anchors.
-		}
 		if math.Abs(offset) > 5e-4 {
 			fmt.Fprintf(&b, " B OFFSET %.3f", offset)
-		}
-		if a != nil && a.Scoped() {
-			fmt.Fprintf(&b, " RANGE A %s", rangeText(a.Range))
 		}
 		return b.String()
 	}
 	fmt.Fprintf(&b, " ANCHORS A %.3f B %.3f", a.Anchors[0], a.Anchors[1])
-	if a.Scoped() {
-		fmt.Fprintf(&b, " RANGE A %s", rangeText(a.Range))
-	}
 	switch {
 	case override[0] > 0 && override[1] > 0:
 		b.WriteString(" (OVERRIDE A B)")
@@ -225,21 +225,11 @@ func syncTitle(mode syncMode, a *timeline.FrameAlignment, offset float64) string
 	case syncAuto:
 		return "sync automatic: " + mapText(*a.Map)
 	case syncAnchoredSame, syncAnchoredUnequal:
-		text := fmt.Sprintf("sync %s A %.3f fps B %.3f fps B speed %.5gx anchors A %.3f B %.3f", mode, a.LocalFPS(0), a.LocalFPS(1), a.Speed(), a.Anchors[0], a.Anchors[1])
-		if a.Scoped() {
-			text += " range A " + rangeText(a.Range)
-		}
-		return text
-	}
-	if a != nil {
-		offset = a.Anchors[0] - a.Anchors[1]
+		return fmt.Sprintf("sync %s A %.3f fps B %.3f fps B speed %.5gx anchors A %.3f B %.3f", mode, a.LocalFPS(0), a.LocalFPS(1), a.Speed(), a.Anchors[0], a.Anchors[1])
 	}
 	text := "sync timestamp"
 	if math.Abs(offset) > 5e-4 {
 		text = fmt.Sprintf("sync timestamp B offset %.3f", offset)
-	}
-	if a != nil && a.Scoped() {
-		text += " range A " + rangeText(a.Range)
 	}
 	return text
 }

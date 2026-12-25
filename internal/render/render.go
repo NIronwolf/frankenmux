@@ -28,8 +28,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unsafe"
-
-	"gitea.nironwolf.com/nironwolf/frankenmux/internal/autoalign"
 )
 
 var propertyCalls int
@@ -77,10 +75,7 @@ type core struct {
 	alignedFPS                          float64
 	speed                               float64
 	speedKnown                          bool
-	bright                              brightLog
-	brightRaw                           []brightRaw // From the last snapshot, not yet filed.
-	brightStop                          string      // Why the render owner wants measuring to stop.
-	playing                             bool        // last pause request was "no" (or a forward hold)
+	playing                             bool // last pause request was "no" (or a forward hold)
 }
 
 func result(e C.int) error {
@@ -118,7 +113,6 @@ func (c *core) get(k string) string {
 func (c *core) drops() int { return c.dropCount }
 func (c *core) rebase(p float64) {
 	c.cursor = timeline.Landing(p, c.serial, c.drops())
-	c.bright.land(c.cursor)
 }
 func (c *core) mapping() timeline.Source {
 	fps := c.fps
@@ -285,7 +279,6 @@ func (c *core) command(async bool, args ...string) error {
 	}
 	if len(args) > 0 && (args[0] == "seek" || args[0] == "frame-step" || args[0] == "frame-back-step") {
 		// Snapshot before command acceptance; restart alone does not prove pixels changed.
-		c.bright.end()
 		c.completionPending = true
 		c.completionNeedsRestart = args[0] != "frame-step"
 		c.completionRestart, c.completionSerial = c.restarts, c.serial
@@ -357,7 +350,6 @@ func (c *core) pump(measure, draw bool) error {
 		}
 		if e.event_id == C.MPV_EVENT_SEEK {
 			c.seeking = true
-			c.bright.end() // Also a seek mpv makes on its own.
 		}
 		if e.event_id == C.MPV_EVENT_PLAYBACK_RESTART {
 			c.seeking = false
@@ -576,29 +568,6 @@ func run(o Options, startupOnly bool) error {
 			return fmt.Errorf("injected %s", ownerFailure)
 		}
 	}
-	// Passive brightness measurement (brightness.go). It never fails the comparison.
-	var brightDrops brightDropRate
-	brightOn := false
-	if !o.NoBrightness {
-		if e := renderer.openBrightness(); e != nil {
-			fmt.Printf("brightness warning: %v\n", e)
-		} else {
-			brightOn = true
-			cs[0].bright.on, cs[1].bright.on = true, true
-		}
-	}
-	stopBrightness := func(reason string) {
-		if !brightOn {
-			return
-		}
-		brightOn = false
-		renderer.closeBrightness()
-		cs[0].bright.on, cs[1].bright.on = false, false
-		if reason != "" {
-			fmt.Printf("brightness stopped for this session: %s\n", reason)
-			notices.post(time.Now(), fitNotice("BRIGHTNESS MEASURING OFF - "+reason, noticeMax))
-		}
-	}
 	for i := range cs {
 		if e := cs[i].cmd("loadfile", o.Paths[i]); e != nil {
 			return e
@@ -722,14 +691,6 @@ func run(o Options, startupOnly bool) error {
 			}
 			if e := cs[i].pump(o.Measure, draw); e != nil {
 				return e
-			}
-			if !brightOn {
-				continue
-			}
-			if n := cs[i].measureBrightness(); cs[i].playing && brightDrops.add(n, time.Now()) {
-				stopBrightness("PLAYBACK DROPPING PICTURES")
-			} else if cs[i].brightStop != "" {
-				stopBrightness(cs[i].brightStop)
 			}
 		}
 		return nil
@@ -890,14 +851,10 @@ func run(o Options, startupOnly bool) error {
 		onMainTop(func() { C.fullscreen() })
 	}
 	sources := func() [2]timeline.Source { return [2]timeline.Source{cs[0].mapping(), cs[1].mapping()} }
-	// A scoped alignment (ADR 0004) maps only the A positions inside its Range.
-	// outsideRange is the one test every consumer below applies, so none decides
-	// coverage by itself. alignedSources carries a timestamp offset's shift for the
-	// content-time budget, which reads the shift from the sources' offsets.
-	outsideRange := func(ref float64) bool {
-		return o.FrameAlignment != nil && o.FrameAlignment.OutsideRange(sources(), ref)
-	}
-	scopeRange := func() timeline.Range {
+	// mapRange is the stretch of A around the current picture that has one mapping.
+	// alignedSources carries that mapping's shift for the content-time budget, which
+	// reads the shift from the sources' offsets.
+	mapRange := func() timeline.Range {
 		if o.FrameAlignment != nil {
 			return o.FrameAlignment.RangeAt(cs[0].framePTS())
 		}
@@ -909,8 +866,8 @@ func run(o Options, startupOnly bool) error {
 		}
 		return sources()
 	}
-	// timestampMapped: B follows A by timestamp (the plain policy, a scoped
-	// timestamp offset, or an automatic sync at one speed), so a mixed-rate pair is
+	// timestampMapped: B follows A by timestamp (the plain policy, or an
+	// automatic sync at one speed), so a mixed-rate pair is
 	// gated by the content-time budget.
 	timestampMapped := func() bool {
 		return o.FrameAlignment == nil || o.FrameAlignment.ByTime()
@@ -943,9 +900,7 @@ func run(o Options, startupOnly bool) error {
 	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
 	var native [2]float64   // Picture rates read from the installed packet index.
 	var nativeConstant [2]bool
-	var unverified []autoalign.Stretch // Of the accepted suggestion in force, if any.
-	var review alignReview
-	var undo *reviewPlace                             // The place before the last accepted suggestion or automatic sync, until sync is changed by hand.
+	var undo *syncRelation                            // The relation before the automatic sync, until sync is changed by hand.
 	autoWanted, autoRunning := o.AutoSync, o.AutoSync // An automatic sync may still be applied; is still being found.
 	var autoNext *autoFound
 	// nativeFPS is what the status shows as each source's own rate: the index
@@ -983,14 +938,7 @@ func run(o Options, startupOnly bool) error {
 		if e := cs[1].set("speed", fmt.Sprint(o.FrameAlignment.Speed()), false); e != nil {
 			return e
 		}
-		switch {
-		case o.FrameAlignment.Kind == timeline.TimestampOffset:
-			fmt.Printf("explicit timestamp-offset alignment enabled, range %s; content correspondence asserted by caller\n", rangeText(o.FrameAlignment.Range))
-		case o.FrameAlignment.Scoped():
-			fmt.Printf("explicit anchored ordered-picture alignment enabled, range %s; content correspondence asserted by caller\n", rangeText(o.FrameAlignment.Range))
-		default:
-			fmt.Println("explicit anchored ordered-picture alignment enabled; content correspondence asserted by caller")
-		}
+		fmt.Println("explicit anchored ordered-picture alignment enabled; content correspondence asserted by caller")
 	}
 	// Optional packet metadata never gates ordinary controls.
 	indexReceived := false
@@ -1205,24 +1153,17 @@ func run(o Options, startupOnly bool) error {
 			corrected := o.FrameAlignment.Through(sources(), actual)
 			o.FrameAlignment = &corrected
 		} else if o.FrameAlignment != nil {
-			// A manual anchor is an unscoped alignment (ADR 0004): it carries the
-			// whole file, so it replaces a scoped alignment's Range.
 			previous := *o.FrameAlignment
 			o.FrameAlignment.Anchors = actual
-			o.FrameAlignment.Range = timeline.Range{}
 			if e := o.FrameAlignment.Validate(sources()); e != nil {
 				*o.FrameAlignment = previous
 				return e
-			}
-			if previous.Scoped() {
-				fmt.Printf("sync_anchor note: manual anchor replaced the aligned range %s with the whole file\n", rangeText(previous.Range))
-				notices.post(time.Now(), "MANUAL ANCHOR - ALIGNED RANGE REPLACED BY WHOLE FILE")
 			}
 		} else {
 			cs[1].offset = cs[0].offset + actual[0] - actual[1]
 		}
 		aligning = false
-		unverified, undo = nil, nil
+		undo = nil
 		return nil
 	}
 	if o.Measure {
@@ -1287,19 +1228,8 @@ func run(o Options, startupOnly bool) error {
 			s = "yes"
 		}
 		wasPlaying := stopped
-		// Resuming with A outside a scoped alignment's Range must not release B into
-		// the outside state: B stays paused on its held picture and service() lets
-		// it go when A enters the Range. Only a scoped alignment changes this.
-		holdFollower := false
-		if !v && o.FrameAlignment != nil && o.FrameAlignment.Scoped() {
-			holdFollower = outsideRange(cs[0].framePTS())
-			followerHeld = holdFollower
-		}
 		for i := range cs {
 			wasPlaying = wasPlaying || cs[i].playing
-			if i == 1 && holdFollower {
-				continue
-			}
 			if e := cs[i].set("pause", s, false); e != nil {
 				return e
 			}
@@ -1461,7 +1391,7 @@ func run(o Options, startupOnly bool) error {
 		return seek(target)
 	}
 	currentRelation := func() syncRelation {
-		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}, unverified: unverified}
+		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}}
 		if o.FrameAlignment != nil {
 			a := *o.FrameAlignment // adoptPair changes it in place.
 			r.alignment = &a
@@ -1474,7 +1404,7 @@ func run(o Options, startupOnly bool) error {
 		if e := cs[1].set("speed", fmt.Sprint(syncSpeed(r.alignment)), false); e != nil {
 			return e
 		}
-		o.FrameAlignment, mode, override, unverified = r.alignment, r.mode, r.override, r.unverified
+		o.FrameAlignment, mode, override = r.alignment, r.mode, r.override
 		cs[1].offset = r.offsetB
 		for i := range cs {
 			cs[i].alignedFPS = r.fps[i]
@@ -1487,9 +1417,6 @@ func run(o Options, startupOnly bool) error {
 		src := sources()
 		for i := range src {
 			src[i].Frames = cs[i].src.Timeline
-			if a.Kind == timeline.TimestampOffset {
-				continue
-			}
 			src[i].FPS = a.LocalFPS(i)
 			if cs[i].gridOnly {
 				src[i].Frames = nil // Mapped by the grid; the packet list is not one picture per step.
@@ -1579,135 +1506,10 @@ func run(o Options, startupOnly bool) error {
 		}
 		return nil
 	}
-	// Suggested alignments (review.go). A search runs in the background on a copy
-	// of the brightness logs; its result opens a review, which only previews
-	// pairs. Accepting is the one step that commits a relation.
-	type suggestion struct {
-		pieces []autoalign.Piece
-		reason string
-		err    error
-	}
-	foundCh := make(chan suggestion, 1)
-	searching := false
-	var found *suggestion
-	var place reviewPlace // Where the open review was entered.
-	startSuggest := func() {
-		notice := "COMPARING THE CUTS SEEN SO FAR ..."
-		switch {
-		case !o.SuggestAlignment:
-			notice = "SUGGESTIONS ARE OFF - START WITH --SUGGEST-ALIGNMENT"
-		case searching:
-		case !indexInstalled && (timing.fullPhase == fullOff || timing.fullPhase == fullFailed):
-			notice = "NO SUGGESTION - THE FULL SCAN OF THE FILES DID NOT RUN"
-		case !indexInstalled:
-			notice = "NO SUGGESTION YET - STILL READING BOTH FILES - KEEP WATCHING"
-		default:
-			searching = true
-			var logs [2]brightLog
-			var src [2]timeline.Source
-			var rate [2]float64
-			hdr := [2]bool{cs[0].isHDR || cs[0].src.HDR, cs[1].isHDR || cs[1].src.HDR}
-			for i := range cs {
-				logs[i], src[i] = cs[i].bright.snapshot(), cs[i].brightnessSource()
-				rate[i], _ = nativeFPS(i)
-			}
-			playhead := cs[0].framePTS()
-			go func() {
-				t := time.Now()
-				var sides [2]autoalign.Side
-				for i := range sides {
-					sides[i] = logs[i].side(o.Paths[i], src[i], rate[i], hdr[i])
-				}
-				res, err := autoalign.Suggest(ctx, sides[0], sides[1], autoalign.DefaultParams())
-				for i, p := range res.Pieces {
-					landed, fellBack := p.LandingAnchor(playhead)
-					if fellBack != nil {
-						fmt.Printf("suggest note: anchored on the middle match: %v\n", fellBack)
-					}
-					res.Pieces[i] = asAccepted(landed, src)
-				}
-				fmt.Printf("suggest pictures=%d/%d suggestions=%d reason=%q elapsed_ms=%.0f\n", len(sides[0].Samples), len(sides[1].Samples), len(res.Pieces), res.Reason, time.Since(t).Seconds()*1000)
-				foundCh <- suggestion{res.Pieces, res.Reason, err}
-			}()
-		}
-		notices.post(time.Now(), notice)
-	}
-	// showPair shows one picture of each side, paused, whatever the relation says.
-	showPair := func(at [2]float64) error {
-		controlling = true
-		defer func() { controlling = false }()
-		for i := range cs {
-			c := &cs[i]
-			if math.Abs(c.framePTS()-at[i]) < 1e-3 {
-				continue // A seek to the picture shown may report no new picture.
-			}
-			c.p.unpaced = 1
-			defer func() { c.p.unpaced = 0 }()
-			if e := c.cmd("seek-picture", strconv.FormatFloat(at[i], 'f', 9, 64), "absolute+exact"); e != nil {
-				return e
-			}
-		}
-		if e := settle(); e != nil {
-			return e
-		}
-		for i := range cs {
-			cs[i].rebase(cs[i].mapping().ObservedStart(cs[i].pts()))
-			if got := cs[i].framePTS(); math.Abs(got-at[i]) > 2e-3 {
-				fmt.Printf("review landing warning: %c target %.6f actual %.6f\n", "AB"[i], at[i], got)
-			}
-		}
-		return nil
-	}
-	reviewing := reviewControls{
-		show: showPair,
-		apply: func(p autoalign.Piece) error {
-			controlling = true
-			defer func() { controlling = false }()
-			a := p.Alignment
-			if e := validateRelation(&a); e != nil {
-				return e
-			}
-			e := commitRelation(syncRelation{mode: alignmentMode(&a), alignment: &a, offsetB: cs[1].offset, fps: [2]float64{a.LocalFPS(0), a.LocalFPS(1)}, unverified: p.Unverified})
-			if e == nil {
-				e = follow()
-			}
-			if e == nil {
-				e = settle()
-			}
-			if e != nil {
-				_ = commitRelation(place.relation)
-				return e
-			}
-			aligning, autoWanted = false, false
-			before := place
-			undo = &before
-			fmt.Printf("suggest accepted: %s, %d matched cuts\n", syncTitle(mode, &a, 0), len(p.Pairs))
-			notices.post(time.Now(), "ACCEPTED - SPACE PLAYS - BACKSPACE UNDOES IT")
-			return nil
-		},
-		leave: func(resume bool) error {
-			controlling = true
-			defer func() { controlling = false }()
-			if e := commitRelation(place.relation); e != nil {
-				return e
-			}
-			aligning = place.aligning
-			if e := showPair(place.at); e != nil {
-				return e
-			}
-			notices.post(time.Now(), "SUGGESTION NOT USED - EVERYTHING IS AS IT WAS")
-			if resume && place.playing {
-				paused = false
-				return pause(false)
-			}
-			return nil
-		},
-	}
-	// undoAccept restores the relation from before the last accepted suggestion. A
-	// stays where it is, unless what was there was a pair stepped by hand.
-	undoAccept := func() error {
+	// undoAuto restores the relation from before the automatic sync. A stays where
+	// it is.
+	undoAuto := func() error {
 		if undo == nil {
-			notices.post(time.Now(), "NOTHING TO GO BACK TO")
 			return nil
 		}
 		controlling = true
@@ -1715,16 +1517,12 @@ func run(o Options, startupOnly bool) error {
 		if e := pause(true); e != nil {
 			return e
 		}
-		if e := commitRelation(undo.relation); e != nil {
+		if e := commitRelation(*undo); e != nil {
 			return e
 		}
-		back := *undo
 		undo, autoWanted = nil, false
 		notices.post(time.Now(), "SYNC UNDONE - IT IS AS IT WAS BEFORE")
-		if aligning = back.aligning; aligning {
-			paused = true
-			return showPair(back.at)
-		}
+		aligning = false
 		if e := follow(); e != nil {
 			return e
 		}
@@ -1732,56 +1530,6 @@ func run(o Options, startupOnly bool) error {
 			return pause(false)
 		}
 		return settle()
-	}
-	// pollSuggest acts on a finished search. A review pauses the pair, so it waits
-	// for a held or tapped step key to finish.
-	pollSuggest := func() {
-		if found == nil {
-			select {
-			case f := <-foundCh:
-				found, searching = &f, false
-			default:
-				return
-			}
-		}
-		if len(found.pieces) == 0 {
-			reason := found.reason
-			if found.err != nil {
-				reason = found.err.Error()
-			}
-			found = nil
-			notices.post(time.Now(), noSuggestionNotice(reason, brightOn))
-			return
-		}
-		down := false
-		onMain(func() { down = C.forward_read().down != 0 })
-		if down || holdSide >= 0 || tapResume {
-			return
-		}
-		pieces := found.pieces
-		found = nil
-		notices = noticeBoard{}
-		enter := func() error {
-			controlling = true
-			defer func() { controlling = false }()
-			place = reviewPlace{playing: !paused}
-			paused = true
-			if e := pause(true); e != nil {
-				return e
-			}
-			place.relation, place.aligning = currentRelation(), aligning
-			place.at = [2]float64{cs[0].framePTS(), cs[1].framePTS()}
-			aligning = true // The pairs shown are not the relation's.
-			return nil
-		}
-		e := enter()
-		if e == nil {
-			e = review.open(pieces, place.at[0], reviewing)
-		}
-		if e != nil {
-			fmt.Printf("control warning: %v\n", e)
-			notices.post(time.Now(), controlNotice(e))
-		}
 	}
 	// applyAuto puts an automatic sync in force. A stays where it is.
 	applyAuto := func(m timeline.TimeMap) error {
@@ -1792,7 +1540,8 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		if undo == nil {
-			undo = &reviewPlace{relation: currentRelation()}
+			before := currentRelation()
+			undo = &before
 		}
 		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset}); e != nil {
 			return e
@@ -1806,7 +1555,7 @@ func run(o Options, startupOnly bool) error {
 		return settle()
 	}
 	// pollAuto acts on the automatic sync's answers. A sync set by hand meanwhile
-	// wins, and a key being held or a review is not interrupted.
+	// wins, and a key being held is not interrupted.
 	pollAuto := func() {
 		select {
 		case f := <-autoCh:
@@ -1818,7 +1567,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		down := false
 		onMain(func() { down = C.forward_read().down != 0 })
-		if down || holdSide >= 0 || pairHold || tapResume || review.active() {
+		if down || holdSide >= 0 || pairHold || tapResume {
 			return
 		}
 		f := *autoNext
@@ -1833,7 +1582,7 @@ func run(o Options, startupOnly bool) error {
 			return
 		case f.err != nil:
 			if mode == syncAuto { // The first answer did not hold up.
-				e = undoAccept()
+				e = undoAuto()
 			}
 			notices.post(time.Now(), notSyncedNotice(f.err))
 		case mode == syncAuto && reflect.DeepEqual(*o.FrameAlignment.Map, f.m):
@@ -1882,7 +1631,6 @@ func run(o Options, startupOnly bool) error {
 			}
 			notices.post(time.Now(), fitNotice("FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC", noticeMax))
 		}
-		pollSuggest()
 		pollAuto()
 		playingFlag.Store(!paused)
 		// The yielding state is read on every poll; each failure kind is reported
@@ -1975,17 +1723,6 @@ func run(o Options, startupOnly bool) error {
 		followerID := cs[1].id - o.IdentityOrigins[1]
 		if refID < 0 || refID >= len(truth[0].Timeline) {
 			invalid++
-			return
-		}
-		// A reference picture outside a scoped alignment's Range has no mapping. Even
-		// when B has a picture for it, the sample is only "no matching frame": never
-		// scored as a match or a mismatch, never in the budget, and it neither starts
-		// nor ends a mismatch episode. Invalid IDs (above) and a reference that did
-		// not land where the control asked (wantRef) are still reported on their own.
-		if outsideRange(truth[0].Timeline[refID].Start) {
-			controlFailed := wantRef >= 0 && cs[0].id != wantRef
-			m, n := outsideCounters(controlFailed)
-			mismatch, missing = mismatch+m, missing+n
 			return
 		}
 		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + mapShift(truth[0].Timeline[refID].Start))
@@ -2097,9 +1834,6 @@ func run(o Options, startupOnly bool) error {
 		maxMismatchDuration = 0
 		fmt.Printf("phase=%s samples=%d invalid_ID=%d identity_mismatch=%d max_clock_offset_ms=%.3f max_interval_gap_ms=%.3f positive_gap_samples=%d last_mismatch_s=%.3f\n", phase, samples, invalid, mismatch, clock*1000, gap*1000, positiveGap, lastMismatch)
 		fmt.Printf("phase=%s no_matching_frame_samples=%d\n", phase, missing)
-		if measureReportHook != nil {
-			measureReportHook(phase, measureCounts{Samples: samples, Invalid: invalid, Mismatch: mismatch, NoMatch: missing, Budget: budget.Samples})
-		}
 		if budget.Samples > 0 {
 			verdict := "n/a_strict_rule"
 			if budgetScoring {
@@ -2229,7 +1963,6 @@ func run(o Options, startupOnly bool) error {
 	warned := false
 	frontPTS := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
 	repairRestart, repairSerial := [2]int{-1, -1}, [2]int{-1, -1}
-	var holdReseek float64 // When the hold was last re-targeted, in loop seconds.
 	service := func() error {
 		if e := pump(); e != nil {
 			return e
@@ -2263,7 +1996,7 @@ func run(o Options, startupOnly bool) error {
 				// the reference's presented time; the candidate pair still has to
 				// overlap in content time.
 				mapped := alignedSources()
-				matched, valid = pairHealth.ObserveIn(scopeRange(), now, mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
+				matched, valid = pairHealth.ObserveIn(mapRange(), now, mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
 				healthTrace.Add(timeline.TraceRow{Now: now, Sample: pairHealth.Last(), Candidate: [2]float64{a, b}, Committed: frontPTS})
 			} else {
 				pairHealth.Reset()
@@ -2290,9 +2023,9 @@ func run(o Options, startupOnly bool) error {
 			} else if followerHeld {
 				// B is released only after its seek to the mapped picture has landed,
 				// and A is looked at again then: the seek is asynchronous, and A has
-				// kept playing meanwhile (ADR 0004 point 6). If A has left the Range
-				// again by then, B is not released into the outside state; it is
-				// sent back to the held picture instead.
+				// kept playing meanwhile (ADR 0004 point 6). If A is somewhere B
+				// has no picture by then, B is not released; it is sent back to the
+				// held picture instead.
 				in := reentryInput{
 					valid:  valid,
 					repair: repair.Active(),
@@ -2319,23 +2052,6 @@ func run(o Options, startupOnly bool) error {
 						if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
 							return e
 						}
-					}
-				}
-				// A held follower with A outside a scoped Range stays on the hold of the
-				// nearest endpoint (ADR 0004 point 6). The re-entry above only moves it
-				// when a service tick saw A inside the Range. A can cross the whole Range
-				// between two ticks (a short Range, a slow or stalled loop, a seek past
-				// it), and then nothing else would move B from the hold of the endpoint
-				// it was parked on. Not while a re-entry or a repair owns the follower,
-				// and only once B's last command has landed and its picture is known.
-				if !valid && !reentry.active && !repair.Active() && timeline.Finite(a) && outsideRange(a) &&
-					!cs[1].commandPending && !cs[1].seeking && !cs[1].completionPending && now-holdReseek >= holdReseekGap {
-					if held, _ := o.FrameAlignment.HoldMatches(sources(), a, cs[1].framePTS()); !held {
-						target, _ := pairTarget(a)
-						if e := cs[1].request("seek", fmt.Sprint(target), "absolute+exact"); e != nil {
-							return e
-						}
-						holdReseek = now
 					}
 				}
 			}
@@ -2376,16 +2092,13 @@ func run(o Options, startupOnly bool) error {
 				}
 			case timeline.RepairRelease:
 				pairHealth.Reset()
-				// A repair that was already running when A left a scoped alignment's
-				// Range ends on its own schedule, but it must not clear the hold: B
-				// stays paused on its held picture until A is back inside.
 				// One owner for the follower's release: the repair gives the reference back
 				// but leaves B paused if it is held for any reason (parked, re-entry
 				// in flight, no mapping now). The re-entry releases it once landed.
 				_, stillValid := pairMatches(cs[0].framePTS(), cs[1].framePTS())
 				if budgetGate() {
 					mapped := alignedSources()
-					_, stillValid = timeline.BudgetMatchesIn(scopeRange(), mapped[0], mapped[1], cs[0].framePTS(), cs[1].framePTS())
+					_, stillValid = timeline.BudgetMatchesIn(mapRange(), mapped[0], mapped[1], cs[0].framePTS(), cs[1].framePTS())
 				}
 				keepHeld := keepHoldAtRepairRelease(followerHeld, reentry.active, stillValid)
 				if keepHeld {
@@ -2424,19 +2137,11 @@ func run(o Options, startupOnly bool) error {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
 			var matched, valid, useFrontB, useFrontA bool
-			outside := outsideRange(a)
 			switch {
-			case outside:
-				// A is outside the alignment's Range: there is no mapping, so no pair
-				// to match. A moves on; B shows only the picture held for the nearest
-				// Range endpoint and keeps what is on screen until that is decoded,
-				// instead of committing whatever picture its decoder is on.
-				held, _ := o.FrameAlignment.HoldMatches(sources(), a, b)
-				useFrontB = !held
 			case !paused && !controlling && !aligning && budgetGate():
 				// useFrontA keeps the reference picture on screen, useFrontB the follower's.
 				mapped := alignedSources()
-				matched, valid, useFrontA, useFrontB = timeline.BudgetGateIn(scopeRange(), mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
+				matched, valid, useFrontA, useFrontB = timeline.BudgetGateIn(mapRange(), mapped[0], mapped[1], [2]float64{a, b}, frontPTS)
 			default:
 				matched, valid = pairMatches(a, b)
 				if !matched {
@@ -2473,16 +2178,12 @@ func run(o Options, startupOnly bool) error {
 			af, am, as, ak := rateOf(0)
 			bf, bm, bs, bk := rateOf(1)
 			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
-			if review.active() {
-				status += " REVIEW"
-			} else if aligning {
+			if aligning {
 				status += " ALIGNING (UNVALIDATED)"
 			} else if pairWaiting {
 				status += " PAIR WAIT"
 			} else if !valid {
-				status += noMatchStatus(outside)
-			} else if unverifiedAt(unverified, frontPTS[0]) {
-				status += " UNVERIFIED STRETCH"
+				status += " NO MATCH"
 			}
 			readout := syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
 			if mode == syncAuto {
@@ -2492,13 +2193,8 @@ func run(o Options, startupOnly bool) error {
 			if tag := timing.verified(); mode != syncTimestamp && mode != syncAuto && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
-			status += statusNote + "\n"
-			if review.active() {
-				status += review.lines(notices.active(time.Now()))
-			} else {
-				status += readout
-			}
-			if !o.Measure && !review.active() {
+			status += statusNote + "\n" + readout
+			if !o.Measure {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
 				// scoring was built on.
@@ -2548,22 +2244,9 @@ func run(o Options, startupOnly bool) error {
 		if key != 0 && key != 46 {
 			tapResume = false
 		}
-		if review.active() {
-			if handled, err := review.key(key, side, reviewing); handled || err != nil {
-				return err
-			}
-		}
 		switch key {
-		case keySuggest:
-			startSuggest()
-		case keyNextCut, keyPrevCut:
-			if o.SuggestAlignment {
-				notices.post(time.Now(), "NO SUGGESTION TO STEP THROUGH - PRESS S FIRST")
-			}
-		case keyGoBack:
-			if o.SuggestAlignment || undo != nil {
-				e = undoAccept()
-			}
+		case keyUndo:
+			e = undoAuto()
 		case 32:
 			paused = !paused
 			e = pause(paused)
@@ -2915,7 +2598,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || o.SuggestAlignment && isReviewKey(key) || paused || cs[1].noMatch {
+		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented
@@ -2947,7 +2630,7 @@ func run(o Options, startupOnly bool) error {
 				s += " | waiting for matching pair"
 			}
 			if cs[1].noMatch {
-				s += noMatchTitle(outsideRange(cs[0].framePTS()))
+				s += " | B: no matching frame"
 			}
 			if !indexInstalled {
 				switch {
@@ -2964,7 +2647,6 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			if health.Warning {
-				stopBrightness("PLAYBACK CANNOT KEEP UP")
 				s += " | playback cannot keep up — comparison not frame-accurate"
 				if !warned {
 					fmt.Println("playback_warning=playback cannot keep up — comparison not frame-accurate")
@@ -3016,10 +2698,6 @@ func run(o Options, startupOnly bool) error {
 				fmt.Printf("stall core=%d frontPTS=%.9f framePTS=%.9f anchorPTS=%.9f serial=%d anchorSerial=%d seeking=%t command=%t completion=%t\n", i, frontPTS[i], cs[i].framePTS(), cs[i].cursor.PTS, cs[i].serial, cs[i].cursor.Serial, cs[i].seeking, cs[i].commandPending, cs[i].completionPending)
 			}
 		}
-	}
-	if !o.NoBrightness {
-		stopBrightness("")
-		printBrightness(renderer.brightReport, &cs)
 	}
 	if o.Profile {
 		var memEnd runtime.MemStats

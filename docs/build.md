@@ -106,25 +106,6 @@ are cut at a word boundary with `...`; the console keeps the full text. Runs wit
 `--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair. The `--aligned-*` flags still start the
 app in an anchored mode and count as rate overrides.
 
-**Suggested alignment** (experimental, off unless started with
-`--suggest-alignment`). Play the pair, then press S. The program compares the times
-of the cuts in the pictures you have played and either opens a review or says in
-the strip why it has no suggestion, usually `WATCH MORE OF BOTH FILES`. The search
-runs in the background, so playback goes on. The review pauses the pair and shows
-one matched cut from both sides. N and P step to the next and previous cut
-(Shift+N and Shift+P: last and first); check that both sides show the same picture.
-Enter accepts, and the pair stays paused on that cut. Backspace goes back to
-the pair, sync and play state from before; after accepting it undoes the
-suggestion, leaving A where it is. If there are several suggestions, the one with
-the most matched cuts comes first and S shows the next. Any other key that changes
-the pictures leaves the review with nothing applied and the pair paused, then does its
-usual work. Matched cuts are only evidence about timing: the comparison by eye is what
-confirms. An accepted suggestion covers only the stretch between its first and
-last matched cut; outside it B shows no match. Expect to need one and a half to
-three minutes of the same material on both sides, more when cuts are rare or the two
-frame rates differ. Some differing-rate pairs are never suggested
-([tuning report](auto-alignment-tuning.md)).
-
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
 H or ? prints the hotkey list to stdout and points to the

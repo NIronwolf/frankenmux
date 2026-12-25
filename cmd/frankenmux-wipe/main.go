@@ -55,8 +55,6 @@ func run() error {
 	flag.IntVar(&o.IdentityOrigins[0], "identity-a", 0, "measurement: first encoded source frame ID in A")
 	flag.IntVar(&o.IdentityOrigins[1], "identity-b", 0, "measurement: first encoded source frame ID in B")
 	flag.BoolVar(&o.NoFullScan, "no-full-scan", false, "do not run the background full packet scan: rates stay as measured by the quick sampled check, and exact stepping, the measurement oracle and dropped-picture positions are unavailable")
-	flag.BoolVar(&o.NoBrightness, "no-brightness", false, "do not measure the brightness of the pictures being played (used for alignment suggestions); it also stops by itself when playback drops pictures or the GPU is too slow")
-	flag.BoolVar(&o.SuggestAlignment, "suggest-alignment", false, "let the S key suggest an alignment from the cuts seen so far, to review and accept or dismiss (experimental)")
 	flag.BoolVar(&noAutoSync, "no-auto-sync", false, "do not find out how the two files line up when they are opened; the arrow and step keys then move A alone")
 	flag.Float64Var(&o.IndexDelay, "index-delay", 0, "diagnostic: delay packet-index installation in seconds")
 	flag.Var(timeline.RateFlag(&alignment.Cadences[0]), "aligned-fps-a", "explicit A cadence: same unedited ordered pictures; requires B cadence and both anchors; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")

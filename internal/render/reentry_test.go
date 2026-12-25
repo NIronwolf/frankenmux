@@ -1,81 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package render
 
-import (
-	"strings"
-	"testing"
-
-	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
-)
-
-// An outside-Range measured sample is "no matching frame" and nothing else, and a
-// reference that missed its control stays the control failure it always was
-// (ADR 0004 point 5).
-func TestOutsideCounters(t *testing.T) {
-	if m, n := outsideCounters(false); m != 0 || n != 1 {
-		t.Fatalf("an outside sample must feed the one no-match counter only: mismatch %d no-match %d", m, n)
-	}
-	if m, n := outsideCounters(true); m != 1 || n != 0 {
-		t.Fatalf("a control failure is reported on its own and is not a no-match sample: mismatch %d no-match %d", m, n)
-	}
-}
-
-func TestNoMatchWordsDistinguishTheCauses(t *testing.T) {
-	if got := noMatchStatus(false); got != " NO MATCH" {
-		t.Fatalf("missing coverage keeps its text: %q", got)
-	}
-	if got := noMatchStatus(true); got != " NO MATCH OUTSIDE ALIGNED RANGE" {
-		t.Fatalf("outside the range adds its reason: %q", got)
-	}
-	if got := noMatchTitle(false); got != " | B: no matching frame" {
-		t.Fatalf("title text for missing coverage changed: %q", got)
-	}
-	if got := noMatchTitle(true); !strings.HasPrefix(got, " | B: no matching frame") || !strings.Contains(got, "outside aligned range") {
-		t.Fatalf("title for outside the range: %q", got)
-	}
-	for _, text := range []string{noMatchStatus(true), noMatchStatus(false), rangeText(timeline.Range{4.004, 8.008}), rangeText(timeline.Range{})} {
-		for _, r := range strings.ToUpper(text) {
-			if !strings.ContainsRune(stripGlyphs, r) {
-				t.Errorf("%q: %q has no glyph in the status strip", text, r)
-			}
-		}
-	}
-}
-
-// A scoped alignment shows its Range in the readouts; every unscoped readout is
-// unchanged. A timestamp offset is the timestamp relation, with its offset taken
-// from the anchors.
-func TestScopedReadouts(t *testing.T) {
-	scoped := &timeline.FrameAlignment{FPS: 24, Anchors: [2]float64{5, 5.5}, Range: timeline.Range{4, 8}}
-	got := syncReadout(syncAnchoredSame, scoped, 0, [2]float64{})
-	if got != "SYNC ANCHORED SAME CADENCE 24.000 FPS ANCHORS A 5.000 B 5.500 RANGE A 4.000-8.000" {
-		t.Fatal(got)
-	}
-	if got := syncTitle(syncAnchoredSame, scoped, 0); !strings.Contains(got, "range A 4.000-8.000") {
-		t.Fatal(got)
-	}
-	ts := &timeline.FrameAlignment{Kind: timeline.TimestampOffset, Anchors: [2]float64{5, 6}, Range: timeline.Range{4, 8}}
-	if alignmentMode(ts) != syncTimestamp {
-		t.Fatal("a timestamp offset is the timestamp mode")
-	}
-	if got := syncReadout(syncTimestamp, ts, 0, [2]float64{}); got != "SYNC TIMESTAMP B OFFSET -1.000 RANGE A 4.000-8.000" {
-		t.Fatal(got)
-	}
-	if syncSpeed(ts) != 1 {
-		t.Fatal("a timestamp offset runs B at speed one")
-	}
-	for _, text := range []string{got, syncReadout(syncTimestamp, ts, 0, [2]float64{})} {
-		for _, r := range text {
-			if !strings.ContainsRune(stripGlyphs, r) {
-				t.Errorf("%q has no glyph in the status strip", text)
-			}
-		}
-	}
-}
+import "testing"
 
 // A held follower is released only after its seek has landed, and A is judged
-// again at that moment (ADR 0004 point 6). A short Range, or a stalled decoder,
-// can have A out on the far side by then. in is shorthand for the inputs.
+// again at that moment (ADR 0004 point 6): with a stalled decoder it can be
+// somewhere B has no picture by then. in is shorthand for the inputs.
 func in(valid, repair, busy, frame bool) reentryInput {
 	return reentryInput{valid: valid, repair: repair, busy: busy, frame: frame}
 }
@@ -98,7 +28,7 @@ func TestFollowerReentry(t *testing.T) {
 			t.Fatalf("landed inside: %v", got)
 		}
 	})
-	t.Run("A leaves the range before the seek lands: never released", func(t *testing.T) {
+	t.Run("B has no picture for A by the time the seek lands: never released", func(t *testing.T) {
 		var r followerReentry
 		r.step(1, in(true, false, false, false)) // Seek requested.
 		for i := range 20 {
@@ -209,8 +139,7 @@ func TestReentryWaitsForRepair(t *testing.T) {
 }
 
 // One owner for the release (interleaving 2): a repair's release keeps the follower
-// paused when it is held for any reason, including missing coverage in an unscoped
-// mode, and releases a free follower with the reference.
+// paused when it is held for any reason, including missing coverage, and releases a free follower with the reference.
 func TestRepairReleaseKeepsTheHold(t *testing.T) {
 	for _, c := range []struct {
 		name                 string
@@ -218,11 +147,10 @@ func TestRepairReleaseKeepsTheHold(t *testing.T) {
 		keep                 bool
 	}{
 		{"free follower, pair mapped", false, false, true, false},
-		{"re-entry in flight, A back in range, seek unconfirmed", true, true, true, true},
-		{"parked on a hold, A back in range, re-entry not started yet", true, false, true, true},
-		{"A outside a scoped range, not parked yet", false, false, false, true},
-		{"missing coverage in an unscoped mode, not parked yet", false, false, false, true},
-		{"missing coverage in an unscoped mode, parked", true, false, false, true},
+		{"re-entry in flight, A covered again, seek unconfirmed", true, true, true, true},
+		{"parked on a hold, A covered again, re-entry not started yet", true, false, true, true},
+		{"missing coverage, not parked yet", false, false, false, true},
+		{"missing coverage, parked", true, false, false, true},
 	} {
 		if got := keepHoldAtRepairRelease(c.held, c.reentry, c.valid); got != c.keep {
 			t.Errorf("%s: keep = %v, want %v", c.name, got, c.keep)

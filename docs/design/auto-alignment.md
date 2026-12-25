@@ -1,5 +1,7 @@
 # Design note: auto-suggested viewing alignment
 
+> **Superseded 2026-12-25:** quick sync (#103) replaced this and #106 removed the code; kept as a record.
+
 - **Status:** Accepted by the owner on 2026-11-20, with the decisions recorded at the
   end of section 14. Implementation starts with spike S1 (section 15).
 - **Issue:** #21 (related: #18 anchors and sync modes, #17 mixed-rate sync)
@@ -16,11 +18,6 @@ Two releases rarely start on the same picture. Hard cuts, flashes and fade edges
 the same content moments in both. We detect those moments on each side, match the two
 sequences, and **suggest** an alignment. The user inspects the matched events and accepts or
 dismisses. Accepting sets the alignment through #18. Nothing is applied automatically.
-
-> **2026-12-25:** opening a pair now syncs it by itself, by a different and much faster
-> method (#103, `internal/quicksync`, [ADR 0004 amendment](../decisions/0004-scoped-alignment-no-matching-frame.md#amendment-2026-12-25-automatic-sync-covers-the-whole-film)).
-> This note describes the older watch-and-measure suggestions (`--suggest-alignment`),
-> which still work as written here.
 
 In scope: viewing alignment only. Out of scope: normalising or compensating the displayed
 picture, audio-based sync, applying any offset to a combined output, track retiming,

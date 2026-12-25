@@ -1,5 +1,7 @@
 # Auto-alignment tuning report
 
+> **Superseded 2026-12-25:** quick sync (#103) replaced this and #106 removed the code; kept as a record.
+
 Issue #86, for the owner review required by decision 4 of the
 [design note](design/auto-alignment.md). No gate value changes here.
 
@@ -17,7 +19,7 @@ Issue #86, for the owner review required by decision 4 of the
 ## What was run
 
 `internal/autoalign/e2e_test.go` renders the fixtures at 160x90, decodes them with ffmpeg
-([extractor](../internal/autoalign/extractor_test.go): full-range gray, frame-code band
+(extractor, `extractor_test.go`: full-range gray, frame-code band
 cropped, 16x9 block means, packet times), runs the core with default values and judges each
 proposal by the burned-in frame IDs. "Error" is the largest distance, in pictures of the
 slower rate, between the content of an A picture and of the B picture shown for it, over the

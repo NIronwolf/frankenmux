@@ -120,7 +120,7 @@ func (h *PairHealth) Observe(now float64, ref, follower Source, candidate, commi
 	return h.ObserveIn(Range{}, now, ref, follower, candidate, committed)
 }
 
-// ObserveIn is Observe for an alignment scoped to r (ADR 0004). A candidate
+// ObserveIn is Observe for a mapping that holds only inside r (one segment). A candidate
 // reference picture outside r has no mapping: valid is false and the state is
 // reset, exactly as for missing coverage, so it is never unhealthy and never
 // starts or extends a repair. The zero Range is the whole file.
@@ -261,7 +261,7 @@ func BudgetGate(ref, follower Source, candidate, front [2]float64) (matched, val
 	return BudgetGateIn(Range{}, ref, follower, candidate, front)
 }
 
-// BudgetGateIn is BudgetGate for an alignment scoped to r (ADR 0004): a candidate
+// BudgetGateIn is BudgetGate for a mapping that holds only inside r (one segment): a candidate
 // reference picture outside r is valid = false and commits nothing through this
 // gate, whatever the front pair is; the caller holds the follower instead. The
 // zero Range is the whole file.

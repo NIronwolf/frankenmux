@@ -6,8 +6,8 @@ package render
 // parking the render owner in mpv's target-time wait. It is decided per core:
 //
 //   - A core that plays has its pictures paced by its clock, so it defers. That
-//     includes A playing while B is held on a picture (no matching frame, or outside
-//     an alignment's Range), and the side a forward hold plays. Deferring neither
+//     includes A playing while B is held on a picture (no matching
+//     frame), and the side a forward hold plays. Deferring neither
 //     core in those states parked the owner for a whole picture interval per
 //     picture, and every control waited behind it (#82).
 //   - A core that is paused never defers: a picture still queued then must render

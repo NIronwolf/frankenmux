@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,35 +58,6 @@ type Shot struct {
 	// TrimB removes this many seconds from the end of the shot in variant B.
 	Only  int
 	TrimB float64
-	// Frames, when nonzero, is the exact shot length in pictures at the list
-	// rate and replaces Seconds. It allows shots of one or two pictures.
-	Frames int
-	// Split, when 1 or 2, replaces the look with two grey halves (dark|light,
-	// or light|dark). The two have the same mean luma and opposite layout.
-	Split int
-	// Edge draws a white box touching the left edge, which a crop removes.
-	Edge bool
-	// Pulses are whole-picture luma offsets for chosen pictures.
-	Pulses []Pulse
-	// Strobe flashes single white pictures at a fixed rate for part of the shot.
-	Strobe Strobe
-}
-
-// Pulse offsets the whole picture's luma, starting At seconds into the shot:
-// Levels[k] is added to picture k of the pulse, in 8-bit display code values
-// (negative darkens). The offset saturates at black and white.
-type Pulse struct {
-	At     float64
-	Levels []int
-	// Blend marks a pulse that makes a cut's first picture a blend rather than
-	// a flash or dropout. It is not listed in ShotTruth.Flashes.
-	Blend bool
-}
-
-// Strobe turns one picture white Hz times a second, from From seconds into the
-// shot for Seconds. The zero value does nothing.
-type Strobe struct {
-	From, Seconds, Hz float64
 }
 
 // ShotList is a timeline of shots rendered at one size and rate.
@@ -95,8 +65,6 @@ type ShotList struct {
 	Width, Height, FPSNum, FPSDen int
 	Audio                         bool
 	Shots                         []Shot
-	// Grade changes the look of every picture, never the frame code band.
-	Grade Grade
 }
 
 // ShotTruth is the ground truth for one rendered variant, in output picture
@@ -107,11 +75,6 @@ type ShotTruth struct {
 	Gradual  [][2]int `json:"gradual"`
 	Flashes  []int    `json:"flashes"`
 	Pans     [][2]int `json:"pans"`
-	// Pulses lists the first picture and length of every flash or dropout made
-	// by Shot.Pulses; their first pictures are in Flashes too. Flicker holds
-	// half-open strobing ranges, whose pictures are in neither list.
-	Pulses  [][2]int `json:"pulses"`
-	Flicker [][2]int `json:"flicker"`
 	// Spans lists runs of consecutive burned-in frame IDs as {first ID,
 	// pictures}; output picture numbers follow the runs in order.
 	Spans [][2]int `json:"spans"`
@@ -223,8 +186,6 @@ type segment struct {
 type plannedShot struct {
 	start, frames, keep, in int // master start, master length, kept length, transition pictures
 	flash                   int // picture within the shot, or -1
-	pulses                  []int
-	strobe                  [3]int // first picture, end, period; zero when none
 }
 
 func (l ShotList) frame(seconds float64) int {
@@ -246,11 +207,7 @@ func (l ShotList) plan(v Variant) ([]plannedShot, error) {
 	t := 0.0
 	for i, s := range l.Shots {
 		start := l.frame(t)
-		if s.Frames > 0 {
-			t += float64(s.Frames*l.FPSDen) / float64(l.FPSNum)
-		} else {
-			t += s.Seconds
-		}
+		t += s.Seconds
 		p[i] = plannedShot{start: start, frames: l.frame(t) - start, flash: -1}
 		p[i].keep = p[i].frames
 		if v == VariantB {
@@ -269,25 +226,7 @@ func (l ShotList) plan(v Variant) ([]plannedShot, error) {
 				return nil, fmt.Errorf("shot %d: flash too close to an edge", i)
 			}
 		}
-		for _, q := range s.Pulses {
-			at := l.frame(q.At)
-			if at < p[i].in || len(q.Levels) == 0 || at+len(q.Levels) > p[i].keep {
-				return nil, fmt.Errorf("shot %d: pulse outside the shot", i)
-			}
-			p[i].pulses = append(p[i].pulses, at)
-		}
-		if s.Strobe != (Strobe{}) {
-			from, end := l.frame(s.Strobe.From), l.frame(s.Strobe.From+s.Strobe.Seconds)
-			if s.Strobe.Hz <= 0 {
-				return nil, fmt.Errorf("shot %d: strobe needs a rate", i)
-			}
-			period := int(math.Round(float64(l.FPSNum) / float64(l.FPSDen) / s.Strobe.Hz))
-			if period < 2 || from < p[i].in+1 || end <= from || end+1 > p[i].keep {
-				return nil, fmt.Errorf("shot %d: invalid strobe", i)
-			}
-			p[i].strobe = [3]int{from, end, period}
-		}
-		if s.Look < 0 || s.Look >= len(palette) || s.Split < 0 || s.Split > 2 || p[i].keep < 1 || (p[i].keep < 3 && s.Frames == 0) || (s.Near && i == 0) {
+		if s.Look < 0 || s.Look >= len(palette) || p[i].keep < 3 || (s.Near && i == 0) {
 			return nil, fmt.Errorf("shot %d: invalid look or length", i)
 		}
 	}
@@ -319,15 +258,6 @@ func (l ShotList) Truth(v Variant) (ShotTruth, error) {
 		if p[i].flash >= 0 {
 			t.Flashes = append(t.Flashes, o+p[i].flash)
 		}
-		for k, at := range p[i].pulses {
-			if q := s.Pulses[k]; !q.Blend {
-				t.Flashes = append(t.Flashes, o+at)
-				t.Pulses = append(t.Pulses, [2]int{o + at, len(q.Levels)})
-			}
-		}
-		if st := p[i].strobe; st[2] > 0 {
-			t.Flicker = append(t.Flicker, [2]int{o + st[0], o + st[1]})
-		}
 		if s.Pan {
 			t.Pans = append(t.Pans, [2]int{o + p[i].in, o + p[i].keep})
 		}
@@ -339,7 +269,6 @@ func (l ShotList) Truth(v Variant) (ShotTruth, error) {
 		o += p[i].keep
 		prev = i
 	}
-	slices.Sort(t.Flashes)
 	t.Pictures = o
 	return t, nil
 }
@@ -358,32 +287,14 @@ func (l ShotList) background(i, w, h int, seconds float64) string {
 func (l ShotList) look(i, w, h int, seconds float64) string {
 	s, c := l.Shots[i], palette[l.Shots[i].Look]
 	grid := max(16, l.Width/c.grid)
-	var g string
-	if s.Split != 0 {
-		halves := [2]string{"0x3c3c3c", "0xb4b4b4"}
-		if s.Split == 2 {
-			halves[0], halves[1] = halves[1], halves[0]
-		}
-		g = fmt.Sprintf("color=c=%s:s=%dx%d:r=%d/%d:d=%.6f,drawbox=x=iw/2:y=0:w=iw/2:h=ih:c=%s:t=fill",
-			halves[0], w, h, l.FPSNum, l.FPSDen, seconds, halves[1])
-	} else {
-		g = l.background(i, w, h, seconds) + fmt.Sprintf(",drawgrid=w=%d:h=%d:t=2:c=white@0.2,drawbox=x=%d:y=%d:w=%d:h=%d:c=%s:t=fill",
-			grid, grid, w*(1+s.Look%4)/6, h*(1+s.Look%3)/5, l.Width/6, l.Height/6, c.box)
-	}
-	if s.Edge {
-		g += fmt.Sprintf(",drawbox=x=0:y=%d:w=%d:h=%d:c=white:t=fill", l.Height*2/5, l.Width/16, l.Height/4)
-	}
-	return g + ",format=yuv420p"
+	return l.background(i, w, h, seconds) + fmt.Sprintf(",drawgrid=w=%d:h=%d:t=2:c=white@0.2,drawbox=x=%d:y=%d:w=%d:h=%d:c=%s:t=fill,format=yuv420p",
+		grid, grid, w*(1+s.Look%4)/6, h*(1+s.Look%3)/5, l.Width/6, l.Height/6, c.box)
 }
 
 // segments renders variant v as small independent graphs, so no command line
 // grows with the shot count.
 func (l ShotList) segments(v Variant, p []plannedShot) []segment {
 	var segs []segment
-	// finish grades a picture and then draws the frame code over the result.
-	finish := func(offset int) string {
-		return l.Grade.filter(l.Width, l.Height) + codeFilter(l.Width, l.Height, offset)
-	}
 	for i, s := range l.Shots {
 		if !l.kept(i, v) {
 			continue
@@ -392,7 +303,7 @@ func (l ShotList) segments(v Variant, p []plannedShot) []segment {
 		case s.In == Dissolve:
 			d := float64(p[i].in*l.FPSDen) / float64(l.FPSNum)
 			segs = append(segs, segment{
-				graph:  fmt.Sprintf("%s[a];%s[b];[a][b]xfade=transition=fade:duration=%.6f:offset=0,%s", l.look(i-1, l.Width, l.Height, d+1), l.look(i, l.Width, l.Height, d+1), d, finish(p[i].start)),
+				graph:  fmt.Sprintf("%s[a];%s[b];[a][b]xfade=transition=fade:duration=%.6f:offset=0,%s", l.look(i-1, l.Width, l.Height, d+1), l.look(i, l.Width, l.Height, d+1), d, codeFilter(l.Width, l.Height, p[i].start)),
 				frames: p[i].in,
 			})
 		case s.In == FadeBlack:
@@ -400,8 +311,8 @@ func (l ShotList) segments(v Variant, p []plannedShot) []segment {
 			// steep enough to look like a cut).
 			out := p[i].in / 2
 			segs = append(segs,
-				segment{graph: fmt.Sprintf("%s,fade=t=out:s=0:n=%d,%s", l.look(i-1, l.Width, l.Height, secs(out)), out, finish(p[i].start)), frames: out},
-				segment{graph: fmt.Sprintf("%s,fade=t=in:s=0:n=%d,%s", l.look(i, l.Width, l.Height, secs(p[i].in-out)), p[i].in-out, finish(p[i].start+out)), frames: p[i].in - out})
+				segment{graph: fmt.Sprintf("%s,fade=t=out:s=0:n=%d,%s", l.look(i-1, l.Width, l.Height, secs(out)), out, codeFilter(l.Width, l.Height, p[i].start)), frames: out},
+				segment{graph: fmt.Sprintf("%s,fade=t=in:s=0:n=%d,%s", l.look(i, l.Width, l.Height, secs(p[i].in-out)), p[i].in-out, codeFilter(l.Width, l.Height, p[i].start+out)), frames: p[i].in - out})
 		}
 		n := p[i].keep - p[i].in
 		secs := float64(n*l.FPSDen)/float64(l.FPSNum) + 1
@@ -420,22 +331,7 @@ func (l ShotList) segments(v Variant, p []plannedShot) []segment {
 		if f := p[i].flash - p[i].in; p[i].flash >= 0 {
 			g += fmt.Sprintf(",drawbox=x=0:y=0:w=iw:h=ih:c=white:t=fill:enable='eq(n,%d)'", f)
 		}
-		if st := p[i].strobe; st[2] > 0 {
-			g += fmt.Sprintf(",drawbox=x=0:y=0:w=iw:h=ih:c=white:t=fill:enable='between(n,%d,%d)*not(mod(n-%d,%d))'", st[0]-p[i].in, st[1]-p[i].in-1, st[0]-p[i].in, st[2])
-		}
-		for k, at := range p[i].pulses {
-			levels := s.Pulses[k].Levels
-			for j := 0; j < len(levels); {
-				end := j + 1
-				for end < len(levels) && levels[end] == levels[j] {
-					end++
-				}
-				// Luma is limited range here: 219 code values span display 0-255.
-				g += fmt.Sprintf(",lutyuv=y='clip(val+(%d),16,235)':enable='between(n,%d,%d)'", int(math.Round(float64(levels[j])*219/255)), at+j-p[i].in, at+end-1-p[i].in)
-				j = end
-			}
-		}
-		g += "," + finish(p[i].start+p[i].in)
+		g += "," + codeFilter(l.Width, l.Height, p[i].start+p[i].in)
 		segs = append(segs, segment{graph: g, frames: n})
 	}
 	return segs
@@ -491,11 +387,7 @@ func GenerateShots(ctx context.Context, l ShotList, v Variant, dir string) (stri
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			args := []string{"-hide_banner", "-loglevel", "error", "-y", "-filter_complex", s.graph + "[v]", "-map", "[v]", "-frames:v", strconv.Itoa(s.frames),
-				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-bf", "0", "-pix_fmt", "yuv420p", "-threads", "1"}
-			if l.Grade.FullRange {
-				args = append(args, "-color_range", "pc")
-			}
-			args = append(args, "-f", "h264", filepath.Join(tmp, fmt.Sprintf("%05d.h264", i)))
+				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-bf", "0", "-pix_fmt", "yuv420p", "-threads", "1", "-f", "h264", filepath.Join(tmp, fmt.Sprintf("%05d.h264", i))}
 			if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
 				errs[i] = fmt.Errorf("shot segment %d: %w: %s", i, e, out)
 			}

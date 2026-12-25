@@ -6,6 +6,7 @@
   decision 7; the contract itself is decision 2, implemented under #67)
 - **Date:** 2026-11-21
 - **Amended:** 2026-12-25, see [Amendment: automatic sync covers the whole film](#amendment-2026-12-25-automatic-sync-covers-the-whole-film)
+  and [Note: scoped alignments removed](#note-2026-12-25-scoped-alignments-removed)
 
 ## Context
 
@@ -161,3 +162,12 @@ also how playback follows a change of offset, so a change costs a short hitch.
 The `TimeMap` is in seconds, not pictures, and is stored per pair of files, so later code
 can place audio, commentary or subtitles of one release on the pictures of the other
 (`render.LoadPairSync`). Preparing pairs ahead of time is not part of this decision.
+
+## Note 2026-12-25: scoped alignments removed
+
+Issue #106, approved by the owner on 2026-12-25, removed suggestions from watched cuts and,
+with them, the only source of scoped alignments. "No matching frame" is back to one cause:
+B has no picture for A's position. Points 1 to 6 no longer apply to a matched Range. What
+stays is the handling of the state: never scored, never repaired, and B holds and re-enters
+only after its seek has landed (point 6). Points 1 to 4 of the amendment above still hold,
+except its mentions of `--suggest-alignment` and accepted suggestions.
