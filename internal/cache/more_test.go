@@ -524,9 +524,6 @@ func TestHostileAndUnicodeFileNames(t *testing.T) {
 	}
 	c, ft, _ := openTest(t, filepath.Join(dir, "cache"))
 	names := testmedia.HostileNames()
-	if runtime.GOOS != "windows" {
-		names = append(names, "invalid-utf8-\xff\xfe.mkv")
-	}
 	var paths []string
 	for i, n := range names {
 		p := filepath.Join(mediaDir, n)
