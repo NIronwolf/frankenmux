@@ -234,8 +234,11 @@ this paused hold, so queued frames cannot consume another playback interval.
 Seeking both cores resets their audio clocks to the
 same origin. Both playback-restart events and new rendered frames are required
 before releasing the clocks. Command replies alone do not establish settlement.
-Each transaction has a 500 ms deadline, two-second backoff, and an unresolved
-episode is capped at one paired transaction (two seeks); 500 ms of matching frames rearms the cap.
+The clocks get 500 ms to stop and the seeks 3 s to land, as exact seeks on a network
+file are often slow. There are two seconds between transactions. After two of them an
+unresolved episode ends, unless the pair is held back on screen: then they go on, so
+that the picture does not stay frozen. 500 ms of matching frames starts
+the count again.
 User pause/seek/step cancels the policy and suppresses callback-driven repairs
 throughout the control operation. Paused controls retain their existing landing
 verification. Repair briefly holds the reference as well as the follower.

@@ -2582,6 +2582,7 @@ func run(o Options, startupOnly bool) error {
 	warned := false
 	frontPTS := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
 	repairRestart, repairSerial := [2]int{-1, -1}, [2]int{-1, -1}
+	pairOff := false // The last presentation held the pair back only because it does not match.
 	service := func() error {
 		if e := pump(); e != nil {
 			return e
@@ -2676,6 +2677,7 @@ func run(o Options, startupOnly bool) error {
 			}
 			// A held follower is held on purpose, so the pair is not a mismatch for the
 			// repair to correct: the hold's re-entry owns it until it is released.
+			repair.Hidden = pairOff
 			switch repair.UpdateMatch(now, matched, valid && !followerHeld, busy, settled, false) {
 			case timeline.RepairHold:
 				for i := range cs {
@@ -2785,7 +2787,8 @@ func run(o Options, startupOnly bool) error {
 			busy := controlling || cs[0].completionPending || cs[1].completionPending || cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
 			// Missing coverage must progress with its explicit no-match status. A
 			// covered but mismatched pair stays private while pumps/repair continue.
-			pairWaiting = busy || (!aligning && valid && !matched)
+			pairOff = !busy && !aligning && valid && !matched
+			pairWaiting = busy || pairOff
 			if aligning {
 				useFrontB, useFrontA = false, false
 			}

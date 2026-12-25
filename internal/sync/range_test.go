@@ -150,7 +150,7 @@ func TestRepairIgnoresNoMatch(t *testing.T) {
 		r.UpdateMatch(now, false, true, false, false, false)
 		now += .002
 		r.UpdateMatch(now+.001, false, true, false, false, false) // Seek stage.
-		now += .6
+		now += 3.1
 		r.UpdateMatch(now, false, true, false, false, false) // Deadline releases it.
 		now += 2.1
 	}

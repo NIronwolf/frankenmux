@@ -30,10 +30,13 @@ func TestRepairTimeoutAndNoOscillation(t *testing.T) {
 	if r.Update(.11, 1, .75, 1.0/24, false, false, false) != RepairSeek {
 		t.Fatal("seek")
 	}
-	if r.Update(.57, 1, 1.25, 1.0/24, true, false, false) != RepairRelease {
+	if r.Update(3, 1, 1.25, 1.0/24, true, false, false) != RepairNone {
+		t.Fatal("a slow seek was not waited for")
+	}
+	if r.Update(3.12, 1, 1.25, 1.0/24, true, false, false) != RepairRelease {
 		t.Fatal("deadline")
 	}
-	for i := 58; i < 257; i++ {
+	for i := 313; i < 512; i++ {
 		// Alternating lag and lead cannot cause repeated seeks in cooldown.
 		if r.Update(float64(i)/100, 1, 1+float64(1-2*(i%2))*.25, 1.0/24, false, false, false) != RepairNone {
 			t.Fatal("oscillation")
@@ -78,6 +81,20 @@ func TestRepairCapsUnresolvedEpisode(t *testing.T) {
 	r.Update(12, 1, .75, 1.0/24, false, false, false)
 	if r.Update(12.06, 1, .75, 1.0/24, false, false, false) != RepairHold {
 		t.Fatal("new episode not enabled after stable match")
+	}
+}
+
+// A pair that is held back would stay frozen: it is tried again for as long as it takes.
+func TestRepairGoesOnWhileHidden(t *testing.T) {
+	r := Repair{Hidden: true}
+	seeks := 0
+	for i := 0; i < 3000; i++ {
+		if r.Update(float64(i)/100, 1, .75, 1.0/24, false, true, false) == RepairSeek {
+			seeks++
+		}
+	}
+	if seeks < 12 || seeks > 15 {
+		t.Fatalf("%d seeks in 30 seconds", seeks)
 	}
 }
 
