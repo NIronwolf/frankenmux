@@ -138,6 +138,7 @@ type Options struct {
 	Profile, FullscreenStress, StartPaused          bool
 	VSync                                           string // "auto" (default), "on", "off" or "adaptive": window swap interval.
 	VSyncSource                                     string // Where VSync came from, for the startup line: "default" (empty), "setting" or "flag".
+	NoBrightness                                    bool   // Do not measure picture brightness during playback (brightness.go).
 	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }

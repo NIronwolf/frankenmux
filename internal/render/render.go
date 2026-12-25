@@ -74,7 +74,10 @@ type core struct {
 	alignedFPS                          float64
 	speed                               float64
 	speedKnown                          bool
-	playing                             bool // last pause request was "no" (or a forward hold)
+	bright                              brightLog
+	brightRaw                           []brightRaw // From the last snapshot, not yet filed.
+	brightStop                          string      // Why the render owner wants measuring to stop.
+	playing                             bool        // last pause request was "no" (or a forward hold)
 }
 
 func result(e C.int) error {
@@ -112,6 +115,7 @@ func (c *core) get(k string) string {
 func (c *core) drops() int { return c.dropCount }
 func (c *core) rebase(p float64) {
 	c.cursor = timeline.Landing(p, c.serial, c.drops())
+	c.bright.land(c.cursor)
 }
 func (c *core) mapping() timeline.Source {
 	fps := c.fps
@@ -278,6 +282,7 @@ func (c *core) command(async bool, args ...string) error {
 	}
 	if len(args) > 0 && (args[0] == "seek" || args[0] == "frame-step" || args[0] == "frame-back-step") {
 		// Snapshot before command acceptance; restart alone does not prove pixels changed.
+		c.bright.end()
 		c.completionPending = true
 		c.completionNeedsRestart = args[0] != "frame-step"
 		c.completionRestart, c.completionSerial = c.restarts, c.serial
@@ -349,6 +354,7 @@ func (c *core) pump(measure, draw bool) error {
 		}
 		if e.event_id == C.MPV_EVENT_SEEK {
 			c.seeking = true
+			c.bright.end() // Also a seek mpv makes on its own.
 		}
 		if e.event_id == C.MPV_EVENT_PLAYBACK_RESTART {
 			c.seeking = false
@@ -566,6 +572,29 @@ func run(o Options, startupOnly bool) error {
 			return fmt.Errorf("injected %s", ownerFailure)
 		}
 	}
+	// Passive brightness measurement (brightness.go). It never fails the comparison.
+	var brightDrops brightDropRate
+	brightOn := false
+	if !o.NoBrightness {
+		if e := renderer.openBrightness(); e != nil {
+			fmt.Printf("brightness warning: %v\n", e)
+		} else {
+			brightOn = true
+			cs[0].bright.on, cs[1].bright.on = true, true
+		}
+	}
+	stopBrightness := func(reason string) {
+		if !brightOn {
+			return
+		}
+		brightOn = false
+		renderer.closeBrightness()
+		cs[0].bright.on, cs[1].bright.on = false, false
+		if reason != "" {
+			fmt.Printf("brightness stopped for this session: %s\n", reason)
+			notices.post(time.Now(), fitNotice("BRIGHTNESS MEASURING OFF - "+reason, noticeMax))
+		}
+	}
 	for i := range cs {
 		if e := cs[i].cmd("loadfile", o.Paths[i]); e != nil {
 			return e
@@ -673,6 +702,14 @@ func run(o Options, startupOnly bool) error {
 			}
 			if e := cs[i].pump(o.Measure, draw); e != nil {
 				return e
+			}
+			if !brightOn {
+				continue
+			}
+			if n := cs[i].measureBrightness(); cs[i].playing && brightDrops.add(n, time.Now()) {
+				stopBrightness("PLAYBACK DROPPING PICTURES")
+			} else if cs[i].brightStop != "" {
+				stopBrightness(cs[i].brightStop)
 			}
 		}
 		return nil
@@ -2533,6 +2570,7 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			if health.Warning {
+				stopBrightness("PLAYBACK CANNOT KEEP UP")
 				s += " | playback cannot keep up — comparison not frame-accurate"
 				if !warned {
 					fmt.Println("playback_warning=playback cannot keep up — comparison not frame-accurate")
@@ -2584,6 +2622,10 @@ func run(o Options, startupOnly bool) error {
 				fmt.Printf("stall core=%d frontPTS=%.9f framePTS=%.9f anchorPTS=%.9f serial=%d anchorSerial=%d seeking=%t command=%t completion=%t\n", i, frontPTS[i], cs[i].framePTS(), cs[i].cursor.PTS, cs[i].serial, cs[i].cursor.Serial, cs[i].seeking, cs[i].commandPending, cs[i].completionPending)
 			}
 		}
+	}
+	if !o.NoBrightness {
+		stopBrightness("")
+		printBrightness(renderer.brightReport, &cs)
 	}
 	if o.Profile {
 		var memEnd runtime.MemStats

@@ -78,7 +78,8 @@ where Linux's auto is 0; `on` reproduces that.
 
 The other GUI tests keep their own switches and are not part of a tier:
 `FRANKENMUX_GUI_BUDGET=<pair>` (`TestMixedRateBudget`), `FRANKENMUX_GUI_DECODER=1`,
-`FRANKENMUX_GUI_COLOR=1`, `FRANKENMUX_GUI_HOLD=1`, `FRANKENMUX_GUI_LIFECYCLE=1`.
+`FRANKENMUX_GUI_COLOR=1`, `FRANKENMUX_GUI_HOLD=1`, `FRANKENMUX_GUI_BRIGHTNESS=1080|4k`
+(`TestPassiveBrightness`, visible window, about a minute), `FRANKENMUX_GUI_LIFECYCLE=1`.
 
 ### Hidden or visible window, per test
 

@@ -62,6 +62,7 @@ than expected replaces it for 5 seconds.
 | SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
 | ANCHORED ... - SKIPPED (mode): (reason) | M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
 | SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
+| BRIGHTNESS MEASURING OFF - (reason) | The program stopped measuring the brightness of the pictures you play (used for alignment suggestions) for the rest of this session, because playback dropped pictures or could not keep up, or the graphics card was too slow. Playback itself is unaffected and what was measured so far is kept. `--no-brightness` never starts it. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

@@ -62,9 +62,11 @@ type renderOwner struct {
 	err             error
 	measure         bool
 	published       bool
-	readbackPeriod  int    // measurement only; <=1 reads after every draw
-	readbackTick    [2]int // draws since the period was set, per panel
-	withheld        int    // presents withheld: newer serial without a cursor-resolved PTS
+	readbackPeriod  int          // measurement only; <=1 reads after every draw
+	readbackTick    [2]int       // draws since the period was set, per panel
+	brightReport    brightGuard  // The figures, once measuring has ended.
+	bright          *brightOwner // nil: brightness measurement is off
+	withheld        int          // presents withheld: newer serial without a cursor-resolved PTS
 }
 
 func startRenderer(measure bool) *renderOwner {
@@ -90,6 +92,7 @@ func startRenderer(measure bool) *renderOwner {
 				}
 				f()
 			case <-ticker.C:
+				r.bright.poll()
 				for i := range r.panels {
 					if !r.active[i] {
 						continue
@@ -108,6 +111,7 @@ func startRenderer(measure bool) *renderOwner {
 					r.renders[i]++
 					if p.new_frame != 0 {
 						r.serial[i]++
+						r.bright.draw(i, p, r.serial[i])
 					}
 					r.readbackTick[i]++
 					if r.measure && (r.readbackPeriod <= 1 || r.readbackTick[i]%r.readbackPeriod == 0) {
@@ -167,7 +171,15 @@ func (r *renderOwner) open(c *core, w, h int) (err error) {
 }
 func (r *renderOwner) snapshot(c *core) error {
 	var err error
-	r.call(func() { r.refresh(c); err = r.err })
+	r.call(func() {
+		r.refresh(c)
+		if b := r.bright; b != nil {
+			c.brightRaw = append(c.brightRaw, b.queue[c.coreIndex]...)
+			b.queue[c.coreIndex] = b.queue[c.coreIndex][:0]
+			c.brightStop = b.guard.reason
+		}
+		err = r.err
+	})
 	return err
 }
 
@@ -188,6 +200,7 @@ func (r *renderOwner) refresh(c *core) {
 	c.id = r.ids[i]
 }
 func (r *renderOwner) close() {
+	r.closeBrightness()
 	// Both render contexts are gone before either client is terminated.
 	r.call(func() {
 		r.published = false // A later ticker must never composite deleted panel textures.
