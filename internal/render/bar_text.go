@@ -10,6 +10,10 @@ const barBuilt = false
 
 func showBar(barState) {}
 
+func showPosition(at, long float64) {}
+
+func pointerActive() bool { return false }
+
 // Nor is there a panel: the keys choose the releases, and a line over the picture says
 // which one it is.
 func showPanel(panelState) {}

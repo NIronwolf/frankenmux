@@ -165,7 +165,7 @@ func TestSoundPanel(t *testing.T) {
 	press(32, 0)
 	press(keyFlip, 0)
 	until("T", hears(2))
-	click("Last two [T]", 0)
+	click("T", 0)
 	until("its button", hears(0))
 	press(keyPrevRelease, 0)
 	until("Up goes round to the last, which is in sight", func() bool { return now() == 10 && place("track 10").y1 <= float64(h0) })
@@ -187,11 +187,11 @@ func TestSoundPanel(t *testing.T) {
 	until("Shift+H", nudged("90 ms later"))
 	press(keyLater, 4)
 	until("Alt+H", nudged("91 ms later"))
-	click("Earlier [F]", 0)
+	click("F", 0)
 	until("its button", nudged("81 ms later"))
-	click("Later [H]", 1)
+	click("H", 1)
 	until("Shift and the button", nudged("181 ms later"))
-	click("Earlier [F]", 4)
+	click("F", 4)
 	until("Alt and the button", nudged("180 ms later"))
 	until("the strip says where the sound is", func() bool { return strings.Contains(status.last(), "SOUND 11 OF 11 FROM RELEASE 3 - DELAY") })
 	press(keyUndo, 0)
@@ -224,7 +224,7 @@ func TestSoundPanel(t *testing.T) {
 
 	press(keyMute, 0)
 	until("M", func() bool { return panel().muted })
-	click("Is off [M]", 0)
+	click("M", 0)
 	until("its button", func() bool { return !panel().muted })
 	press(keyQuieter, 0)
 	press(keyQuieter, 0)
@@ -233,10 +233,6 @@ func TestSoundPanel(t *testing.T) {
 	same("the sound panel")
 
 	groups := buttonGroups()
-	press(keyHelp, 1)
-	until("the keys over the picture", func() bool { return buttonGroups() == groups+1 })
-	click("Close [?]", 0)
-	until("closed", func() bool { return buttonGroups() == groups })
 	for _, key := range []int{keyEarlier, keyLater} { // Not full screen, not the keys.
 		press(key, 0)
 		if _, _, _, full := windowState(); full || buttonGroups() != groups {
@@ -245,15 +241,12 @@ func TestSoundPanel(t *testing.T) {
 	}
 	press(keyFullscreen, 0)
 	until("F11", func() bool { _, _, _, full := windowState(); return full && buttonGroups() == 0 })
-	press(keyHelp, 0)
-	until("the keys in full screen", func() bool { return buttonGroups() == 1 })
-	press(keyHelp, 0)
 	press(keyFullscreen, 0)
 	until("the window again", func() bool { _, _, _, full := windowState(); return !full && buttonGroups() == groups })
 	rest()
 	same("full screen and back")
 
-	click("Picture [Tab]", 0)
+	click("Picture", 0)
 	until("the picture panel by mouse", func() bool { return !panel().sound })
 	if s := panel().sides; s != [2]int{0, 1} {
 		t.Fatalf("back with the sides %v", s)
@@ -269,7 +262,7 @@ func TestSoundPanel(t *testing.T) {
 	press(keyKeep, 1)
 	until("Shift+G picks the left one", func() bool { return panel().picked == 0 })
 	press(keyKeep, 0)
-	click("Sound [Tab]", 0)
+	click("Sound", 0)
 	until("the picked picture in the sound panel", func() bool { p := panel(); return p.sound && p.sides[0] == 2 && now() == 0 })
 	until("with the chosen track of the other one", func() bool {
 		return row(0).note == "" && strings.Contains(status.last(), "SOUND 1 OF 11 FROM RELEASE 1 - DELAY")

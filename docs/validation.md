@@ -45,17 +45,24 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestTransport' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestTransport' -v -count=1
 ```
 
-`TestReleasePanel` and `TestSoundPanel` move the pointer in a visible window, so a real mouse over it makes them
+`TestReleasePanel`, `TestSoundPanel` and `TestTransportRow` move the pointer in a visible window, so a real mouse over it makes them
 fail. No test plays anything on the sound output: they run with `ao=null` or `ao=pcm`. On GNOME the tests can run on a display of their own, which also keeps windows away
 from the person at the machine:
 
 ```sh
 dbus-run-session -- mutter --headless --wayland --no-x11 --virtual-monitor 2560x1440 --wayland-display fmtest &
 WAYLAND_DISPLAY=fmtest DISPLAY= FRANKENMUX_GUI_SYNC=smoke go test ...
+```
+
+For display scaling, set it on that display with `gdctl` from the same D-Bus session. The scale
+must divide the size into whole units: 2800x1750 for 1.75.
+
+```sh
+gdctl set --logical-monitor --primary --scale 1.75 --monitor Meta-0
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
@@ -90,10 +97,12 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   samples on, after selecting, jumps, nudges and a change of offset, in both panels. Every sample of
   its tracks says which one it is. The output goes to files, which mpv fills faster than real time, so
   this checks the place of each start and not how long the sound is off. `TestSoundPanel` (visible, about 15 seconds,
-  only with the `imgui` tag): the sound panel by keys and mouse, and the list of keys.
+  only with the `imgui` tag): the sound panel by keys and mouse. `TestTransportRow` (visible, about 20 seconds,
+  only with the `imgui` tag): the row under the film. Each button by mouse, the position bar by click
+  and drag, the shortcuts by tap and by hold, and the row in full screen.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the three
-  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests and the two `TestSound...` tests. The two unanchored diagnostics
+  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests and `TestTransportRow`. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -133,7 +142,7 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestTransportRow` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
 | `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync` | hidden | composed picture identities after the sync, jumps, keys and through playback |

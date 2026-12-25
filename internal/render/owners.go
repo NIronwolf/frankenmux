@@ -424,6 +424,9 @@ func windowState() (w, h int, percent float64, full bool) {
 // panelBeside is the width of the panel in the window as it is.
 func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); return }
 
+// rowPixels is the height kept free for the row of controls under the film.
+func rowPixels() (h int) { onMain(func() { h = int(C.row_pixels()) }); return }
+
 func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(a), C.int(m)) }) }
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }
 func takeKey() (int, int)   { return decodeInput(int(mainInt(func() C.int { return C.input() }))) }

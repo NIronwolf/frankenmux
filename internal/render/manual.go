@@ -161,38 +161,49 @@ func movedText(seconds, fps float64) string {
 
 // barState is what the buttons in the window need to know.
 type barState struct {
+	row     bool // The row under the film is there.
+	full    bool // In full screen, over the lower edge of the film.
+	playing bool
+	muted   bool
+	locked  bool // A sync of the whole film is in force.
+
 	manual bool       // The mode is on: its buttons are over the picture.
-	offer  bool       // It is off, and the button that turns it on is shown below the picture.
 	moved  string     // movedText, while the mode is on.
 	rates  [2]float64 // The two picture rates when they differ, so that there is a pace to choose.
 	pace   pace
 
-	help  bool // The list of keys is over the picture, those of the panel in use first.
+	help  bool // Every button shows its shortcut.
 	sound bool // The sound panel is the one in use.
 }
 
-// barButton is a button and the key it stands for.
+// barButton is a button and the key it stands for. Its face is a sign, a word or both,
+// and turns into the shortcut in place.
 type barButton struct {
-	label string
-	key   int
-	on    bool // Marked as the choice in force.
-	below bool // On a row of its own, for want of room.
+	label    string
+	glyph    glyph
+	shortcut string // "" for a button that no key stands for now.
+	key      int    // 0 does nothing.
+	on       bool   // Marked as the choice in force.
+	off      bool   // Its key does nothing at the moment.
+	below    bool   // On a row of its own, for want of room.
+	room     string // Another face it can have: there is always room for it.
+	name     string // For the GUI tests, where the shortcut does not name it.
 }
 
 var (
-	barOffer = barButton{label: "Manual sync [Y]", key: keyManualSync}
 	barSides = [2][2]barButton{
-		{{label: "Back [A]", key: keyLeftBack}, {label: "Forward [D]", key: keyLeftForward}},
-		{{label: "Back [J]", key: keyRightBack}, {label: "Forward [L]", key: keyRightForward}},
+		{{glyph: glyphStepBack, shortcut: "A", key: keyLeftBack}, {glyph: glyphStep, shortcut: "D", key: keyLeftForward}},
+		{{glyph: glyphStepBack, shortcut: "J", key: keyRightBack}, {glyph: glyphStep, shortcut: "L", key: keyRightForward}},
 	}
-	barMiddle = [2]barButton{{label: "Lock sync here [Enter]", key: keySetAnchor}, {label: "Cancel [Esc]", key: keyEscape}}
+	barMiddle = [2]barButton{{label: "Lock", glyph: lockGlyph(false), shortcut: "Enter", key: keySetAnchor}, {label: "Cancel", shortcut: "Esc", key: keyEscape}}
 )
 
 // rateButton is the button for the rate of one side's film.
 func rateButton(side int, rates [2]float64) barButton {
 	return barButton{
-		label: fmt.Sprintf("%s fps [%c]", rateName(rates[side]), "SK"[side]),
-		key:   [2]int{keyLeftRate, keyRightRate}[side],
+		label:    rateName(rates[side]) + " fps",
+		shortcut: [2]string{"S", "K"}[side],
+		key:      [2]int{keyLeftRate, keyRightRate}[side],
 	}
 }
 
@@ -216,6 +227,9 @@ func clickedKey() int {
 	case k := <-buttonKeys:
 		return k
 	default:
-		return 0
 	}
+	if barSeek.Load() != nil {
+		return keySeekTo
+	}
+	return 0
 }

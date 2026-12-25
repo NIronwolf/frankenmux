@@ -11,7 +11,7 @@ import (
 )
 
 // What the panel has besides the list of releases (imgui_overlay.go): the names of the
-// two panels at the top, the sound tracks, and the list of keys over the picture.
+// two panels at the top, and the sound tracks.
 
 // placeHook receives where a button or a track of the panel is in the window.
 // Internal GUI regression seam; nil in the executable.
@@ -23,53 +23,34 @@ func placed(name string, from, to imgui.Vec2) {
 	}
 }
 
-// panelButton is a button that asks for event.
-func panelButton(label string, event int, on bool) {
-	if on {
-		pushAmber()
-	}
-	pressed := imgui.Button(label)
-	if on {
-		imgui.PopStyleColorV(3)
-	}
-	placed(label, imgui.ItemRectMin(), imgui.ItemRectMax())
-	if pressed {
-		click(event)
-	}
-}
+// barHide takes the panel away.
+var barHide = barButton{label: "Hide", shortcut: "C", key: keyPanel}
 
-// flow puts the next button beside the last one, or below it where the panel is too
-// narrow for that.
-func flow(label string) {
+// flow puts what is wide units wide beside the last thing, or below it where the panel is
+// too narrow for that.
+func flow(wide float32) {
 	style := imgui.CurrentStyle()
-	wide := imgui.CalcTextSize(label).X + 2*style.FramePadding().X
 	if end := imgui.WindowPos().X + imgui.WindowWidth() - style.WindowPadding().X; imgui.ItemRectMax().X+style.ItemSpacing().X+wide <= end {
 		imgui.SameLine()
 	}
 }
 
-func flowButton(label string, event int, on bool) {
-	flow(label)
-	panelButton(label, event, on)
+func (o *overlay) flowButton(b barButton) {
+	flow(b.space().X)
+	o.button(b, 0)
 }
 
 // panelTabs are the names of the two panels. The one in use is marked.
 func (o *overlay) panelTabs() {
 	for i, name := range []string{"Picture", "Sound"} {
-		event := keyTab
-		if o.panel.sound == (i == 1) {
-			event = 0
-		}
 		if i > 0 {
 			imgui.SameLine()
 		}
-		if event != 0 {
-			panelButton(name+" [Tab]", event, false)
-			continue
+		b := barButton{label: name, name: name, on: o.panel.sound == (i == 1)}
+		if !b.on {
+			b.shortcut, b.key = "Tab", keyTab
 		}
-		pushAmber()
-		imgui.Button(name)
-		imgui.PopStyleColorV(3)
+		o.button(b, 0)
 	}
 }
 
@@ -102,20 +83,17 @@ func (o *overlay) soundList(k float32, low bool) {
 }
 
 func (o *overlay) soundButtons(k float32) {
-	mute := "Off [M]"
-	if o.panel.muted {
-		mute = "Is off [M]"
-	}
-	text(textDim, "Sound")
-	flowButton(mute, keyMute, o.panel.muted)
-	flowButton("-", keyQuieter, false)
-	flowButton("=", keyLouder, false)
+	text(textDim, "Volume")
+	o.flowButton(barButton{label: "-", name: "-", shortcut: "-", key: keyQuieter})
+	o.flowButton(barButton{label: "+", shortcut: "=", key: keyLouder})
 	level := fmt.Sprintf("%d%%", o.panel.volume)
-	flow(level)
+	if o.panel.muted {
+		level += ", off"
+	}
+	flow(imgui.CalcTextSize(level).X)
 	text(textDim, level)
-	panelButton("Last two [T]", keyFlip, false)
-	flowButton("Hide [C]", keyPanel, false)
-	flowButton("Keys [?]", keyHelp, false)
+	o.button(barButton{label: "Last two", shortcut: "T", key: keyFlip}, 0)
+	o.flowButton(barHide)
 	o.nudgeButtons(k)
 }
 
@@ -133,9 +111,9 @@ func (o *overlay) nudgeButtons(k float32) {
 		return plain
 	}
 	text(textDim, "Nudge")
-	flowButton("Earlier [F]", step(keyEarlier, keyEarlierFine), false)
-	flowButton("Later [H]", step(keyLater, keyLaterFine), false)
-	flowButton("None", keyUndo, false)
+	o.flowButton(barButton{label: "Earlier", shortcut: "F", key: step(keyEarlier, keyEarlierFine)})
+	o.flowButton(barButton{label: "Later", shortcut: "H", key: step(keyLater, keyLaterFine)})
+	o.flowButton(barButton{label: "None", shortcut: "Backspace", key: keyUndo})
 }
 
 // track is one sound track: a click on it plays it.
@@ -152,12 +130,16 @@ func (o *overlay) track(i int, k float32) {
 		text(textDim, t.release)
 		imgui.PopTextWrapPos()
 	}
-	keep, first := "Keep", "Default"
+	// The keys act on the track that is heard.
+	keep := barButton{label: "Keep", key: keyMarkTrack + i, on: t.kept, name: fmt.Sprint("Keep ", i)}
+	first := barButton{label: "Default", key: keyDefaultTrack + i, on: t.isFirst, room: "Shift+G", name: fmt.Sprint("Default ", i)}
 	if t.kept {
-		keep = "Kept"
+		keep.label = "Kept"
 	}
-	frame := imgui.CurrentStyle().FramePadding()
-	side := imgui.CalcTextSize(first).X + 2*frame.X
+	if t.now {
+		keep.shortcut, first.shortcut = "G", "Shift+G"
+	}
+	side := first.space().X
 	at, line, gap := imgui.CursorScreenPos(), imgui.FrameHeight(), 3*k
 	inner := wide - 3*pad - side
 	type part struct {
@@ -214,72 +196,12 @@ func (o *overlay) track(i int, k float32) {
 		y += imgui.CalcTextSizeV(p.s, false, inner).Y + gap
 	}
 	imgui.PopTextWrapPos()
-	button := func(label string, y float32, event int, on bool) {
-		imgui.SetCursorScreenPos(imgui.NewVec2(to.X-pad-side, y))
-		if on {
-			pushAmber()
-		}
-		pressed := imgui.ButtonV(label, imgui.NewVec2(side, 0))
-		if on {
-			imgui.PopStyleColorV(3)
-		}
-		placed(fmt.Sprintf("%s %d", label, i), imgui.ItemRectMin(), imgui.ItemRectMax())
-		if pressed {
-			click(event)
-		}
-	}
-	button(keep, at.Y+pad, keyMarkTrack+i, t.kept)
+	imgui.SetCursorScreenPos(imgui.NewVec2(to.X-pad-side, at.Y+pad))
+	o.button(keep, side)
 	if t.kept {
-		button(first, at.Y+pad+line+gap, keyDefaultTrack+i, t.isFirst)
+		imgui.SetCursorScreenPos(imgui.NewVec2(to.X-pad-side, at.Y+pad+line+gap))
+		o.button(first, side)
 	}
 	imgui.SetCursorScreenPos(end)
 	imgui.Dummy(imgui.NewVec2(0, 0))
-}
-
-// buildHelp shows the keys over the picture, which is at x, y. A list that is too long
-// for it scrolls.
-func (o *overlay) buildHelp(x, y, w, h, k float32) {
-	if k <= 0 {
-		k = 1
-	}
-	k = min(k, w/420)
-	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(12*k, 10*k))
-	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(8*k, 4*k))
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(7*k, 3*k))
-	defer imgui.PopStyleVarV(3)
-	imgui.PushStyleColorVec4(imgui.ColWindowBg, panelBack)
-	defer imgui.PopStyleColor()
-	wide := min(w*.96, 760*k)
-	imgui.SetNextWindowPosV(imgui.NewVec2(x+w/2, y+h/2), imgui.CondAlways, imgui.NewVec2(.5, .5))
-	high := h * .94
-	if o.helpHigh > 0 {
-		high = min(high, o.helpHigh)
-	}
-	imgui.SetNextWindowSizeV(imgui.NewVec2(wide, high), imgui.CondAlways)
-	imgui.BeginV("keys", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	defer imgui.End()
-	p, s := imgui.WindowPos(), imgui.WindowSize()
-	placed("keys", p, imgui.NewVec2(p.X+s.X, p.Y+s.Y))
-	o.placed = append(o.placed, barRect{float64(p.X), float64(p.Y), float64(p.X + s.X), float64(p.Y + s.Y)})
-	imgui.BeginChildStrV("list", imgui.NewVec2(0, -imgui.FrameHeight()-8*k), 0, 0)
-	first := 200 * k
-	imgui.PushTextWrapPosV(0)
-	for i, section := range keySections(o.bar.manual, o.bar.sound) {
-		if i > 0 {
-			imgui.Dummy(imgui.NewVec2(0, 6*k))
-		}
-		text(amber, section.title)
-		for _, key := range section.keys {
-			text(textBright, key.keys)
-			imgui.SameLineV(first, 0)
-			text(textDim, key.action)
-		}
-	}
-	imgui.PopTextWrapPos()
-	long := imgui.CursorPosY()
-	imgui.EndChild()
-	o.helpHigh = long + imgui.FrameHeight() + 32*k
-	panelButton("Close [?]", keyHelp, false)
 }

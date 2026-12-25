@@ -25,7 +25,7 @@ func TestManualSteps(t *testing.T) {
 	for side, buttons := range barSides {
 		for i, b := range buttons {
 			if s, back, ok := manualStep(b.key); !ok || s != side || back != (i == 0) {
-				t.Errorf("button %q on side %d steps side %d, back %t", b.label, side, s, back)
+				t.Errorf("button %q on side %d steps side %d, back %t", b.shortcut, side, s, back)
 			}
 		}
 	}
@@ -110,9 +110,9 @@ func TestPace(t *testing.T) {
 	if got := atScale(m, 1.00001); got.Scale != 1 {
 		t.Errorf("a measured speed was replaced: %+v", got)
 	}
-	for side, want := range []string{"23.976 fps [S]", "25 fps [K]"} {
-		if b := rateButton(side, rates); b.label != want {
-			t.Errorf("button %q, want %q", b.label, want)
+	for side, want := range []barButton{{label: "23.976 fps", shortcut: "S", key: keyLeftRate}, {label: "25 fps", shortcut: "K", key: keyRightRate}} {
+		if b := rateButton(side, rates); b != want {
+			t.Errorf("button %+v, want %+v", b, want)
 		}
 	}
 	line := barState{moved: "B 1000 pictures earlier (40.000 s)", rates: rates, pace: paceLeft}.textLine()

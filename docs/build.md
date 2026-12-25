@@ -38,18 +38,33 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
 picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
-status strip and the panel with the releases come on top of that size. A picture that does not fit the usable part of the
+row of controls, the status strip and the panel with the releases come on top of that size. A picture that does not fit the usable part of the
 display gets the largest size that does. After resizing by hand the picture fits the
 window and is never stretched. The strip's last line always starts with the real
 percentage, and a new one shows over the picture for a moment. When A and B have
 different shapes, both lie in one frame with the shape of the larger file, and the
 window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
 
-F11, and only F11, turns full screen on and off. It shows the picture without the strip and the panel, on
+F11, or its button, turns full screen on and off. It shows the picture without the strip and the panel, on
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
 which is manual sync mode or the drag of a release; otherwise it does nothing. Q and the window's close button quit.
+
+**The row of controls.** Under the film: one picture back, play or pause, one picture forward
+(held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
+A button does what its key does, with Shift too. The bar and the time are those of the left film.
+A click on the bar jumps; a drag takes the film along as fast as both players can follow, always
+to the newest place. The padlock on the sync button is closed while a sync of the whole film is in force,
+found automatically or locked by hand, and open otherwise. The button starts manual sync mode (Y), and in
+the mode it locks the pair (Enter); the three buttons at the left do nothing there, like their keys.
+In full screen the row shows over the lower edge of the film when the mouse moves and goes
+two seconds after it stops, unless the pointer is on it.
+
+`?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
+key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the film
+names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Default` are shown only where the
+key acts: on the releases left and right, and on the track that is heard.
 
 On Wayland a program is not told where its window is or how much of the display is free.
 The app asks once at the start, with a maximized window that is never shown, so the size
@@ -98,7 +113,7 @@ every release with its language, title, format, channels and bit rate, as far as
   default until then. The marks last as long as the window is open; no file is written.
 - F and H move the track 10 ms earlier or later, with Shift 100 ms, with Alt 1 ms. Each track has
   its own nudge, and Backspace removes it. It is hardly ever needed.
-- M turns the sound off and on, - and = change the volume, in both panels.
+- M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in both panels.
 
 A track of another release is placed by the sync of the two pictures and nothing else, changes
 of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
@@ -134,14 +149,13 @@ by hand (manual sync, Enter, or moving B) wins over an automatic result that com
 B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
 
-**Manual sync.** For when the automatic sync is wrong. Y, or the "Manual sync" button at
-the right end of the status strip, pauses and turns the mode on. The two pictures are then
+**Manual sync.** For when the automatic sync is wrong. Y, or the "Sync" button in the row under the film, pauses and turns the mode on. The two pictures are then
 stepped separately until they match: A and D take the left picture one back and forward, J
 and L the right one; with Shift they go one second, and held down they repeat. The buttons
 over the picture do the same, Shift included, each pair on its own side. Between them stands how
 far B has moved from the sync there was, for example `B 3 pictures later (0.125 s)`.
 
-- **Lock sync here** (Enter) makes the pair on screen the match for the whole film and stays
+- **Lock** (Enter) makes the pair on screen the match for the whole film and stays
   paused. If the offset changes along the film, the changes stay and all of it moves by the
   same correction. The result is stored, so the pair opens with it next time, and an automatic
   sync never replaces it, not even one still being computed. Backspace afterwards returns to
@@ -151,7 +165,7 @@ far B has moved from the sync there was, for example `B 3 pictures later (0.125 
 - The other player keys do nothing in the mode. F11, the size keys, the sound keys (M, -, =) and the help work, and Q
   quits without locking. D prints the mpv options only outside the mode.
 
-In full screen the mode works too; Y turns it on, and there are buttons only while it is on.
+In full screen the mode works too, and its buttons stay while it is on.
 
 **Two picture rates in manual sync.** When the rates differ, for example 23.976 and 25, each
 side has one more button with the rate of its film, the one in use in yellow:
@@ -215,8 +229,7 @@ are cut at a word boundary with `...`; the console keeps the full text. Runs wit
 
 Drag with the left mouse button to move the vertical split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
-? shows and hides the list of keys over the picture, with those of the panel in use first (a build
-without the `imgui` tag prints it to stdout). The [status glossary](status-glossary.md) explains every term in the status
+A build without the `imgui` tag has no row and no buttons; there ? prints the list of all keys to stdout. The [status glossary](status-glossary.md) explains every term in the status
 strip, title and console warnings.
 The title shows playing/paused, both PTS, HDR and playback-health warnings.
 Status properties arrive through typed mpv observations; the title updates at

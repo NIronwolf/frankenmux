@@ -26,6 +26,8 @@ int main(void) {
   enqueue_key(32, 4); assert(dequeue_key() == 32);
   enqueue_key(70, 4); assert(dequeue_key() == ALT_DIGIT+70);
   enqueue_key(72, 5); assert(dequeue_key() == ((ALT_DIGIT+72) | 0x10000));
+  // The release of the slash key is none of the other codes.
+  enqueue_key(HELP_UP, 0); assert(dequeue_key() == HELP_UP && HELP_UP > ALT_DIGIT + 348);
   enqueue_key(71, 4); assert(dequeue_key() == 71);
   for (int i=0; i<1000; i++) { enqueue_key(46, i%2); assert(dequeue_key() == (46 | ((i%2)<<16))); }
   // Bursts queue all press modifiers before any control is dispatched. Repeat

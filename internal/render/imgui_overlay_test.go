@@ -51,23 +51,25 @@ func buttonGroups() int {
 }
 
 func init() {
-	// The groups are left, right and middle; a point in each button, as parts of its group.
-	places := map[int][3]float64{
-		keyLeftBack: {0, .2, .5}, keyLeftForward: {0, .8, .5},
-		keyRightBack: {1, .2, .5}, keyRightForward: {1, .8, .5},
-		keySetAnchor: {2, .25, .75}, keyEscape: {2, .9, .75},
-		keyLeftRate: {0, .85, .5}, keyRightRate: {1, .85, .5},
+	names := map[int]string{
+		keyLeftBack: "A", keyLeftForward: "D", keyRightBack: "J", keyRightForward: "L",
+		keySetAnchor: "Enter", keyEscape: "Esc", keyLeftRate: "S", keyRightRate: "K",
 	}
 	clickButton = func(r anchorRig, key, mods int) error {
-		g, p := ov.groups.Load(), places[key]
-		if g == nil || len(*g) != 3 {
-			return fmt.Errorf("the buttons are not there: %v", g)
+		var b barRect
+		placeHook = func(name string, at barRect) { // On the render owner; read when it is idle.
+			if name == names[key] {
+				b = at
+			}
 		}
-		b := (*g)[int(p[0])]
-		if (key == keyLeftRate || key == keyRightRate) && (b.y1-b.y0)*4 > b.x1-b.x0 {
-			p[1], p[2] = .2, .75 // In a second row.
+		injectMouse(1, 1, false, 0)
+		currentRenderer.call(forceRedraw)
+		e := r.drive(100 * time.Millisecond)
+		currentRenderer.call(func() { placeHook = nil })
+		if e != nil || b == (barRect{}) {
+			return fmt.Errorf("the button for key %d is not there: %v", key, e)
 		}
-		x, y := b.x0+p[1]*(b.x1-b.x0), b.y0+p[2]*(b.y1-b.y0)
+		x, y := (b.x0+b.x1)/2, (b.y0+b.y1)/2
 		injectMouse(x, y, true, mods)
 		if e := r.drive(100 * time.Millisecond); e != nil {
 			return e

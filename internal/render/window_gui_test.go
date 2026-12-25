@@ -53,7 +53,7 @@ func TestWindowSizes(t *testing.T) {
 		return func() bool {
 			gw, gh, percent, full := windowState()
 			near := func(got int, want float64) bool { return math.Abs(float64(got)-want) <= 2 }
-			return !full && near(gw, w*scale+float64(panelBeside())) && (panelBeside() > 0) == barBuilt && near(gh, h*scale+strip) && math.Abs(percent-100*scale) < .2 &&
+			return !full && near(gw, w*scale+float64(panelBeside())) && (panelBeside() > 0) == barBuilt && near(gh, h*scale+strip+float64(rowPixels())) && math.Abs(percent-100*scale) < .2 &&
 				strings.Contains(status.last(), fmt.Sprintf("\n%.0f%%", 100*scale))
 		}
 	}

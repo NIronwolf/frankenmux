@@ -41,6 +41,8 @@ int strip_pixels(int lines);
 void show_panel(int on);  // window thread: room for the panel beside the picture
 int panel_pixels(void);   // its full width; 0 when it is hidden
 int panel_beside(void);   // its width in the window as it is
+void show_row(void);      // window thread: room for the row of controls under the picture
+int row_pixels(void);     // its height; 0 without it
 void force_redraw(void);  // the next composite draws, whatever it thinks has changed
 void panel_resize(panel *, int, int);
 double process_cpu(void);
@@ -98,4 +100,5 @@ void overlay_state(int frames, int kb, int mouse);
 void overlay_want(int frames);   // render owner: more frames are needed
 void overlay_grab(int pressed);  // startup thread: the overlay has the mouse button
 void overlay_dirty(void);
+void overlay_forward(int action, int mods); // startup thread: the period key by mouse
 #endif

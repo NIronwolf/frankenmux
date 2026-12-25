@@ -5,14 +5,14 @@
 package render
 
 // The buttons in the window, drawn with Dear ImGui in the player's own GL context just
-// before the swap (ADR 0002, item 7): those of manual sync mode, and the panel with the
-// releases beside the picture.
+// before the swap (ADR 0002, item 7): the row under the film, those of manual sync mode,
+// and the panel with the releases beside the picture.
 //
 // The player must not notice the layer. ImGui gets no keys at all, and of the mouse
 // only what happens on a button group or the panel: everything else is the player's, as
 // without it. A drag that begins there is the layer's until the button is released.
 // With nothing to show no ImGui code runs, and a shown button is only drawn again when
-// the picture is, or when the pointer is on it.
+// the picture is, when the pointer is on it, or while its face changes.
 
 /*
 #cgo CFLAGS: -DFRANKENMUX_IMGUI
@@ -29,6 +29,7 @@ import (
 	"os"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	gl3 "github.com/AllenDang/cimgui-go/impl/opengl3"
@@ -40,10 +41,10 @@ const barBuilt = true
 const (
 	barFont      = 18
 	panelFont    = 15
-	barSidesWide = 520  // The two pairs of step buttons next to each other.
-	barRowWide   = 1200 // Those and the middle group.
-	barRates     = 340  // Added to both by the rate buttons in the same row.
-	barLine      = 44   // The height of one more row of buttons.
+	barSidesWide = 300 // The two pairs of step buttons next to each other.
+	barRowWide   = 900 // Those and the middle group.
+	barRates     = 150 // Added to both by the rate buttons in the same row.
+	barLine      = 44  // The height of one more row of buttons.
 )
 
 // barRect is a button group's place in window coordinates.
@@ -67,31 +68,43 @@ type overlay struct {
 	shownTrack int     // The sound track last scrolled to, plus one.
 	shownHigh  float32 // How high its row was then.
 	below      float32 // The height of what is below the list of tracks, in the last frame.
-	helpHigh   float32 // What the whole list of keys needed, in the last frame.
+
+	pos    position
+	fade   float32 // How far the faces have turned into their shortcuts, 0 to 1,
+	fadeAt time.Time
+	stepAt *barRect // The step button in this frame.
 
 	dragging  atomic.Bool // drag, for the playback loop.
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
-	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
-	input   atomic.Bool               // Events came in since the last frame.
-	shifted atomic.Bool               // Shift was down at the last press,
-	alted   atomic.Bool               // or Alt.
+	groups  atomic.Pointer[[]barRect]  // Where the groups are; nil when nothing is shown.
+	input   atomic.Bool                // Events came in since the last frame.
+	shifted atomic.Bool                // Shift was down at the last press,
+	alted   atomic.Bool                // or Alt.
+	forward atomic.Pointer[barRect]    // The step button, which is the period key held down.
+	moved   atomic.Int64               // When the mouse last moved,
+	at      atomic.Pointer[[2]float64] // where it is; nil outside the window,
+	held    atomic.Bool                // and whether it is pressed on a button.
 
 	// Startup thread only.
 	x, y            float64
 	inside, pressed bool
+	stepping        bool
 }
 
-var ov overlay
+var ov = overlay{pos: position{aim: -1}}
 
 func overlayMode() string { return "" }
 
-func (o *overlay) closed() { ov = overlay{} }
+func (o *overlay) closed() { ov = overlay{pos: position{aim: -1}} }
 
 // showBar sets what the next frame shows. It runs on the render owner.
 func showBar(b barState) {
 	if b == ov.bar {
 		return
+	}
+	if b.help != ov.bar.help {
+		ov.fadeAt = time.Now()
 	}
 	ov.bar, ov.settle = b, 4
 	C.overlay_dirty()
@@ -131,13 +144,18 @@ func overlayWants(e overlayEvent) bool {
 	want := false
 	switch e.kind {
 	case C.ov_cursor:
-		o.x, o.y = float64(e.x), float64(e.y)
+		if x, y := float64(e.x), float64(e.y); x != o.x || y != o.y {
+			o.x, o.y = x, y
+			o.moved.Store(time.Now().UnixNano())
+		}
+		o.at.Store(&[2]float64{o.x, o.y})
 		was := o.inside
 		o.inside = o.hit(o.x, o.y)
 		want = o.inside || was || o.pressed
 	case C.ov_leave:
 		want = o.inside
 		o.inside = false
+		o.at.Store(nil)
 	case C.ov_scroll:
 		want = o.inside
 	case C.ov_button:
@@ -149,12 +167,22 @@ func overlayWants(e overlayEvent) bool {
 				o.shifted.Store(e.mods&C.GLFW_MOD_SHIFT != 0)
 				o.alted.Store(e.mods&C.GLFW_MOD_ALT != 0)
 				o.pressed = true
+				o.held.Store(true)
 				C.overlay_grab(1)
+				if f := o.forward.Load(); f != nil && f.has(o.x, o.y) {
+					o.stepping = true
+					C.overlay_forward(C.GLFW_PRESS, e.mods)
+				}
 			}
 		default:
 			want = o.pressed
 			o.pressed = false
+			o.held.Store(false)
 			C.overlay_grab(0)
+			if o.stepping {
+				o.stepping = false
+				C.overlay_forward(C.GLFW_RELEASE, e.mods)
+			}
 		}
 	}
 	if want {
@@ -187,17 +215,22 @@ func (o *overlay) init() {
 }
 
 // frankenmuxOverlayFrame draws the layer. The window is w x h framebuffer pixels, with
-// the picture's upper left corner at px, py, the panel's width on the right and the strip
-// at the bottom.
+// the picture's upper left corner at px, py, the panel's width on the right, the strip
+// at the bottom and the row, which is row pixels high, above it.
 //
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
+func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	o := &ov
 	if panel == 0 {
 		o.drop()
 	}
-	if o.failed || !o.bar.manual && !o.bar.offer && !o.bar.help && panel == 0 {
+	// Full screen needs the layer before there is anything to show: it sees the mouse.
+	if !o.glReady && !o.failed && o.bar.full {
+		o.init()
+	}
+	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
+		o.forward.Store(nil)
 		o.hidden = true
 		C.overlay_want(0)
 		return
@@ -220,44 +253,54 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
 	imgui.NewFrame()
 	// Window units are pixels on Windows and X11, and scaled already on Wayland.
 	unit := io.DisplayFramebufferScale().X
-	o.placed = nil
+	o.placed, o.stepAt = nil, nil
 	x, y, wide, high := float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
 	}
-	if o.bar.manual || o.bar.offer {
-		o.build(x, y, wide, high, io.DisplaySize(), scale/unit)
+	tall := float32(row) / unit
+	if o.fade > 0 {
+		o.buildList(x, y, wide, high, scale/unit, panel > 0)
 	}
-	if o.bar.help {
-		o.buildHelp(x, y, wide, high, scale/unit)
+	if o.bar.manual {
+		bottom := high
+		if o.bar.full {
+			bottom -= tall // Clear of the row, there or not.
+		}
+		o.build(x, y, wide, bottom, scale/unit)
+	}
+	switch {
+	case o.bar.row && o.bar.full:
+		o.buildRow(x, y+high-tall, wide, tall, scale/unit)
+	case o.bar.row:
+		o.buildRow(0, float32(h-strip-row)/unit, float32(w-panel)/unit, tall, scale/unit)
+	default:
+		o.pos.held = false
 	}
 	placed := o.placed
 	o.groups.Store(&placed)
+	o.forward.Store(o.stepAt)
 	imgui.Render()
 	gl3.RenderDrawData(imgui.CurrentDrawData())
 	o.settle = max(0, o.settle-1)
+	if !o.fadeDone() {
+		o.settle = max(o.settle, 1)
+	}
 	C.overlay_want(C.int(min(1, o.settle)))
 }
 
 // build places the button groups. k is the size of things against 100%.
-func (o *overlay) build(x, y, w, h float32, window imgui.Vec2, k float32) {
+func (o *overlay) build(x, y, w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
-	if o.bar.manual {
-		k = min(k, w/barSidesWide) // A small window gets small buttons.
-	}
+	k = min(k, w/barSidesWide) // A small window gets small buttons.
 	imgui.CurrentStyle().SetFontScaleDpi(k)
 	pad := imgui.NewVec2(10*k, 6*k)
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, pad)
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, pad)
 	defer imgui.PopStyleVarV(3)
-	if !o.bar.manual {
-		// In the strip, out of the picture's way, on its last lines, which are short.
-		o.group("offer", window.X, window.Y, 1, 1, barOffer)
-		return
-	}
 	bottom := y + h - 16*k
 	row, rates, below := float32(barRowWide), o.bar.rates[0] > 0, false
 	if rates {
@@ -304,20 +347,7 @@ func (o *overlay) group(name string, x, y, ax, ay float32, buttons ...barButton)
 		if i > 0 && !b.below {
 			imgui.SameLine()
 		}
-		if b.on {
-			pushAmber()
-		}
-		pressed := imgui.Button(b.label)
-		if b.on {
-			imgui.PopStyleColorV(3)
-		}
-		if pressed {
-			event := b.key
-			if _, _, step := manualStep(b.key); step && o.shifted.Load() {
-				event |= 0x10000
-			}
-			click(event)
-		}
+		o.button(b, 0)
 	}
 	p, s := imgui.WindowPos(), imgui.WindowSize()
 	o.placed = append(o.placed, barRect{float64(p.X), float64(p.Y), float64(p.X + s.X), float64(p.Y + s.Y)})
@@ -393,9 +423,8 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		o.row(i, k)
 	}
 	imgui.EndChild()
-	panelButton("Swap [X]", keySwapSides, false)
-	flowButton("Hide [C]", keyPanel, false)
-	flowButton("Keys [?]", keyHelp, false)
+	o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
+	o.flowButton(barHide)
 	o.film(fx, fy, fw, fh, k)
 }
 
@@ -465,21 +494,19 @@ func (o *overlay) row(i int, k float32) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(p.X+4*k, y+imgui.CurrentStyle().FramePadding().Y))
 		text(textDark, word)
 	}
-	label, picked := "Pick", o.panel.picked == i
-	if picked {
-		label = "Picked"
+	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, room: "Shift+G", name: fmt.Sprint("Pick ", i)}
+	if pick.on {
+		pick.label = "Picked"
 	}
-	size := imgui.CalcTextSize(label).X + 2*imgui.CurrentStyle().FramePadding().X
+	switch i {
+	case o.panel.sides[1]:
+		pick.shortcut = "G"
+	case o.panel.sides[0]:
+		pick.shortcut = "Shift+G"
+	}
+	size := pick.space().X
 	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, y))
-	if picked {
-		pushAmber()
-	}
-	if imgui.Button(label) {
-		click(keyMarkRelease + i)
-	}
-	if picked {
-		imgui.PopStyleColorV(3)
-	}
+	o.button(pick, size)
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+line+gap))
 	text(textBright, r.name)

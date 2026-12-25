@@ -84,6 +84,8 @@ var ov overlay
 const barBuilt = false
 
 func showBar(barState)               {}
+func showPosition(at, long float64)  {}
+func pointerActive() bool            { return false }
 func overlayMode() string            { return os.Getenv("FRANKENMUX_IMGUI_MODE") }
 func overlayWants(overlayEvent) bool { return true }
 func (o *overlay) closed() {
@@ -224,7 +226,7 @@ func showPanel(panelState) {}
 func cancelDrag() bool { return false }
 
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip C.int) {
+func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	o := &ov
 	if !o.inited {
 		o.init()

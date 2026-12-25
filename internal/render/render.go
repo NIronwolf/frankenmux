@@ -549,7 +549,7 @@ func run(o Options, startupOnly bool) error {
 	sizeWindow := func(scale float64, center C.int) {
 		var w, h C.int
 		C.window_room(&w, &h)
-		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)), int(C.panel_pixels()))
+		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)+C.row_pixels()), int(C.panel_pixels()))
 		C.size_window(C.int(s[0]), C.int(s[1]), center)
 	}
 	onMain(func() {
@@ -563,6 +563,7 @@ func run(o Options, startupOnly bool) error {
 			C.free(unsafe.Pointer(lines))
 			if panelOn {
 				C.show_panel(1)
+				C.show_row()
 			}
 		}
 		if o.Width == 0 {
@@ -975,7 +976,7 @@ func run(o Options, startupOnly bool) error {
 		renderer.call(func() { showPanel(p) })
 	}
 	listReleases()
-	helpOn := false
+	var help peek
 	dumpOptions := func() {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
@@ -1012,8 +1013,10 @@ func run(o Options, startupOnly bool) error {
 			board.volume = max(0, min(100, board.volume+map[int]int{keyQuieter: -5, keyLouder: 5}[key]))
 			onPicture.post(time.Now(), fmt.Sprintf("VOLUME %d%%", board.volume))
 			listReleases()
+		case keyHelpUp:
+			help.release(time.Now())
 		default:
-			if helpOn = !helpOn; !barBuilt || o.Measure {
+			if help.press(time.Now()); !barBuilt || o.Measure {
 				fmt.Print(helpText(hand.on, solo))
 			}
 		}
@@ -2838,7 +2841,13 @@ func run(o Options, startupOnly bool) error {
 			}
 			status += statusNote + "\n" + readout
 			full := C.window_full() != 0
-			bar := barState{manual: hand.on, offer: !hand.on && !solo && !full && !o.Measure, help: helpOn && !o.Measure, sound: solo}
+			bar := barState{manual: hand.on, sound: solo}
+			if !o.Measure {
+				bar.full, bar.help = full, help.on
+				bar.row = !full || help.on || pointerActive()
+				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
+				bar.locked = mode == syncAuto && !aligning && !hand.on
+			}
 			if hand.on {
 				fps, _ := nativeFPS(1)
 				bar.moved = movedText(movedNow(frontPTS), fps)
@@ -2847,6 +2856,7 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			showBar(bar)
+			showPosition(frontPTS[0], cs[0].duration)
 			if !o.Measure {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
@@ -3314,7 +3324,7 @@ func run(o Options, startupOnly bool) error {
 				return setPace(paceLeft)
 			case key == keyRightRate:
 				return setPace(paceRight)
-			case key >= 48 && key <= 57:
+			case key >= 48 && key <= 57, key == keySeekTo:
 				if aligning {
 					if e := matchShown(); e != nil {
 						return e
@@ -3341,6 +3351,10 @@ func run(o Options, startupOnly bool) error {
 			} else {
 				fmt.Println("control warning: reference duration unavailable")
 				notices.post(time.Now(), "REFERENCE DURATION UNAVAILABLE")
+			}
+		case keySeekTo:
+			if to := barSeek.Swap(nil); to != nil {
+				e = seek(*to)
 			}
 		case 262, 263, 46, 44:
 			resume := key == 46 && (!paused || tapResume)
@@ -3695,7 +3709,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		present()
-		if key == 32 || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || isReleaseKey(key) || key == keyEscape || key == keyTab || paused || cs[1].noMatch {
+		if key == 32 || key == keySeekTo || key == 262 || key == 263 || key == 46 || key == 44 || key == 266 || key == 267 || isSyncKey(key) || isReleaseKey(key) || key == keyEscape || key == keyTab || paused || cs[1].noMatch {
 			health = timeline.PlaybackHealth{}
 			healthStart = time.Now()
 			lastRenders = pairPresented

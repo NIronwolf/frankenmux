@@ -211,22 +211,30 @@ func windowSize(natural [2]int, scale float64, room [2]int, strip, panel int) [2
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key)
+	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
 }
 
 // keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by
-// code alone, so both '/' and '?' show and hide the keys.
+// code alone, so both '/' and '?' show and hide the shortcuts.
 const keyHelp = 47
 
-// isHelpKey reports whether a decoded key code asks for the list of keys.
+// isHelpKey reports whether a decoded key code asks for the shortcuts.
 func isHelpKey(key int) bool { return key == keyHelp }
 
 // glossaryPath is where the help text sends the reader for the meaning of the
 // terms in the status line and window title.
 const glossaryPath = "docs/status-glossary.md"
 
-// hotkey is one line of the list of keys.
-type hotkey struct{ keys, action string }
+// hotkey is one line of the list of keys. edge is its line in the short list in the
+// window, which has the keys without a button: "" for one that has a button. panel marks
+// those whose button is in the panel, and goes with it.
+type hotkey struct {
+	keys, action string
+	edge         string
+	panel        bool
+	manual       bool // It works in manual sync mode too.
+	window       bool // It does nothing in full screen.
+}
 
 // keySection is the keys of one panel or mode.
 type keySection struct {
@@ -234,57 +242,87 @@ type keySection struct {
 	keys  []hotkey
 }
 
-// The one list of keys, which the window shows and helpText prints. Keep it in step with
+// The one list of keys: helpText prints all of it, and the window shows the lines with an
+// edge text. Keep it in step with
 // dispatchControl in render.go and with docs/build.md.
 var (
 	pictureKeys = keySection{"Picture panel", []hotkey{
-		{"Down / Up", "next / previous release on the right (Shift: on the left)"},
-		{"X", "swap left and right"},
-		{"G / Shift+G", "pick the right / left release, or take the mark away"},
-		{"Mouse on the list", "click: to the right (Shift: to the left); or drag onto either half of the film"},
-		{"Mouse on the film", "move the split between left and right"},
-		{"Y", "manual sync: step the two pictures until they match"},
-		{"Shift+Y", "find the automatic sync again"},
-		{"Backspace", "undo the automatic or locked sync"},
-		{"Enter", "take the two pictures shown as matching (while paused)"},
-		{"Shift+Left / Shift+Right", "right film alone back / forward 5 seconds"},
-		{"Shift+, / Shift+.", "right film alone back / forward one picture"},
+		{keys: "Down / Up", action: "next / previous release on the right (Shift: on the left)", edge: "other release (Shift: left)"},
+		{keys: "X", action: "swap left and right", edge: "swap left and right", panel: true},
+		{keys: "G / Shift+G", action: "pick the right / left release, or take the mark away", edge: "pick the right / left", panel: true},
+		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the film"},
+		{keys: "Mouse on the film", action: "move the split between left and right"},
+		{keys: "Y", action: "manual sync: step the two pictures until they match"},
+		{keys: "Shift+Y", action: "find the automatic sync again", edge: "find the sync again"},
+		{keys: "Backspace", action: "undo the automatic or locked sync", edge: "undo the sync"},
+		{keys: "Enter", action: "take the two pictures shown as matching (while paused)", edge: "these two match (paused)"},
+		{keys: "Shift+Left / Shift+Right", action: "right film alone back / forward 5 seconds"},
+		{keys: "Shift+, / Shift+.", action: "right film alone back / forward one picture"},
+		{keys: "Shift", edge: "with , . Left Right: right film"},
 	}}
 	soundKeys = keySection{"Sound panel", []hotkey{
-		{"Down / Up", "hear the next / previous sound track (or click it)"},
-		{"T", "flip between the last two tracks"},
-		{"G", "keep the track, or let it go"},
-		{"Shift+G", "make the track the default"},
-		{"F / H", "nudge the track 10 ms earlier / later (Shift: 100 ms, Alt: 1 ms)"},
-		{"Backspace", "remove the nudge"},
+		{keys: "Down / Up", action: "hear the next / previous sound track (or click it)", edge: "other sound track"},
+		{keys: "T", action: "flip between the last two tracks", edge: "last two tracks", panel: true},
+		{keys: "G", action: "keep the track, or let it go", edge: "keep the track", panel: true},
+		{keys: "Shift+G", action: "make the track the default", edge: "make it the default", panel: true},
+		{keys: "F / H", action: "nudge the track 10 ms earlier / later (Shift: 100 ms, Alt: 1 ms)", edge: "sound 10 ms earlier / later"},
+		{keys: "Backspace", action: "remove the nudge", edge: "remove the nudge", panel: true},
+		{keys: "Shift / Alt", edge: "with F H: 100 / 1 ms instead"},
 	}}
 	manualKeys = keySection{"Manual sync", []hotkey{
-		{"A / D", "left picture back / forward one (Shift: one second)"},
-		{"J / L", "right picture back / forward one (Shift: one second)"},
-		{"S / K", "both at the left / right film's picture rate; again: each at its own speed"},
-		{"0 to 9", "jump, keeping the correction so far"},
-		{"Enter / Escape", "lock the pair shown for the whole film / cancel"},
+		{keys: "A / D", action: "left picture back / forward one (Shift: one second)"},
+		{keys: "J / L", action: "right picture back / forward one (Shift: one second)"},
+		{keys: "S / K", action: "both at the left / right film's picture rate; again: each at its own speed"},
+		{keys: "0 to 9", action: "jump, keeping the correction so far"},
+		{keys: "Enter / Escape", action: "lock the pair shown for the whole film / cancel"},
+		{keys: "Shift", edge: "with A D J L: one second"},
 	}}
 	commonKeys = keySection{"Everywhere", []hotkey{
-		{"Tab", "change between the picture panel and the sound panel"},
-		{"Space", "pause / resume"},
-		{"Left / Right", "back / forward 5 seconds (left film alone with --no-auto-sync)"},
-		{", / .", "back / forward one picture; hold . to play (left film alone with --no-auto-sync)"},
-		{"0", "back to the start"},
-		{"1 to 9", "jump to 10% to 90% of the film"},
-		{"PgUp / PgDn", "previous / next chapter"},
-		{"M", "sound off / on"},
-		{"- / =", "quieter / louder"},
-		{"F11", "full screen on / off (picture only)"},
-		{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200%, or what fits"},
-		{"Alt+4", "window for the largest picture that fits the display"},
-		{"C", "show / hide the panel"},
-		{"D", "print all mpv options to the console (not in manual sync)"},
-		{"?", "show / hide these keys"},
-		{"Escape", "get out of manual sync or of dragging a release"},
-		{"Q", "quit"},
+		{keys: "Tab", action: "change between the picture panel and the sound panel", edge: "picture / sound panel", panel: true},
+		{keys: "Space", action: "pause / resume"},
+		{keys: "Left / Right", action: "back / forward 5 seconds (left film alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
+		{keys: ", / .", action: "back / forward one picture; hold . to play (left film alone with --no-auto-sync)"},
+		{keys: "0", action: "back to the start", edge: "back to the start", manual: true},
+		{keys: "1 to 9", action: "jump to 10% to 90% of the film", edge: "jump to 10% to 90%", manual: true},
+		{keys: "PgUp / PgDn", action: "previous / next chapter", edge: "previous / next chapter"},
+		{keys: "M", action: "sound off / on"},
+		{keys: "- / =", action: "quieter / louder", edge: "quieter / louder", manual: true},
+		{keys: "F11", action: "full screen on / off (picture only)"},
+		{keys: "Alt+1 / Alt+2 / Alt+3", action: "window for a picture at 50% / 100% / 200%, or what fits"},
+		{keys: "Alt+1 to 3", edge: "picture at 50, 100, 200%", manual: true, window: true},
+		{keys: "Alt+4", action: "window for the largest picture that fits the display", edge: "largest that fits", manual: true, window: true},
+		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
+		{keys: "D", action: "print all mpv options to the console (not in manual sync)", edge: "print the mpv options"},
+		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
+		{keys: "Escape", action: "get out of manual sync or of dragging a release"},
+		{keys: "Q", action: "quit", edge: "quit", manual: true},
 	}}
 )
+
+// keysWithoutButton is the short list for the panel and mode in use. The panel's own
+// buttons are missing where it is not shown.
+func keysWithoutButton(b barState, panel bool) []hotkey {
+	first := pictureKeys
+	switch {
+	case b.manual:
+		first = manualKeys
+	case b.sound:
+		first = soundKeys
+	}
+	var out []hotkey
+	for i, s := range []keySection{first, commonKeys} {
+		for _, k := range s.keys {
+			if k.edge == "" || k.panel && panel || i == 1 && b.manual && !k.manual || b.full && k.window {
+				continue
+			}
+			if k.keys == "- / =" && b.sound && panel {
+				continue // Buttons of the sound panel.
+			}
+			out = append(out, k)
+		}
+	}
+	return out
+}
 
 // keySections is the list of keys with those in use first.
 func keySections(manual, sound bool) []keySection {
@@ -304,6 +342,9 @@ func helpText(manual, sound bool) string {
 	for _, s := range keySections(manual, sound) {
 		fmt.Fprintf(&b, "%s\n", s.title)
 		for _, h := range s.keys {
+			if h.action == "" {
+				continue
+			}
 			fmt.Fprintf(&b, "  %-26s %s\n", h.keys, h.action)
 		}
 	}
