@@ -118,6 +118,11 @@ func TestTransportRow(t *testing.T) {
 	down(",", 0)
 	until("the step back button repeats", func() bool { return position() < at-3*picture })
 	up()
+	at = position()
+	time.Sleep(300 * time.Millisecond)
+	if position() != at {
+		t.Error("the film goes on after the step back button")
+	}
 
 	// The bar. The film is longer than what the bar rounds to a pixel by far.
 	r := place("position")

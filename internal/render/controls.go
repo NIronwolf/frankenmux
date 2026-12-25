@@ -256,9 +256,8 @@ var (
 		{keys: "Shift+Y", action: "find the automatic sync again", edge: "find the sync again"},
 		{keys: "Backspace", action: "undo the automatic or locked sync", edge: "undo the sync"},
 		{keys: "Enter", action: "take the two pictures shown as matching (while paused)", edge: "these two match (paused)"},
-		{keys: "Shift+Left / Shift+Right", action: "right film alone back / forward 5 seconds"},
 		{keys: "Shift+, / Shift+.", action: "right film alone back / forward one picture"},
-		{keys: "Shift", edge: "with , . Left Right: right film"},
+		{keys: "Shift", edge: "with , . the right film alone"},
 	}}
 	soundKeys = keySection{"Sound panel", []hotkey{
 		{keys: "Down / Up", action: "hear the next / previous sound track (or click it)", edge: "other sound track"},
@@ -281,7 +280,9 @@ var (
 		{keys: "Tab", action: "change between the picture panel and the sound panel", edge: "picture / sound panel", panel: true},
 		{keys: "Space", action: "pause / resume"},
 		{keys: "Left / Right", action: "back / forward 5 seconds (left film alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
-		{keys: ", / .", action: "back / forward one picture; hold . to play (left film alone with --no-auto-sync)"},
+		{keys: "Shift+Left / Shift+Right", action: "the same by 1 minute"},
+		{keys: "Shift", edge: "with Left Right: 1 minute"},
+		{keys: ", / .", action: "back / forward one picture; held down: , goes on back, . plays (left film alone with --no-auto-sync)"},
 		{keys: "0", action: "back to the start", edge: "back to the start", manual: true},
 		{keys: "1 to 9", action: "jump to 10% to 90% of the film", edge: "jump to 10% to 90%", manual: true},
 		{keys: "PgUp / PgDn", action: "previous / next chapter", edge: "previous / next chapter"},

@@ -1559,12 +1559,6 @@ func run(o Options, startupOnly bool) error {
 		c.rebase(math.Min(last, selection.ObservedStart(c.pts())))
 		return nil
 	}
-	manual := func(side int, back, stepping bool) error {
-		if stepping {
-			return move(side, back, 0)
-		}
-		return move(side, back, 5)
-	}
 	// Chapter keys move the reference to a chapter of A; B follows the current
 	// mapping through the ordinary seek.
 	chapter := func(next bool) error {
@@ -1824,7 +1818,6 @@ func run(o Options, startupOnly bool) error {
 		}
 		hand.at = cs[0].framePTS()
 		hand.from = hand.before.timeMap(cs[0].offset)
-		onMain(func() { C.set_manual_keys(1) })
 		// With no sync yet, start from what the running times point to: both films from
 		// their first picture on. A pair moved by hand before stays.
 		if rates, ok := paceRates(); ok && mode == syncTimestamp && !moved && likelyPace([2]float64{cs[0].duration, cs[1].duration}, rates) != paceOwn {
@@ -1840,7 +1833,6 @@ func run(o Options, startupOnly bool) error {
 	}
 	endManual := func() {
 		hand = manualSync{}
-		onMain(func() { C.set_manual_keys(0) })
 	}
 	// matchAt makes the pair on screen the match for the whole film: the relation in
 	// force at this scale, moved as a whole.
@@ -2767,6 +2759,7 @@ func run(o Options, startupOnly bool) error {
 		return s + " - NOT HEARD"
 	}
 	pairWaiting := false
+	shown := false // The last step's picture is on screen.
 	lastStatus, lastPicture := "", ""
 	lastPercent, percentUntil := 0, time.Time{}
 	present := func() {
@@ -2795,6 +2788,7 @@ func run(o Options, startupOnly bool) error {
 			if aligning {
 				useFrontB, useFrontA = false, false
 			}
+			shown = !pairWaiting
 			if !busy && (aligning || matched || !valid) {
 				if !useFrontA {
 					if cs[0].serial != frontSerial[0] {
@@ -3356,17 +3350,23 @@ func run(o Options, startupOnly bool) error {
 			if to := barSeek.Swap(nil); to != nil {
 				e = seek(*to)
 			}
-		case 262, 263, 46, 44:
+		case 262, 263:
+			seconds := []float64{5, 60}[side] // Shift: a minute.
+			if !o.AutoSync && !solo {
+				e = move(0, key == 263, seconds)
+				break
+			}
+			if key == 263 {
+				seconds = -seconds
+			}
+			e = seek(math.Max(0, cs[0].framePTS()+seconds))
+		case keyForward, keyStepBack:
 			resume := key == 46 && (!paused || tapResume)
 			if o.AutoSync && side == 0 || solo {
 				if aligning {
 					if e = adoptPair(); e != nil {
 						break
 					}
-				}
-				if key == 262 || key == 263 {
-					e = seek(math.Max(0, cs[0].framePTS()+float64(5-10*(key-262))))
-					break
 				}
 				paused = true
 				e = step(key == 44)
@@ -3383,7 +3383,7 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 			if e == nil {
-				e = manual(side, key == 263 || key == 44, key == 46 || key == 44)
+				e = move(side, key == 44, 0)
 			}
 			tapResume = resume && e == nil
 		case 266, 267:
@@ -3445,7 +3445,7 @@ func run(o Options, startupOnly bool) error {
 		// Drive real callback -> queued modifiers -> input -> production dispatch.
 		for n, event := range []struct{ key, mods, action, side, delta int }{
 			{46, 0, 1, 0, 1}, {44, 0, 1, 0, -1}, {46, 1, 1, 1, 1}, {44, 1, 1, 1, -1},
-			{46, 0, 1, 0, 1}, {44, 1, 2, 1, -1},
+			{46, 0, 1, 0, 1}, {44, 1, 1, 1, -1},
 		} {
 			before, fixed := cs[event.side].id, cs[1-event.side].id
 			onMain(func() {
@@ -3468,7 +3468,7 @@ func run(o Options, startupOnly bool) error {
 				return fmt.Errorf("hotkey image dispatch mismatch: event=%d key=%d side=%d expected=%d fixed=%d decoded=%d/%d composed=%d/%d %s", n, key, side, want, fixed, cs[0].id, cs[1].id, int(composedIdentity(0)), int(composedIdentity(1)), mainString(func() *C.char { return C.measurement_input_state() }))
 			}
 		}
-		for _, event := range []struct{ key, mods, side int }{{262, 0, 0}, {263, 0, 0}, {262, 1, 1}, {263, 1, 1}} {
+		for _, event := range []struct{ key, mods, side int }{{262, 0, 0}, {263, 0, 0}} {
 			fixed := cs[1-event.side].id
 			selection := cs[event.side].mapping()
 			selection.Frames = truth[event.side].Timeline
@@ -3504,7 +3504,7 @@ func run(o Options, startupOnly bool) error {
 				if back {
 					want = before - 1
 				}
-				if e := manual(side, back, true); e != nil {
+				if e := move(side, back, 0); e != nil {
 					return e
 				}
 				present()
@@ -3528,7 +3528,7 @@ func run(o Options, startupOnly bool) error {
 				if !ok {
 					return fmt.Errorf("manual seek oracle outside coverage")
 				}
-				if e := manual(side, back, false); e != nil {
+				if e := move(side, back, 5); e != nil {
 					return e
 				}
 				present()
@@ -3543,7 +3543,7 @@ func run(o Options, startupOnly bool) error {
 		if o.FrameAlignment != nil {
 			savedAlignment = *o.FrameAlignment
 		}
-		if e := manual(1, false, true); e != nil {
+		if e := move(1, false, 0); e != nil {
 			return e
 		}
 		selected := [2]int{cs[0].id, cs[1].id}
@@ -3566,27 +3566,27 @@ func run(o Options, startupOnly bool) error {
 			}
 			cs[side].rebase(cs[side].pts())
 			endID, fixed := cs[side].id, cs[1-side].id
-			if e := manual(side, false, true); e != nil {
+			if e := move(side, false, 0); e != nil {
 				return e
 			}
 			if cs[side].id != endID {
 				return fmt.Errorf("manual forward escaped EOF")
 			}
-			if e := manual(side, true, true); e != nil {
+			if e := move(side, true, 0); e != nil {
 				return e
 			}
 			present()
 			if cs[side].id != endID-1 || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != cs[side].id || int(composedIdentity(C.int(1-side))) != fixed {
 				return fmt.Errorf("manual EOF backstep/publication failed side=%d end=%d actual=%d fixed=%d/%d composed=%d/%d", side, endID, cs[side].id, fixed, cs[1-side].id, int(composedIdentity(C.int(side))), int(composedIdentity(C.int(1-side))))
 			}
-			if e := manual(side, false, true); e != nil {
+			if e := move(side, false, 0); e != nil {
 				return e
 			}
 			present()
 			if cs[side].id != endID || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != endID {
 				return fmt.Errorf("manual EOF forward return failed side=%d", side)
 			}
-			if e := manual(side, false, true); e != nil {
+			if e := move(side, false, 0); e != nil {
 				return e
 			}
 			if cs[side].id != endID {
@@ -3599,14 +3599,14 @@ func run(o Options, startupOnly bool) error {
 				return e
 			}
 			first := cs[side].id
-			if e := manual(side, true, true); e != nil {
+			if e := move(side, true, 0); e != nil {
 				return e
 			}
 			present()
 			if cs[side].id != first || cs[1-side].id != fixed || int(composedIdentity(C.int(side))) != first {
 				return fmt.Errorf("manual back escaped first frame")
 			}
-			if e := manual(side, false, true); e != nil {
+			if e := move(side, false, 0); e != nil {
 				return e
 			}
 			present()
@@ -3665,8 +3665,17 @@ func run(o Options, startupOnly bool) error {
 		t := time.Now()
 		loopCount++
 		key, side := decodeInput(backlog.next(nextInput))
+		if key == 0 && shown {
+			// A step or arrow key held down: the next step, now that the last one is on screen.
+			if k, s := decodeInput(heldKey()); isStepKey(k, hand.on) {
+				key, side = k, s
+			}
+		}
 		if key == keyQuit {
 			break
+		}
+		if key != 0 {
+			shown = false
 		}
 		if o.FullscreenStress {
 			key = 0
@@ -3884,7 +3893,7 @@ func run(o Options, startupOnly bool) error {
 			}
 			started := time.Now()
 			for n := 1; n <= burst; n++ {
-				if e := manual(side, false, true); e != nil {
+				if e := move(side, false, 0); e != nil {
 					return e
 				}
 				present()
@@ -3898,7 +3907,7 @@ func run(o Options, startupOnly bool) error {
 				if back {
 					want = cs[side].id - 1
 				}
-				if e := manual(side, back, true); e != nil {
+				if e := move(side, back, 0); e != nil {
 					return e
 				}
 				present()
@@ -3917,7 +3926,7 @@ func run(o Options, startupOnly bool) error {
 	if o.Measure {
 		// Quit bypasses a saturated repeat queue and is observed before dequeue.
 		for i := 0; i < 1024; i++ {
-			onMain(func() { C.measurement_key(44, 2, C.int(i%2)) })
+			onMain(func() { C.measurement_key(61, 2, C.int(i%2)) })
 		}
 		onMain(func() { C.measurement_key(81, 1, 0) })
 		if mainInt(func() C.int { return C.poll_events() }) == 0 || mainInt(func() C.int { return C.input() }) != keyQuit {

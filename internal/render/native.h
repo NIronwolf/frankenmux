@@ -85,7 +85,8 @@ forward_state forward_read(void);
 void measurement_focus(int focused);
 
 void set_test_input(int);
-void set_manual_keys(int); // the step keys of manual sync mode repeat while it is on
+int input_held(void); // the key event held down for longer than a tap, 0 for none
+int input_down(void); // the one that is down at all; from any thread
 
 int forward_play(mpv_handle *, unsigned long);
 void forward_detach(void);
@@ -100,5 +101,5 @@ void overlay_state(int frames, int kb, int mouse);
 void overlay_want(int frames);   // render owner: more frames are needed
 void overlay_grab(int pressed);  // startup thread: the overlay has the mouse button
 void overlay_dirty(void);
-void overlay_forward(int action, int mods); // startup thread: the period key by mouse
+void overlay_key(int key, int action, int mods); // startup thread: a step key by mouse
 #endif

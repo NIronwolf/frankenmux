@@ -52,6 +52,12 @@ type barRect struct{ x0, y0, x1, y1 float64 }
 
 func (r barRect) has(x, y float64) bool { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1 }
 
+// stepButton is a button whose key is down for as long as it is pressed.
+type stepButton struct {
+	barRect
+	key int
+}
+
 type overlay struct {
 	// Render owner only.
 	bar     barState
@@ -72,16 +78,16 @@ type overlay struct {
 	pos    position
 	fade   float32 // How far the faces have turned into their shortcuts, 0 to 1,
 	fadeAt time.Time
-	stepAt *barRect // The step button in this frame.
+	stepAt []stepButton // The step buttons in this frame.
 
 	dragging  atomic.Bool // drag, for the playback loop.
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
-	groups  atomic.Pointer[[]barRect]  // Where the groups are; nil when nothing is shown.
-	input   atomic.Bool                // Events came in since the last frame.
-	shifted atomic.Bool                // Shift was down at the last press,
-	alted   atomic.Bool                // or Alt.
-	forward atomic.Pointer[barRect]    // The step button, which is the period key held down.
+	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
+	input   atomic.Bool               // Events came in since the last frame.
+	shifted atomic.Bool               // Shift was down at the last press,
+	alted   atomic.Bool               // or Alt.
+	steps   atomic.Pointer[[]stepButton]
 	moved   atomic.Int64               // When the mouse last moved,
 	at      atomic.Pointer[[2]float64] // where it is; nil outside the window,
 	held    atomic.Bool                // and whether it is pressed on a button.
@@ -89,7 +95,7 @@ type overlay struct {
 	// Startup thread only.
 	x, y            float64
 	inside, pressed bool
-	stepping        bool
+	stepping        int // The key of the step button being pressed, 0 for none.
 }
 
 var ov = overlay{pos: position{aim: -1}}
@@ -169,9 +175,13 @@ func overlayWants(e overlayEvent) bool {
 				o.pressed = true
 				o.held.Store(true)
 				C.overlay_grab(1)
-				if f := o.forward.Load(); f != nil && f.has(o.x, o.y) {
-					o.stepping = true
-					C.overlay_forward(C.GLFW_PRESS, e.mods)
+				if steps := o.steps.Load(); steps != nil {
+					for _, b := range *steps {
+						if b.has(o.x, o.y) {
+							o.stepping = b.key
+							C.overlay_key(C.int(b.key), C.GLFW_PRESS, e.mods)
+						}
+					}
 				}
 			}
 		default:
@@ -179,9 +189,9 @@ func overlayWants(e overlayEvent) bool {
 			o.pressed = false
 			o.held.Store(false)
 			C.overlay_grab(0)
-			if o.stepping {
-				o.stepping = false
-				C.overlay_forward(C.GLFW_RELEASE, e.mods)
+			if o.stepping != 0 {
+				C.overlay_key(C.int(o.stepping), C.GLFW_RELEASE, e.mods)
+				o.stepping = 0
 			}
 		}
 	}
@@ -230,7 +240,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	}
 	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
-		o.forward.Store(nil)
+		o.steps.Store(nil)
 		o.hidden = true
 		C.overlay_want(0)
 		return
@@ -279,7 +289,8 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	}
 	placed := o.placed
 	o.groups.Store(&placed)
-	o.forward.Store(o.stepAt)
+	steps := o.stepAt
+	o.steps.Store(&steps)
 	imgui.Render()
 	gl3.RenderDrawData(imgui.CurrentDrawData())
 	o.settle = max(0, o.settle-1)

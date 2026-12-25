@@ -439,6 +439,14 @@ func nextInput() int {
 	return clickedKey()
 }
 
+// heldKey is the key event held down for longer than a tap, 0 for none.
+func heldKey() int {
+	if C.input_down() == 0 { // Spares the way to the main thread.
+		return 0
+	}
+	return int(mainInt(func() C.int { return C.input_held() }))
+}
+
 var holdInject bool
 
 var ownerFailure string

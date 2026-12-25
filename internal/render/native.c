@@ -425,7 +425,8 @@ void profile_report(void) {
   fflush(stdout);
 }
 #include "input_queue.h"
-void set_manual_keys(int on) { manual_keys = on; }
+int input_held(void) { return held_event(glfwGetTime()); }
+int input_down(void) { return held_code; }
 #include "hold_intent.h"
 static mpv_handle *held_client;
 static int forward_error;
@@ -443,7 +444,7 @@ int forward_play(mpv_handle *client,unsigned long generation) {
 }
 void forward_detach(void) {forward_pause();}
 forward_state forward_read(void) {return (forward_state){forward_hold.generation,forward_hold.down,forward_hold.side,glfwGetTime()-forward_hold.pressed,glfwGetTime()-forward_hold.released,forward_dispatched};}
-static void apply_focus(int focused) {if (!focused) forward_pause();}
+static void apply_focus(int focused) {if (!focused) {forward_pause(); held_key = held_code = 0;}}
 // Scripted runs own their inputs, as for keys: a physical focus change (another window
 // taking focus on a shared desktop) must not cancel a scripted hold. Focus loss is
 // injected explicitly through measurement_focus.
@@ -474,6 +475,7 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   // Automated measurements own their inputs. Physical events still poll for
   // window/configure responsiveness but cannot alter the scripted queue.
   if (measuring && !injecting_key) return;
+  track_held(key, action, mods, glfwGetTime());
   if (key==GLFW_KEY_PERIOD) {forward_event(action,mods,glfwGetTime());if(action==GLFW_RELEASE) {int head=forward_head,tail=forward_tail;forward_pause();forward_head=head;forward_tail=tail;}return;}
   if (key == GLFW_KEY_SLASH && action == GLFW_RELEASE) { enqueue_key(HELP_UP, 0); return; }
   if (action != GLFW_PRESS &&
@@ -486,8 +488,13 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   enqueue_key(key, mods);
 }
 #ifdef FRANKENMUX_IMGUI
-// The step button is the period key held down for as long as it is pressed.
-void overlay_forward(int action, int mods) { on_key(window, GLFW_KEY_PERIOD, 0, action, mods); }
+// A step button is its key, held down for as long as it is pressed.
+// Like the other buttons it works in measurements too, where real keys do nothing.
+void overlay_key(int key, int action, int mods) {
+  injecting_key = 1;
+  on_key(window, key, 0, action, mods);
+  injecting_key = 0;
+}
 #endif
 // Measurement harness drives the same GLFW callback as physical key events.
 void measurement_key(int key, int action, int mods) {
@@ -777,7 +784,7 @@ int window_open(int w, int h, int visible) {
     glfwTerminate();
     return -2;
   }
-  key_head = key_tail = 0;
+  key_head = key_tail = held_key = held_code = 0;
   forward_hold=(hold_intent){0};forward_head=forward_tail=forward_overflow=forward_error=0;forward_dispatched=0;
   glfwSetWindowFocusCallback(window,on_focus);
   redraw = 1;

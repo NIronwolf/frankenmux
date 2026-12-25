@@ -39,6 +39,16 @@ func manualStep(key int) (side int, back, ok bool) {
 	return 0, false, false
 }
 
+// isStepKey reports whether a key steps or jumps again and again for as long as it is held
+// down. The period key plays instead.
+func isStepKey(key int, manual bool) bool {
+	if manual {
+		_, _, ok := manualStep(key)
+		return ok
+	}
+	return key == keyStepBack || key == 262 || key == 263
+}
+
 // manualSync is the state of the mode while it is on, with what Cancel restores.
 type manualSync struct {
 	on      bool

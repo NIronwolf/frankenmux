@@ -117,10 +117,7 @@ func (o *overlay) button(b barButton, wide float32) {
 		pushAmber()
 		color = textDark
 	}
-	again := b.key == 44 || b.key == keyQuieter || b.key == keyLouder // Those that repeat as keys.
-	if _, _, step := manualStep(b.key); step {
-		again = true
-	}
+	again := b.key == keyQuieter || b.key == keyLouder // Those that repeat as keys.
 	imgui.PushItemFlag(imgui.ItemFlagsButtonRepeat, again)
 	pressed := imgui.ButtonV("##"+name, size)
 	imgui.PopItemFlag()
@@ -130,8 +127,8 @@ func (o *overlay) button(b barButton, wide float32) {
 	from, to := imgui.ItemRectMin(), imgui.ItemRectMax()
 	placed(name, from, to)
 	switch {
-	case b.key == keyForward:
-		o.stepAt = &barRect{float64(from.X), float64(from.Y), float64(to.X), float64(to.Y)}
+	case b.key == keyForward || isStepKey(b.key, false) || isStepKey(b.key, true):
+		o.stepAt = append(o.stepAt, stepButton{barRect{float64(from.X), float64(from.Y), float64(to.X), float64(to.Y)}, b.key})
 	case b.key == keyHelp:
 		if imgui.IsItemActivated() {
 			click(keyHelp)

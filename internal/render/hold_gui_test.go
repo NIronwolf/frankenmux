@@ -168,7 +168,7 @@ func TestForwardHold(t *testing.T) {
 				}
 				// A saturated repeat queue and changed Shift cannot hide RELEASE.
 				for n := 0; n < 1024; n++ {
-					injectKey(44, 2, n%2)
+					injectKey(263, 2, n%2)
 					injectKey(46, 2, 1-side)
 				}
 				injectKey(46, 0, 1-side)

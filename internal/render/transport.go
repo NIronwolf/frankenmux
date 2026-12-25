@@ -97,7 +97,7 @@ func rowButtons(b barState) (left, right []barButton) {
 		full = glyphWindow
 	}
 	left = []barButton{
-		{glyph: glyphStepBack, shortcut: ",", key: 44, off: b.manual},
+		{glyph: glyphStepBack, shortcut: ",", key: keyStepBack, off: b.manual},
 		{glyph: play, shortcut: "Space", key: 32, off: b.manual},
 		{glyph: glyphStep, shortcut: ".", key: keyForward, off: b.manual},
 	}
@@ -115,6 +115,9 @@ func rowButtons(b barState) (left, right []barButton) {
 		barButton{label: "?", shortcut: "?", key: keyHelp})
 }
 
-// keyForward is the period key. Holding it plays, so its button passes on the press and
-// the release themselves.
-const keyForward = 46
+// The comma and period keys. Holding one steps on or plays, so their buttons pass on the
+// press and the release themselves, as those of manual sync mode do.
+const (
+	keyStepBack = 44
+	keyForward  = 46
+)

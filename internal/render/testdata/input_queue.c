@@ -2,14 +2,22 @@
 #include "input_queue.h"
 #include <assert.h>
 int main(void) {
-  assert(repeatable_key(44) && repeatable_key(46));
-  assert(repeatable_key(262) && repeatable_key(263));
+  assert(!repeatable_key(44) && !repeatable_key(46));
+  assert(!repeatable_key(262) && !repeatable_key(263));
   assert(repeatable_key(45) && repeatable_key(61));
   assert(!repeatable_key(32) && !repeatable_key(70));
-  assert(!repeatable_key(65) && !repeatable_key(68)); // only in manual sync mode
-  manual_keys = 1;
-  assert(repeatable_key(65) && repeatable_key(68) && repeatable_key(74) && repeatable_key(76));
-  manual_keys = 0;
+  // A key counts as held after a moment, until it or the window's focus goes.
+  track_held(44, 1, 1, 10);
+  assert(held_event(10.1) == 0 && held_event(10.4) == (44 | 0x10000));
+  assert(held_event(10.41) == 0); // Not faster than can be seen.
+  track_held(340, 0, 0, 10.5); track_held(65, 0, 0, 10.5); track_held(44, 2, 0, 10.5);
+  assert(held_event(10.6) == (44 | 0x10000)); // Letting go of Shift or another key.
+  track_held(44, 0, 0, 10.7);
+  assert(held_event(11) == 0);
+  track_held(44, 1, 0, 12); track_held(65, 1, 0, 12.2); track_held(44, 0, 0, 12.3);
+  assert(held_event(12.4) == 0 && held_event(12.6) == 65); // The newest one.
+  track_held(65, 0, 0, 13);
+  assert(key_head == key_tail); // Holding queues nothing.
   // A shift tap has ended before dispatch; queued events preserve press mods.
   enqueue_key(44, 1); enqueue_key(46, 0); enqueue_key(263, 3);
   enqueue_key(262, 2); enqueue_key(60, 0);

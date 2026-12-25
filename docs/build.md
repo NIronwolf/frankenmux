@@ -51,7 +51,7 @@ would be in the strip appear over the picture for their few seconds. All keys wo
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
 which is manual sync mode or the drag of a release; otherwise it does nothing. Q and the window's close button quit.
 
-**The row of controls.** Under the film: one picture back, play or pause, one picture forward
+**The row of controls.** Under the film: one picture back (held down it goes on back), play or pause, one picture forward
 (held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
 A button does what its key does, with Shift too. The bar and the time are those of the left film.
 A click on the bar jumps; a drag takes the film along as fast as both players can follow, always
@@ -145,13 +145,13 @@ same length. If the two do not look like the same film, nothing changes, and
 `NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM` stays over the picture until a key
 is pressed. Backspace undoes the sync. Shift+Y finds it anew, also when one is stored or was set by hand, and
 stores the new one; Backspace then goes back to the one before. Sync set
-by hand (manual sync, Enter, or moving B) wins over an automatic result that comes later. Moving
-B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
+by hand (manual sync, Enter, or stepping B) wins over an automatic result that comes later. Stepping
+B with Shift-comma/period after the sync corrects it for the whole film. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
 
 **Manual sync.** For when the automatic sync is wrong. Y, or the "Sync" button in the row under the film, pauses and turns the mode on. The two pictures are then
 stepped separately until they match: A and D take the left picture one back and forward, J
-and L the right one; with Shift they go one second, and held down they repeat. The buttons
+and L the right one; with Shift they go one second. Held down they go on, each step once the last picture is on screen, and stop when let go. The buttons
 over the picture do the same, Shift included, each pair on its own side. Between them stands how
 far B has moved from the sync there was, for example `B 3 pictures later (0.125 s)`.
 
@@ -186,8 +186,8 @@ It can miss a sync, or part of one: when one release has far more material befor
 inserted scene is undone again between two of the places checked, or when a file runs at a
 speed that its frame rate does not explain.
 
-Space pauses/resumes; left/right seek both files five seconds, and Shift-left/right seek B
-alone (with `--no-auto-sync`, left/right seek A alone).
+Space pauses/resumes; left/right seek both files five seconds, and Shift-left/right one
+minute, in both panels (with `--no-auto-sync` they seek A alone).
 0 returns home and 1–9 jump to 10–90% of reference A duration (an unavailable
 duration leaves the position unchanged; with Alt the digits never jump). Q quits. PgUp/PgDn seek A to the
 previous/next chapter and B follows the current mapping; PgUp more than 5 s into
@@ -198,7 +198,9 @@ following applies to A as it does to B. A forward tap steps once. Tapped
 during playback, it steps the selected side once and playback resumes on release,
 keeping the stepped pair as the new alignment. Holding past 180 ms plays only the
 selected side until release, then stays paused. The side is captured at press;
-release or focus loss stops the hold. Backward holds retain repeated stepping.
+release or focus loss stops the hold. Holding Left or Right jumps again once the last jump is on screen, playing or paused. Holding comma, with Shift or without, steps back
+again and again: the next step starts only when the last picture is on screen, and nothing
+is queued (at most 30 pictures a second), so it stops with the key or when the window loses focus. Quick taps all count.
 Independent controls pause normal comparison and show ALIGNING (UNVALIDATED).
 Space resumes comparison using the selected pair as the new alignment.
 Enter sets the anchor without resuming: step A and B to the same picture, press
