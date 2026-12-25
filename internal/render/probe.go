@@ -132,7 +132,7 @@ type Options struct {
 	IndexDelay                                      float64     // Diagnostic delay before installing optional packet metadata.
 	NoFullScan                                      bool        // Skip the background full packet scan: rates stay sampled, and exact stepping, the oracle and dropped-picture positions are unavailable.
 	Timings                                         TimingStore // Where compact timing records are kept between runs; nil disables the cache.
-	Width, Height                                   int
+	Width, Height                                   int         // Window content; 0: sized for the picture at 100%, or what fits.
 	CanvasWidth, CanvasHeight                       int
 	Visible, Fullscreen, ResizeStress, RepairStress bool
 	Profile, FullscreenStress, StartPaused          bool
@@ -143,7 +143,8 @@ type Options struct {
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }
 
-// displaySize reads only stream headers; it does not wait for the packet index.
+// displaySize is the size a file is shown at, with square pixels. It reads only
+// stream headers; it does not wait for the packet index.
 func displaySize(ctx context.Context, path string) (int, int) {
 	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio", "-of", "json", path).Output()
 	if err != nil {
@@ -168,6 +169,11 @@ func displaySize(ctx context.Context, path string) (int, int) {
 			w *= a / b
 		}
 	}
-	scale := math.Min(1, math.Min(3840/w, 2160/float64(v.Height)))
-	return int(math.Round(w * scale)), int(math.Round(float64(v.Height) * scale))
+	return int(math.Round(w)), v.Height
+}
+
+// canvasSize limits the comparison canvas to 3840x2160.
+func canvasSize(w, h int) (int, int) {
+	scale := math.Min(1, math.Min(3840/float64(w), 2160/float64(h)))
+	return int(math.Round(float64(w) * scale)), int(math.Round(float64(h) * scale))
 }

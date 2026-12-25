@@ -35,11 +35,20 @@ int panel_ready(panel *);
 void panel_read(panel *, unsigned char *);
 void composite(panel *, panel *);
 void status_readout(const char *);
+void picture_readout(const char *); // one line over the picture, "" for none
+int strip_pixels(int lines);
 double process_cpu(void);
 long peak_memory_kib(void);
 
 void enable_refresh(void);
 void resize_window(int, int);
+void set_natural_size(int, int);
+void window_room(int *, int *);
+void size_window(int, int, int);
+void show_window(void);
+double picture_percent(void);
+int window_full(void);
+void framebuffer_size(int *, int *);
 
 void set_measurement(int);
 

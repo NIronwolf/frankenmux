@@ -13,6 +13,12 @@ int main(void) {
   assert(dequeue_key() == (263 | 0x10000));
   assert(dequeue_key() == 262); assert(dequeue_key() == 60);
   assert(dequeue_key() == 0);
+  // Alt+digit is never a plain digit; Alt with another key changes nothing.
+  for (int d=0; d<10; d++) {
+    enqueue_key(48+d, 4); assert(dequeue_key() == ALT_DIGIT+d);
+    enqueue_key(48+d, 0); assert(dequeue_key() == 48+d);
+  }
+  enqueue_key(32, 4); assert(dequeue_key() == 32);
   for (int i=0; i<1000; i++) { enqueue_key(46, i%2); assert(dequeue_key() == (46 | ((i%2)<<16))); }
   // Bursts queue all press modifiers before any control is dispatched. Repeat
   // across ring wrap; unlike the single-event loop this exercises backlog.

@@ -225,7 +225,7 @@ func TestHelpText(t *testing.T) {
 	if !strings.Contains(text, glossaryPath) {
 		t.Fatal("help does not point to the glossary")
 	}
-	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q or Esc", "fullscreen", "mpv options", "Enter", "sync anchor", "M ", "unequal-cadence", "R / Shift+R"} {
+	for _, want := range []string{"Space", "PgUp / PgDn", "H or ?", "Q ", "full screen", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "mpv options", "Enter", "sync anchor", "M ", "unequal-cadence", "R / Shift+R"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help is missing %q", want)
 		}
@@ -338,12 +338,12 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash} {
+	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}
 	}
-	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit} {
+	for _, key := range []int{0, 32, 44, 46, 48, 57, 262, 263, 266, 267, keyQuit, keyEscape} {
 		if isUIKey(key) {
 			t.Errorf("key %d is frame-affecting or quit and must not jump the backlog", key)
 		}
@@ -376,6 +376,45 @@ func TestSyncKeys(t *testing.T) {
 	for k := range taken {
 		if isSyncKey(k) && k != keySetAnchor && k != keySyncMode && k != keyRateChoice {
 			t.Fatalf("key %d is not a sync key", k)
+		}
+	}
+}
+
+func TestWindowSize(t *testing.T) {
+	const strip = 76
+	hd := [2]int{1920, 1080}
+	for _, c := range []struct {
+		name    string
+		natural [2]int
+		scale   float64
+		room    [2]int
+		want    [2]int
+	}{
+		{"100%", hd, 1, [2]int{3840, 2000}, [2]int{1920, 1080 + strip}},
+		{"50%", hd, .5, [2]int{3840, 2000}, [2]int{960, 540 + strip}},
+		{"exactly fits", hd, 1, [2]int{1920, 1080 + strip}, [2]int{1920, 1080 + strip}},
+		{"200% limited by height", hd, 2, [2]int{3840, 1156}, [2]int{1920, 1080 + strip}},
+		{"4K on a full HD display", [2]int{3840, 2160}, 1, [2]int{1920, 1016}, [2]int{1671, 940 + strip}},
+		{"wide film limited by width", [2]int{3840, 1600}, 1, [2]int{1920, 1016}, [2]int{1920, 800 + strip}},
+		{"largest that fits enlarges", [2]int{640, 360}, 0, [2]int{1920, 1156}, [2]int{1920, 1080 + strip}},
+	} {
+		if got := windowSize(c.natural, c.scale, c.room, strip); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNaturalSize(t *testing.T) {
+	for _, c := range []struct{ a, canvas, want [2]int }{
+		{[2]int{1920, 1080}, [2]int{1920, 1080}, [2]int{1920, 1080}},
+		{[2]int{1920, 1080}, [2]int{3840, 2160}, [2]int{1920, 1080}}, // B is larger: it is scaled to A.
+		{[2]int{1920, 800}, [2]int{3840, 2160}, [2]int{1920, 1080}},  // A lies in B's taller frame.
+		{[2]int{1024, 576}, [2]int{1920, 800}, [2]int{1382, 576}},
+		{[2]int{4096, 2160}, [2]int{3840, 2025}, [2]int{4096, 2160}}, // The canvas is limited, 100% is not.
+		{[2]int{0, 0}, [2]int{1280, 720}, [2]int{1280, 720}},         // Unknown.
+	} {
+		if got := naturalSize(c.a, c.canvas); got != c.want {
+			t.Errorf("A %v in %v: got %v, want %v", c.a, c.canvas, got, c.want)
 		}
 	}
 }

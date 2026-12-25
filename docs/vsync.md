@@ -181,7 +181,7 @@ Run each step with the GTX build (on the GTX 1070 Max-Q) and with the Intel buil
 (on the UHD 630), 60 Hz panel as it is. Record `profile swap_samples=...` lines.
 
 1. Control, tearing visible: `bin/frankenmux-wipe-gtx.exe --fixture pan --vsync off`,
-   Space, watch the bar for ~20 s, Esc.
+   Space, watch the bar for ~20 s, Q.
 2. Default: `... --fixture pan` (auto = interval 1). Expect a solid bar, no cut.
    Also try `--vsync on` and `--vsync adaptive`; note any difference.
 3. Stall measurement, new default vs control (same machine, one after another):

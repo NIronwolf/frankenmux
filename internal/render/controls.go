@@ -145,21 +145,69 @@ func (b *inputBacklog) next(read func() int) int {
 	return e
 }
 
-// keyQuit is the decoded key code for quit (GLFW_KEY_ESCAPE).
-const keyQuit = 256
+// keyQuit is the decoded key code for quit: Q, or the window's close button.
+const keyQuit = 81
+
+// keyEscape gets out of an action in progress. There is none yet, so it does nothing.
+const keyEscape = 256
+
+// keyAltDigit is Alt+0, and Alt+1 to Alt+9 follow it. The queue gives them codes of
+// their own (ALT_DIGIT in input_queue.h), so they are never taken for a plain digit.
+const keyAltDigit = 1000
 
 // Keys for the controls that never touch a core's picture.
 const (
 	keyDumpOptions = 68 // D
 	keyFullscreen  = 70 // F
+	keySizeHalf    = keyAltDigit + 1
+	keySizeFull    = keyAltDigit + 2
+	keySizeDouble  = keyAltDigit + 3
+	keySizeFit     = keyAltDigit + 4
 )
+
+// sizeKey is the picture scale a window size key asks for; 0 is as large as fits.
+func sizeKey(key int) (scale float64, ok bool) {
+	switch key {
+	case keySizeHalf:
+		return .5, true
+	case keySizeFull:
+		return 1, true
+	case keySizeDouble:
+		return 2, true
+	case keySizeFit:
+		return 0, true
+	}
+	return 0, false
+}
+
+// naturalSize is the size of the comparison canvas when A is shown at 100%. The
+// canvas has the shape of the larger file, and A lies in it as large as fits.
+func naturalSize(a, canvas [2]int) [2]int {
+	if a[0] <= 0 || a[1] <= 0 {
+		return canvas
+	}
+	s := math.Max(float64(a[0])/float64(canvas[0]), float64(a[1])/float64(canvas[1]))
+	return [2]int{int(math.Round(float64(canvas[0]) * s)), int(math.Round(float64(canvas[1]) * s))}
+}
+
+// windowSize is the window content that shows a picture of size natural at scale
+// (0: as large as fits) with strip pixels below it, within room. A scale that does
+// not fit becomes the largest that does.
+func windowSize(natural [2]int, scale float64, room [2]int, strip int) [2]int {
+	fit := math.Min(float64(room[0])/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
+	if scale == 0 || scale > fit {
+		scale = fit
+	}
+	return [2]int{max(1, int(math.Round(float64(natural[0])*scale))), max(1, int(math.Round(float64(natural[1])*scale))) + strip}
+}
 
 // isUIKey reports whether a control only prints or changes the window, so it
 // commutes with every frame-affecting control and may run while a pause
 // transaction (quiesce) is still settling. Everything else waits in the input
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
-	return key == keyDumpOptions || key == keyFullscreen || isHelpKey(key)
+	_, size := sizeKey(key)
+	return size || key == keyDumpOptions || key == keyFullscreen || isHelpKey(key)
 }
 
 // GLFW key codes for the help key. H is 72. The slash key is 47; with Shift it
@@ -194,9 +242,11 @@ var hotkeys = []struct{ keys, action string }{
 	{"Backspace", "undo the automatic sync"},
 	{"Mouse drag (left button)", "move the vertical split"},
 	{"D", "print all effective mpv options"},
-	{"F", "toggle fullscreen"},
+	{"Alt+1 / Alt+2 / Alt+3", "window for a picture at 50% / 100% / 200% of A, or what fits"},
+	{"Alt+4", "window for the largest picture that fits the display"},
+	{"F", "full screen on / off (picture only)"},
 	{"H or ?", "print this help"},
-	{"Q or Esc", "quit"},
+	{"Q", "quit"},
 }
 
 // helpText is printed to stdout by the help key.

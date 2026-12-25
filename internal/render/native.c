@@ -114,7 +114,16 @@ static _Atomic int redraw = 1;
 #ifdef FRANKENMUX_IMGUI
 void overlay_dirty(void) { atomic_store(&redraw, 1); }
 #endif
-static _Atomic int framebuffer_w, framebuffer_h;
+// The framebuffer's size and whether it fills a screen, in one value: the picture's
+// place depends on all three, so the render owner must never see half a change.
+static _Atomic unsigned long long geometry;
+static void set_geometry(int w, int h) {
+  atomic_store(&geometry, (unsigned long long)(glfwGetWindowMonitor(window) != NULL) << 62 |
+                              (unsigned long long)w << 31 | (unsigned long long)h);
+}
+static int geometry_full(unsigned long long g) { return (int)(g >> 62); }
+static int geometry_w(unsigned long long g) { return (int)(g >> 31 & 0x7fffffff); }
+static int geometry_h(unsigned long long g) { return (int)(g & 0x7fffffff); }
 static int composed_ids[2] = {-1, -1};
 // Measurement readback cadence: 1 reads every composed present. Larger values
 // sample every Nth present so synchronous readbacks do not starve the owner.
@@ -140,12 +149,29 @@ unsigned long readback_sequence(void) { return readback_seq; }
 // In-window diagnostics use a fixed bitmap strip outside the media viewport.
 // No font library, synchronous mpv query, callback work or media-texture writes.
 static char status_text[512];
+static _Atomic int strip_height; // of status_text, in pixels
+// Each status line is 14 pixels tall at 2x; with its 4-pixel gap two lines fill
+// the original 40-pixel strip, and every further line adds 18.
+int strip_pixels(int lines) { return lines ? 4 + 18 * lines : 0; }
+static int status_lines(void) {
+  int lines = status_text[0] ? 1 : 0;
+  for (const char *c = status_text; *c; c++) if (*c == '\n') lines++;
+  return lines;
+}
 void status_readout(const char *text) {
   if (strncmp(status_text, text, sizeof(status_text)-1) == 0) return;
   snprintf(status_text, sizeof(status_text), "%s", text);
+  strip_height = strip_pixels(status_lines());
   redraw = 1;
 }
-static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:";
+// One short line drawn over the picture, "" for none.
+static char picture_text[128];
+void picture_readout(const char *text) {
+  if (strncmp(picture_text, text, sizeof(picture_text)-1) == 0) return;
+  snprintf(picture_text, sizeof(picture_text), "%s", text);
+  redraw = 1;
+}
+static const char status_chars[] = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%";
 static const unsigned char status_glyphs[][7] = {
   {14,17,19,21,25,17,14}, // 0
   {4,12,4,4,4,4,14}, // 1
@@ -190,21 +216,17 @@ static const unsigned char status_glyphs[][7] = {
   {8,4,2,2,2,4,8}, // )
   {0,0,31,0,31,0,0}, // =
   {0,4,4,0,4,4,0}, // :
+  {31,1,2,4,8,16,31}, // Z
+  {25,25,2,4,8,19,19}, // %
 };
-// Each status line is 14 pixels tall at 2x; with its 4-pixel gap two lines fill
-// the original 40-pixel strip, and every further line adds 18.
-static int status_lines(void) {
-  int lines = status_text[0] ? 1 : 0;
-  for (const char *c = status_text; *c; c++) if (*c == '\n') lines++;
-  return lines;
-}
-static void draw_status(int w) {
-  const int pixel = 2;
-  int x = 8, y = 6 + 18 * (status_lines() - 1);
+// draw_text draws lines of text from the left edge x, the first at height y, up to
+// the right edge w.
+static void draw_text(const char *text, int x, int y, int pixel, int w) {
+  const int left = x;
   glEnable(GL_SCISSOR_TEST);
   glClearColor(.85f,.85f,.85f,1);
-  for (const char *c = status_text; *c; c++) {
-    if (*c == '\n') { x = 8; y -= 18; continue; }
+  for (const char *c = text; *c; c++) {
+    if (*c == '\n') { x = left; y -= 9*pixel; continue; }
     const char *found = strchr(status_chars, *c);
     if (!found) found = strchr(status_chars, '?');
     const unsigned char *rows = status_glyphs[found-status_chars];
@@ -224,9 +246,46 @@ static void draw_status(int w) {
   glDisable(GL_SCISSOR_TEST);
 }
 
+typedef struct { int x, y, w, h; } rect;
+static _Atomic int canvas_w, canvas_h;
+// Size of the comparison canvas in the window when A is shown at 100%.
+static _Atomic int natural_w, natural_h;
+void set_natural_size(int w, int h) { natural_w = w; natural_h = h; }
+// picture_rect is where the picture goes: as large as fits above the strip, not
+// stretched, centered. Window sizes come in whole units of the desktop, which under
+// display scaling can miss the size asked for by a pixel or two; the exact 50, 100
+// and 200% win then, so that no pixel is doubled or left out.
+static rect picture_rect(unsigned long long g) {
+  int w = geometry_w(g), strip = geometry_full(g) ? 0 : strip_height;
+  int h = geometry_h(g) > strip ? geometry_h(g) - strip : 1;
+  double scale = (double)w / canvas_w;
+  if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
+  rect r = {0, 0, (int)(canvas_w * scale + .5), (int)(canvas_h * scale + .5)};
+  for (double k = .5; k <= 2; k *= 2) {
+    int ew = (int)(natural_w * k + .5), eh = (int)(natural_h * k + .5);
+    if (ew <= w && eh <= h && abs(ew - r.w) <= 2 && abs(eh - r.h) <= 2) { r.w = ew; r.h = eh; }
+  }
+  r.x = (w - r.w) / 2;
+  r.y = strip + (h - r.h) / 2;
+  return r;
+}
+double picture_percent(void) { return natural_w ? 100. * picture_rect(geometry).w / natural_w : 0; }
+void framebuffer_size(int *w, int *h) { *w = geometry_w(geometry); *h = geometry_h(geometry); }
+int window_full(void) { return geometry_full(geometry); }
+// The line over the picture, near its top, on a black bar so it reads on anything.
+static void draw_picture_text(rect r, int w) {
+  int n = (int)strlen(picture_text), pixel = r.h / 270 < 2 ? 2 : r.h / 270;
+  while (pixel > 1 && (6*n + 7) * pixel > r.w) pixel--;
+  int x = r.x + (r.w - (6*n - 1) * pixel) / 2, y = r.y + r.h - 19 * pixel;
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(x - 4*pixel, y - 4*pixel, (6*n + 7) * pixel, 15 * pixel);
+  glClearColor(0, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  draw_text(picture_text, x, y, pixel, w);
+}
+
 static int uniform_a, uniform_b, uniform_wipe, uniform_size, uniform_origin, uniform_view;
 static _Atomic int perf_enabled;
-static _Atomic int canvas_w, canvas_h;
 static double profile_draw, profile_swap, profile_swap_max, profile_panel, profile_panel_max;
 // Every swap duration of a profiled run, kept for percentiles (bounded; a
 // 15-minute run at 120 swaps/s fits). Past the cap, swaps still feed the totals,
@@ -386,7 +445,7 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   if (key==GLFW_KEY_PERIOD) {forward_event(action,mods,glfwGetTime());if(action==GLFW_RELEASE) {int head=forward_head,tail=forward_tail;forward_pause();forward_head=head;forward_tail=tail;}return;}
   if (action != GLFW_PRESS &&
       !(action == GLFW_REPEAT && repeatable_key(key))) return;
-  if (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_Q) {
+  if (key == GLFW_KEY_Q) {
     forward_pause();
     glfwSetWindowShouldClose(w, GLFW_TRUE);
     return;
@@ -449,6 +508,7 @@ void wake_main(void) {
 #else
 void wake_main(void) {}
 #endif
+static void size_when_restored(void);
 // pump_events dispatches window events. It is the only call that may enter
 // Windows' move/size loop, so on Windows only the idle window thread makes it.
 void pump_events(void) {
@@ -457,6 +517,7 @@ void pump_events(void) {
   overlay_main_pump();
 #endif
   glfwPollEvents();
+  size_when_restored();
   if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
 }
 // poll_events is the playback loop's poll, which it waits for. On Windows it only
@@ -501,7 +562,7 @@ static void on_refresh(GLFWwindow *w) {
  atomic_store(&redraw, 1);
 }
 static void on_size(GLFWwindow *w, int width, int height) {
- atomic_store(&framebuffer_w, width); atomic_store(&framebuffer_h, height);
+ set_geometry(width, height);
  if (perf_enabled && !profile_resize_at) profile_resize_at = glfwGetTime();
 #ifdef FRANKENMUX_IMGUI
  frankenmuxOverlayGeometry(1);
@@ -538,6 +599,103 @@ static void apply_vsync(void) {
   vsync_interval = interval;
   fprintf(stderr, "vsync: mode=%s source=%s swap_interval=%d\n", vsync_name[vsync_mode], vsync_source_name[vsync_source], interval);
 }
+static int on_wayland(void) {
+#if GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4
+  return glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+  return 0;
+#endif
+}
+// Wayland does not tell a program how much of the display panels leave free. It does
+// size a maximized window, though, before that window is first drawn: ask with one
+// that never is, so nothing shows. Framebuffer pixels, without the title bar.
+static int wayland_room_w, wayland_room_h;
+static void ask_wayland_room(void) {
+  wayland_room_w = wayland_room_h = 0;
+  glfwDefaultWindowHints();
+  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+  glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
+  glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+  GLFWwindow *w = glfwCreateWindow(640, 360, "frankenmux", NULL, NULL);
+  glfwDefaultWindowHints();
+  if (!w) return;
+  for (double end = glfwGetTime() + .25; glfwGetTime() < end; glfwWaitEventsTimeout(.01)) {
+    int cw, ch;
+    float scale;
+    glfwGetWindowSize(w, &cw, &ch);
+    glfwGetWindowContentScale(w, &scale, NULL);
+    if (!glfwGetWindowAttrib(w, GLFW_MAXIMIZED) || (cw == 640 && ch == 360)) continue;
+    wayland_room_w = (int)(cw * scale);
+    wayland_room_h = (int)(ch * scale);
+    break;
+  }
+  glfwDestroyWindow(w);
+}
+// The display that shows most of the window. Wayland does not say; there it is the
+// first one.
+static GLFWmonitor *window_monitor(void) {
+  GLFWmonitor *best = glfwGetPrimaryMonitor();
+  if (on_wayland()) return best;
+  int n, x, y, w, h, most = 0;
+  GLFWmonitor **all = glfwGetMonitors(&n);
+  glfwGetWindowPos(window, &x, &y);
+  glfwGetWindowSize(window, &w, &h);
+  for (int i = 0; i < n; i++) {
+    int mx, my;
+    const GLFWvidmode *m = glfwGetVideoMode(all[i]);
+    glfwGetMonitorPos(all[i], &mx, &my);
+    if (!m) continue;
+    int right = x+w < mx+m->width ? x+w : mx+m->width, bottom = y+h < my+m->height ? y+h : my+m->height;
+    int cw = right - (x > mx ? x : mx), ch = bottom - (y > my ? y : my);
+    if (cw > 0 && ch > 0 && cw * ch > most) { most = cw * ch; best = all[i]; }
+  }
+  return best;
+}
+// window_room is the largest content size, in framebuffer pixels, that fits the
+// usable part of the display together with the window's frame.
+void window_room(int *w, int *h) {
+  if (on_wayland() && wayland_room_w) { *w = wayland_room_w; *h = wayland_room_h; return; }
+  int x, y, l = 0, t = 0, r = 0, b = 0;
+  glfwGetMonitorWorkarea(window_monitor(), &x, &y, w, h);
+  glfwGetWindowFrameSize(window, &l, &t, &r, &b);
+  *w -= l + r; *h -= t + b;
+}
+static int restored_w, restored_h; // size to take once Wayland has un-maximized the window
+// size_window gives the content w x h framebuffer pixels and keeps all of the window
+// in the usable area, centered there or near where it was. Not for a full screen.
+void size_window(int w, int h, int center) {
+  if (glfwGetWindowMonitor(window)) return;
+  int maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED);
+  if (maximized) glfwRestoreWindow(window);
+  if (on_wayland()) {
+    if (maximized) { restored_w = w; restored_h = h; return; }
+    // Its window sizes are before display scaling, and only it places windows.
+    float scale = 1;
+    glfwGetWindowContentScale(window, &scale, NULL);
+    int uw = (int)(w / scale), uh = (int)(h / scale);
+    glfwSetWindowSize(window, uw * scale < w - .01 ? uw + 1 : uw, uh * scale < h - .01 ? uh + 1 : uh);
+    return;
+  }
+  int ax, ay, aw, ah, x, y, l, t, r, b;
+  glfwGetMonitorWorkarea(window_monitor(), &ax, &ay, &aw, &ah);
+  glfwGetWindowFrameSize(window, &l, &t, &r, &b);
+  glfwGetWindowPos(window, &x, &y);
+  int maxx = ax + aw - r - w, maxy = ay + ah - b - h;
+  if (center) { x = (ax + l + maxx) / 2; y = (ay + t + maxy) / 2; }
+  if (x > maxx) x = maxx;
+  if (x < ax + l) x = ax + l;
+  if (y > maxy) y = maxy;
+  if (y < ay + t) y = ay + t;
+  glfwSetWindowMonitor(window, NULL, x, y, w, h, 0); // position and size in one step
+}
+static void size_when_restored(void) {
+  if (!restored_w || glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) return;
+  int w = restored_w;
+  restored_w = 0;
+  size_window(w, restored_h, 0);
+}
+void show_window(void) { if (!glfwGetWindowAttrib(window, GLFW_VISIBLE)) glfwShowWindow(window); }
+// window_open with w = 0 is for a window that size_window and show_window follow.
 int window_open(int w, int h, int visible) {
   if (!on_startup_thread()) return -4;
   redraw = 1;
@@ -560,6 +718,14 @@ int window_open(int w, int h, int visible) {
 #endif
   if (!glfwInit())
     return -1;
+  restored_w = 0;
+  if (visible && !measuring && on_wayland()) ask_wayland_room();
+  if (!w) {
+    w = 1280; h = 720;
+    // Not at a place and size it is about to leave. On Wayland it only appears with
+    // its first picture anyway.
+    if (!on_wayland()) visible = 0;
+  }
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -581,7 +747,8 @@ int window_open(int w, int h, int visible) {
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
   glfwGetFramebufferSize(window, &w, &h);
-  framebuffer_w = w; framebuffer_h = h;
+  set_geometry(w, h);
+  status_text[0] = picture_text[0] = 0; strip_height = 0;
   glfwMakeContextCurrent(window);
   fprintf(stderr, "GL renderer: %s\n", glGetString(GL_RENDERER));
   apply_vsync();
@@ -647,7 +814,7 @@ void window_close(void) {
   glfwTerminate();
 }
 int input(void) {
-  if (poll_events()) return GLFW_KEY_ESCAPE;
+  if (poll_events()) return GLFW_KEY_Q;
   int result = 0;
   result=forward_dequeue();if (!result) result=dequeue_key();
   if (measuring && result) fprintf(stderr, "key_dequeue encoded=%d queue=%d/%d\n", result, key_head, key_tail);
@@ -658,11 +825,11 @@ int input(void) {
 #endif
     double x, y;
     int w, h;
+    unsigned long long g = geometry;
+    rect r = picture_rect(g);
     glfwGetCursorPos(window, &x, &y);
     glfwGetWindowSize(window, &w, &h);
-    double scale = (double)w / canvas_w;
-    if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
-    wipe = scale > 0 ? (x - (w-canvas_w*scale)/2) / (canvas_w*scale) : .5;
+    wipe = w > 0 && r.w > 0 ? (x * geometry_w(g) / w - r.x) / r.w : .5;
     if (wipe < 0)
       wipe = 0;
     if (wipe > 1)
@@ -684,10 +851,19 @@ void fullscreen(void) {
       glfwGetWindowPos(window, &saved_x, &saved_y);
     glfwGetWindowSize(window, &saved_w, &saved_h);
     saved_maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED);
-    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+    GLFWmonitor *monitor = window_monitor();
     const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+    restored_w = 0;
     glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
   }
+#ifdef _WIN32
+  // The size has changed by now and on_size has seen it, unless it stayed the same.
+  // Elsewhere the desktop does it later and on_size follows; until then the window is
+  // drawn as it was.
+  int w, h;
+  glfwGetFramebufferSize(window, &w, &h);
+  set_geometry(w, h);
+#endif
 }
 void dump_options(mpv_handle *mpv, int core) {
   mpv_node names;
@@ -873,9 +1049,10 @@ void panel_commit(panel *p) {
 int composed_identity(int i) { return composed_ids[i]; }
 void composite(panel *a, panel *b) {
   int w, h;
-  w = atomic_load(&framebuffer_w); h = atomic_load(&framebuffer_h);
+  const unsigned long long g = geometry;
+  w = geometry_w(g); h = geometry_h(g);
   if (w <= 0 || h <= 0) return;
-  static int last_w, last_h;
+  static unsigned long long last_g;
   static unsigned long last_a, last_b;
   static float last_wipe;
 #ifdef FRANKENMUX_IMGUI
@@ -884,23 +1061,19 @@ void composite(panel *a, panel *b) {
   if (overlay_frames && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
 #endif
   // Retain the front buffer until video, split, geometry or an expose changes.
-  if (!redraw && w == last_w && h == last_h && a->front_revision == last_a &&
+  if (!redraw && g == last_g && a->front_revision == last_a &&
       b->front_revision == last_b && wipe == last_wipe) return;
   redraw = 0;
   last_a = a->front_revision;
   last_b = b->front_revision;
   last_wipe = wipe;
-  if (w != last_w || h != last_h) {
+  if (g != last_g) {
     fprintf(stderr,"framebuffer=%dx%d canvas=%dx%d\n",w,h,a->w,a->h);
-    last_w = w; last_h = h;
+    last_g = g;
   }
   double started = perf_enabled ? glfwGetTime() : 0;
-  const int strip = status_text[0] ? 4 + 18 * status_lines() : 0;
-  int media_h = h > strip ? h-strip : 1;
-  double scale = (double)w / a->w;
-  if ((double)media_h / a->h < scale) scale = (double)media_h / a->h;
-  int vw = a->w*scale, vh = a->h*scale;
-  int x = (w-vw)/2, y = strip+(media_h-vh)/2;
+  const rect r = picture_rect(g);
+  const int x = r.x, y = r.y, vw = r.w, vh = r.h;
   int q=gpu_begin(1);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   // libmpv already encodes the display values stored in our RGBA8 textures.
@@ -958,7 +1131,8 @@ void composite(panel *a, panel *b) {
       composed_ids[side] = valid ? id : -1;
     }
   }
-  if (strip) draw_status(w);
+  if (status_text[0] && !geometry_full(g)) draw_text(status_text, 8, 6 + 18 * (status_lines() - 1), 2, w);
+  if (picture_text[0]) draw_picture_text(r, w);
 #ifdef FRANKENMUX_IMGUI
   {
     double overlay_start = perf_enabled ? glfwGetTime() : 0;
@@ -968,6 +1142,8 @@ void composite(panel *a, panel *b) {
     if (perf_enabled) { double d = glfwGetTime() - overlay_start; profile_panel_overlay += d; if (d > profile_panel_overlay_max) profile_panel_overlay_max = d; profile_overlays++; }
   }
 #endif
+  // Drawn for a size the window no longer has: do not show it, draw again.
+  if (geometry != g) { redraw = 1; return; }
   double swap_start = perf_enabled ? glfwGetTime() : 0;
   glfwSwapBuffers(window);
   if (perf_enabled) {

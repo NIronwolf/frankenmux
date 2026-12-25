@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/quicksync"
@@ -72,7 +73,8 @@ func savePairSync(ctx context.Context, store TimingStore, paths [2]string, m tim
 }
 
 // autoSync answers on out, and closes done when it no longer reads the files.
-func autoSync(ctx context.Context, paths [2]string, store TimingStore, out chan<- autoFound, done chan<- struct{}) {
+// percent follows the places compared; it stays as it is for a stored answer.
+func autoSync(ctx context.Context, paths [2]string, store TimingStore, percent *atomic.Int32, out chan<- autoFound, done chan<- struct{}) {
 	defer close(done)
 	if m, ok := LoadPairSync(ctx, store, paths); ok {
 		out <- autoFound{m: m, final: true, cached: true}
@@ -85,6 +87,7 @@ func autoSync(ctx context.Context, paths [2]string, store TimingStore, out chan<
 			_ = j.lowerPriority() // Playback comes first; without it, it only competes more.
 			j.close()
 		},
+		Progress: func(done, total int) { percent.Store(int32(100 * done / total)) },
 		Early: func(m timeline.TimeMap) {
 			fmt.Printf("auto-sync first answer: %s elapsed_ms=%.0f\n", mapText(m), time.Since(t).Seconds()*1000)
 			out <- autoFound{m: m}
@@ -127,7 +130,7 @@ func shiftText(shift, scale float64, digits int) string {
 	return text
 }
 
-// syncedNotice announces a sync that has just been applied.
+// syncedNotice announces the sync of the whole film.
 func syncedNotice(f autoFound) string {
 	digits := 1
 	if math.Abs(f.m.Segments[0].Shift) < 1 {
@@ -135,8 +138,6 @@ func syncedNotice(f autoFound) string {
 	}
 	text := "SYNCED - " + shiftText(f.m.Segments[0].Shift, f.m.Scale, digits)
 	switch n := len(f.m.Segments) - 1; {
-	case !f.final:
-		text += " - CHECKING THE REST"
 	case n == 1:
 		text += " - CHANGES ONCE"
 	case n > 1:

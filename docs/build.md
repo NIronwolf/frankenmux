@@ -28,21 +28,45 @@ It requires OpenGL 3.3. Both cores render into equal-sized RGBA8 FBOs in one GL
 context. mpv preserves aspect ratio with letterboxing. The compositor copies
 nearest texels without adding color conversion. This is an SDR comparison target;
 HDR sources carry a persistent brightness warning. No native HDR output is claimed.
-The window is resizable and maximizable. F toggles fullscreen and restores the
-previous window placement. The compositor fits its fixed-resolution comparison
-canvas into the framebuffer with black letterboxing; resize never stretches it.
+
+**Window size and full screen.** The window opens with the picture at 100%: one screen
+pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
+their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
+picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
+status strip comes on top of that size. A picture that does not fit the usable part of the
+display gets the largest size that does. After resizing by hand the picture fits the
+window and is never stretched. The strip's last line always starts with the real
+percentage, and a new one shows over the picture for a moment. When A and B have
+different shapes, both lie in one frame with the shape of the larger file, and the
+window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
+
+F, and only F, turns full screen on and off. It shows the picture without the strip, on
+the display the window is on, and the window gets its size back afterwards. Messages that
+would be in the strip appear over the picture for their few seconds. All keys work there
+except the size keys, which do nothing. Escape is for getting out of an action in progress;
+there is none yet, so it does nothing. Q and the window's close button quit.
+
+On Wayland a program is not told where its window is or how much of the display is free.
+The app asks once at the start, with a maximized window that is never shown, so the size
+that fits is that of the display the desktop chose then. The desktop alone places
+the window: after growing it may reach past the edge of the screen. Full screen
+goes to the first display, and GNOME may maximize a window that opens almost as large as
+the display (black bars at the sides; the size keys undo that).
 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both
-files in the background and compares the pictures. After some seconds B moves into place
-and the strip says so, for example `SYNCED - B 21.6 S LATER - CHECKING THE REST`. The rest
-of the film is then checked at ten places. If the offset changes along the way, the change
+files in the background and compares the pictures. `SYNCING 40%` over the picture counts the
+places compared. After the first two B moves into place, and the strip's third line says
+so, for example `SYNCED B 21.563 S LATER`. The rest of the film is then checked at eleven
+places, and the result shows over the picture for five seconds, for example
+`SYNCED - B 21.6 S LATER`. If the offset changes along the way, the change
 is searched for and followed too, in playback and in every seek. Until that check is
 finished, pictures far from the start can be a few pictures out. The result is
 remembered, so the same pair is in sync at once the next time, until one of the files
 changes. Two frame rates (23.976, 24 and 25) work, whether the film runs faster or has the
-same length. If the two do not look like the same film, nothing changes and the strip says
-`NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM`. Backspace undoes the sync. Sync set
+same length. If the two do not look like the same film, nothing changes, and
+`NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM` stays over the picture until a key
+is pressed. Backspace undoes the sync. Sync set
 by hand (Enter, M, R, or moving B) wins over an automatic result that comes later. Moving
 B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
@@ -54,8 +78,8 @@ speed that its frame rate does not explain.
 
 Space pauses/resumes; left/right seek both files five seconds, and Shift-left/right seek B
 alone (with `--no-auto-sync`, left/right seek A alone).
-0 returns home and 1–9 jump to 10–90% of reference A duration (unavailable
-duration leaves position unchanged); q or Escape quits. PgUp/PgDn seek A to the
+0 returns home and 1–9 jump to 10–90% of reference A duration (an unavailable
+duration leaves the position unchanged; with Alt the digits never jump). Q quits. PgUp/PgDn seek A to the
 previous/next chapter and B follows the current mapping; PgUp more than 5 s into
 a chapter returns to that chapter's start first. Comma/period step both files one
 picture back/forward, and holding period plays the pair until it is released;
@@ -89,7 +113,7 @@ A mode or rate that cannot be
 validated leaves the current relation unchanged and prints the reason
 (`control warning: sync unchanged ...`). The same reasons also show in the
 window: the status strip has a fourth line, always reserved so the picture does
-not resize. While the rates are being measured it reads `CHECKING RATES 3 S -
+not resize. It starts with the picture's size in percent. While the rates are being measured it reads `CHECKING RATES 3 S -
 ANCHORED SYNC NEEDS IT`, then `FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL
 DONE` (the file being read and the seconds spent; ffprobe reports no progress) and
 rotates any timing warnings (`A LABEL 23.81 IS 23.976`, `B DROPPED PICTURES: 20`; see
@@ -163,7 +187,7 @@ the render owner before it pauses either core (it used to wait for the first
 settle pump). A Windows pause from playback waits for 100 ms without new frames,
 then exact-follows B if the covered pair differs. That wait keeps servicing input:
 the wipe split follows a drag, quit is honoured at once, and the controls that
-never touch a picture (help, fullscreen, options dump) run immediately; other keys
+never touch a picture (help, window size, fullscreen, options dump) run immediately; other keys
 pressed meanwhile are queued in order and dispatched afterwards, because a
 control (especially a frame step) must not count the late picture as its own, so
 a frame-affecting key pressed within that 100 ms still waits out the remainder
@@ -318,7 +342,7 @@ directory and removes them on exit. No owner media is used. Each pair opens the
 same fixture twice: 24 fps, 70 seconds, with PCM audio. The `visual_sync` variant is 1080p with alternating colors from internal/testmedia.
 The second variant is
 3840×2160 HEVC 10-bit with HDR10 metadata. The first is 1920×1080 H.264. The 4K fixture uses real PQ conversion.
-Window dimensions default to 1280×720 independently of source-sized measurement
+Measurement windows default to 1280×720 independently of source-sized measurement
 FBOs. Use `--visible --width 2560 --height 1440`, `--fullscreen`, or
 `--resize-stress` (a window resize every two seconds). Reports include repair
 transaction and resize counts, per-episode repair counts, and completed-episode
@@ -363,7 +387,7 @@ elsewhere); the startup `vsync:` line names which one chose. `--profile` also pr
 fast moving bar for judging tearing by eye. See [vsync.md](vsync.md).
 
 `--fullscreen-stress` toggles every three seconds and ignores keyboard input
-except Escape. `--start-paused` preserves the initial paused state with
+except Q. `--start-paused` preserves the initial paused state with
 `--auto-exit`; ordinary launches without an exit duration already start paused.
 For an independent frame-code correctness check, combine `--measure --visible
 --fixture visual_sync --fullscreen-stress --auto-exit 60`. Measurement readback

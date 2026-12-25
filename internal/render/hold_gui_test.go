@@ -240,7 +240,7 @@ func TestForwardHold(t *testing.T) {
 			}
 			injectKey(81, 1, 0)
 			key, _ := takeKey()
-			if key != 256 {
+			if key != keyQuit {
 				return fmt.Errorf("quit lost during seek")
 			}
 			return nil

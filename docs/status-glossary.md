@@ -36,16 +36,16 @@ The third reads like
 | NO MATCH | B has no picture matching A's position, for example when B is shorter or lacks a scene. B holds its last picture until it has one again. |
 | PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED | The picture list could not be read and A and B have different frame rates, so the program keeps playing from the frame rates you declared on the command line without being able to check them. |
 
-The fourth line carries messages. While the picture list (the packet index) is
+The fourth line starts with the size of the picture: `100%` is one screen pixel for each
+pixel of file A. Messages follow. While the picture list (the packet index) is
 being read it shows the progress; a key that was refused or did something other
 than expected replaces it for 5 seconds.
 
 | Message | What it means |
 | --- | --- |
-| SYNCING - COMPARING THE TWO FILES 4 S | The program is comparing short stretches of both files to find out how they line up. You can already play and jump. |
-| SYNCED - B 21.6 S LATER - CHECKING THE REST | B has just been put in place. The rest of the film is still being checked, so far from the start B can still be a few pictures out. |
-| SYNCED - B 21.6 S LATER (- CHANGES ONCE / 2 TIMES) | The whole film is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
-| NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same film after all. |
+| SYNCING 40% (over the picture) | The program is comparing short stretches of both files to find out how they line up; 40% of the places are done. You can already play and jump. Once the third line says SYNCED, B is in place, but far from the start it can still be a few pictures out. |
+| SYNCED - B 21.6 S LATER (over the picture) (- CHANGES ONCE / 2 TIMES) | The whole film is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
+| NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same film after all. Shown over the picture until you press a key, as is the next one. |
 | NOT SYNCED - COULD NOT READ BOTH FILES | Reading or decoding one of the files in the background failed. Nothing was changed; the console says why. |
 | CHECKING RATES 3 S - ANCHORED SYNC NEEDS IT | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. Anchored sync (M, R) becomes available when it ends. |
 | RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED) | The quick check finished. Anchored sync works from the measured rates; the full scan is still running to verify them. |
@@ -66,7 +66,7 @@ than expected replaces it for 5 seconds.
 | SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN - PRESS R` or `RATE DOES NOT FIT PACKETS`. |
 | ANCHORED ... - SKIPPED (mode): (reason) | M passed over a mode that cannot be used and chose the next one, for example SAME CADENCE when the two rates differ. |
 | SKIPPED 2 RATES THAT DO NOT FIT PACKETS | R stepped over rates that do not match the file's picture timing. |
-| SYNC UNDONE - IT IS AS IT WAS BEFORE | Backspace took back the automatic sync. |
+| SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

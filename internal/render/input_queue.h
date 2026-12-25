@@ -4,8 +4,12 @@
 static int repeatable_key(int key) {
   return key == 44 || key == 46 || key == 262 || key == 263;
 }
+// Alt+digit has codes of its own, past every GLFW key: a plain digit jumps through
+// the film. 4 is GLFW_MOD_ALT, 48 to 57 are the digits.
+enum { ALT_DIGIT = 1000 };
 static int key_queue[256], key_head, key_tail;
 static void enqueue_key(int key, int mods) {
+  if ((mods & 4) && key >= 48 && key <= 57) key += ALT_DIGIT - 48;
   int next = (key_tail + 1) % 256;
   if (next != key_head) {
     key_queue[key_tail] = key | ((mods & 1) ? 0x10000 : 0);

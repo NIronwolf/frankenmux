@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -38,8 +39,8 @@ func run() error {
 	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
 	flag.IntVar(&o.ReadbackEvery, "readback-every", 1, "measurement: read back identities every N presents during timed playback (controls always read back)")
 	flag.StringVar(&scratch, "scratch", "", "retain generated measurement fixtures in this scratch directory")
-	flag.IntVar(&o.Width, "width", 1280, "window width")
-	flag.IntVar(&o.Height, "height", 720, "window height")
+	flag.IntVar(&o.Width, "width", 0, "window width; with height (default: the picture at 100% of A or the largest that fits; 1280x720 with --measure)")
+	flag.IntVar(&o.Height, "height", 0, "window height; with width")
 	flag.BoolVar(&o.Visible, "visible", false, "show measurement window")
 	flag.BoolVar(&o.Fullscreen, "fullscreen", false, "start fullscreen")
 	flag.BoolVar(&o.ResizeStress, "resize-stress", false, "resize periodically during playback")
@@ -89,7 +90,10 @@ func run() error {
 			return fmt.Errorf("content offset must be finite")
 		}
 	}
-	if o.Width < 80 || o.Height < 40 {
+	if o.Width != 0 || o.Height != 0 || o.Measure { // A size of one side alone keeps the usual other one.
+		o.Width, o.Height = cmp.Or(o.Width, 1280), cmp.Or(o.Height, 720)
+	}
+	if o.Width != 0 && (o.Width < 80 || o.Height < 40) {
 		return fmt.Errorf("window too small")
 	}
 	o.CanvasWidth, o.CanvasHeight = 1280, 720

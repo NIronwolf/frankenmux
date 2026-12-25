@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/quicksync"
@@ -30,7 +31,7 @@ func TestPairSyncIsStored(t *testing.T) {
 	}
 	// A stored answer is given without looking at the files (these do not exist).
 	out, done := make(chan autoFound, 2), make(chan struct{})
-	autoSync(ctx, paths, store, out, done)
+	autoSync(ctx, paths, store, new(atomic.Int32), out, done)
 	<-done
 	if f := <-out; !f.final || !f.cached || f.err != nil || !reflect.DeepEqual(f.m, want) {
 		t.Errorf("answer %+v", f)
@@ -54,14 +55,13 @@ func TestAutoSyncNotices(t *testing.T) {
 		return m
 	}
 	for want, f := range map[string]autoFound{
-		"SYNCED - B 21.6 S LATER":                                         {m: one(1, 21.563), final: true},
-		"SYNCED - B 0.537 S EARLIER":                                      {m: one(1, -.537), final: true},
-		"SYNCED - NO OFFSET":                                              {m: one(1, 0), final: true},
-		"SYNCED - B 5.4 S EARLIER AT 0.959X SPEED - CHANGES 2 TIMES":      {m: one(.95904, -5.44, -5.36, -5.32), final: true},
-		"SYNCED - B 21.6 S LATER - CHANGES ONCE":                          {m: one(1, 21.563, 22), final: true},
-		"SYNCED - B 1234.5 S EARLIER AT 0.959X SPEED - CHECKING THE REST": {m: one(.95904, -1234.5)},
-		"NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM":             {err: quicksync.ErrNoMatch},
-		"NOT SYNCED - COULD NOT READ BOTH FILES":                          {err: errors.New("x")},
+		"SYNCED - B 21.6 S LATER":                                    {m: one(1, 21.563), final: true},
+		"SYNCED - B 0.537 S EARLIER":                                 {m: one(1, -.537), final: true},
+		"SYNCED - NO OFFSET":                                         {m: one(1, 0), final: true},
+		"SYNCED - B 5.4 S EARLIER AT 0.959X SPEED - CHANGES 2 TIMES": {m: one(.95904, -5.44, -5.36, -5.32), final: true},
+		"SYNCED - B 21.6 S LATER - CHANGES ONCE":                     {m: one(1, 21.563, 22), final: true},
+		"NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM":        {err: quicksync.ErrNoMatch},
+		"NOT SYNCED - COULD NOT READ BOTH FILES":                     {err: errors.New("x")},
 	} {
 		got := ""
 		if f.err != nil {

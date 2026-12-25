@@ -367,6 +367,19 @@ var reentryStall func() bool
 // that draws it. Internal GUI regression seam; nil in the executable.
 var statusHook func(status string)
 
+// pictureHook is the same for the line over the picture.
+var pictureHook func(text string)
+
+// windowState is what the window shows: framebuffer size, percentage and full screen.
+func windowState() (w, h int, percent float64, full bool) {
+	onMain(func() {
+		var cw, ch C.int
+		C.framebuffer_size(&cw, &ch)
+		w, h, percent, full = int(cw), int(ch), float64(C.picture_percent()), C.window_full() != 0
+	})
+	return
+}
+
 func injectKey(k, a, m int) { onMain(func() { C.measurement_key(C.int(k), C.int(a), C.int(m)) }) }
 func injectFocus(f int)     { onMain(func() { C.measurement_focus(C.int(f)) }) }
 func takeKey() (int, int)   { return decodeInput(int(mainInt(func() C.int { return C.input() }))) }

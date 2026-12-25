@@ -36,7 +36,7 @@ func TestStatusGlyphSetMatchesNative(t *testing.T) {
 	if got, want := string(m[1])+"\n", statusGlyphSet; got != want {
 		t.Fatalf("native.c draws %q, statusGlyphSet is %q", got, want)
 	}
-	if n := strings.Count(string(src[strings.Index(string(src), "status_glyphs[][7]"):strings.Index(string(src), "// Each status line")]), "\n  {"); n != len(m[1]) {
+	if n := strings.Count(string(src[strings.Index(string(src), "status_glyphs[][7]"):strings.Index(string(src), "// draw_text draws")]), "\n  {"); n != len(m[1]) {
 		t.Fatalf("%d glyph rows for %d characters", n, len(m[1]))
 	}
 }

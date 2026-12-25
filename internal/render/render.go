@@ -439,6 +439,9 @@ func run(o Options, startupOnly bool) error {
 	// control notice on screen, the file being probed (read from the render
 	// goroutine, written by the indexer) and when probing began.
 	var notices noticeBoard
+	var onPicture noticeBoard // The automatic sync's result, shown over the picture.
+	var autoPercent atomic.Int32
+	autoPercent.Store(-1) // Nothing compared: not started, or the answer was stored.
 	var indexSide atomic.Int32
 	var indexStart time.Time
 	buildIndex := func() {
@@ -459,17 +462,21 @@ func run(o Options, startupOnly bool) error {
 		index <- r
 	}
 
+	natural := [2]int{o.CanvasWidth, o.CanvasHeight}
 	if !o.Measure {
+		var sizes [2][2]int
 		sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
 		best := 0
-		for _, p := range o.Paths {
+		for i, p := range o.Paths {
 			w, h := displaySize(sizeCtx, p)
+			sizes[i] = [2]int{w, h}
 			if w*h > best {
 				best = w * h
-				o.CanvasWidth, o.CanvasHeight = w, h
+				o.CanvasWidth, o.CanvasHeight = canvasSize(w, h)
 			}
 		}
 		done()
+		natural = naturalSize(sizes[0], [2]int{o.CanvasWidth, o.CanvasHeight})
 	}
 	visible := 1
 	if o.Measure && !o.Visible {
@@ -497,7 +504,30 @@ func run(o Options, startupOnly bool) error {
 	if e := mainInt(func() C.int { return C.window_open(C.int(o.Width), C.int(o.Height), C.int(visible)) }); e != 0 {
 		return fmt.Errorf("GLFW/GL initialization: %d", e)
 	}
-	onMain(func() { mainWindow = true; C.context_detach(); C.enable_refresh() })
+	// sizeWindow runs on the window thread.
+	sizeWindow := func(scale float64, center C.int) {
+		var w, h C.int
+		C.window_room(&w, &h)
+		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)))
+		C.size_window(C.int(s[0]), C.int(s[1]), center)
+	}
+	onMain(func() {
+		mainWindow = true
+		C.context_detach()
+		C.enable_refresh()
+		C.set_natural_size(C.int(natural[0]), C.int(natural[1]))
+		if !o.Measure { // The strip's height counts from the first picture on.
+			lines := C.CString(strings.Repeat("\n", stripLines-1))
+			C.status_readout(lines)
+			C.free(unsafe.Pointer(lines))
+		}
+		if o.Width == 0 {
+			sizeWindow(1, 1)
+			if visible != 0 {
+				C.show_window()
+			}
+		}
+	})
 	defer onMainTop(func() { mainWindow = false; C.window_close() })
 	renderer := startRenderer(o.Measure)
 	defer func() {
@@ -811,14 +841,14 @@ func run(o Options, startupOnly bool) error {
 		if o.AutoSync {
 			done := make(chan struct{})
 			defer func() { cancel(); <-done }() // Leave no ffmpeg running.
-			go autoSync(ctx, o.Paths, o.Timings, autoCh, done)
+			go autoSync(ctx, o.Paths, o.Timings, &autoPercent, autoCh, done)
 		}
 	} else {
 		var after chan struct{}
 		if o.AutoSync {
 			after = make(chan struct{})
 			defer func() { cancel(); <-after }() // Leave no ffmpeg running.
-			go autoSync(ctx, o.Paths, o.Timings, autoCh, after)
+			go autoSync(ctx, o.Paths, o.Timings, &autoPercent, autoCh, after)
 		}
 		job := &timingJob{after: after, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
 		if o.NoFullScan {
@@ -834,6 +864,10 @@ func run(o Options, startupOnly bool) error {
 	}
 	uiControl = func(key int) {
 		tapResume = false // as for any key other than a forward tap
+		if scale, ok := sizeKey(key); ok {
+			onMain(func() { sizeWindow(scale, 0) })
+			return
+		}
 		switch key {
 		case keyDumpOptions:
 			dumpOptions()
@@ -1521,7 +1555,7 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		undo, autoWanted = nil, false
-		notices.post(time.Now(), "SYNC UNDONE - IT IS AS IT WAS BEFORE")
+		onPicture.post(time.Now(), "SYNC UNDONE - IT IS AS IT WAS BEFORE")
 		aligning = false
 		if e := follow(); e != nil {
 			return e
@@ -1584,12 +1618,14 @@ func run(o Options, startupOnly bool) error {
 			if mode == syncAuto { // The first answer did not hold up.
 				e = undoAuto()
 			}
-			notices.post(time.Now(), notSyncedNotice(f.err))
+			onPicture.hold(notSyncedNotice(f.err))
 		case mode == syncAuto && reflect.DeepEqual(*o.FrameAlignment.Map, f.m):
-			notices.post(time.Now(), syncedNotice(f))
+			onPicture.post(time.Now(), syncedNotice(f))
 		default:
 			if e = applyAuto(f.m); e == nil {
-				notices.post(time.Now(), syncedNotice(f))
+				if f.final { // Until then the progress is on the picture.
+					onPicture.post(time.Now(), syncedNotice(f))
+				}
 				fmt.Printf("auto-sync applied elapsed_ms=%.0f final=%t cached=%t A=%.6f B=%.6f\n", time.Since(startup).Seconds()*1000, f.final, f.cached, cs[0].framePTS(), cs[1].framePTS())
 			}
 		}
@@ -2132,7 +2168,8 @@ func run(o Options, startupOnly bool) error {
 	}
 
 	pairWaiting := false
-	lastStatus := ""
+	lastStatus, lastPicture := "", ""
+	lastPercent, percentUntil := 0, time.Time{}
 	present := func() {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
@@ -2201,10 +2238,33 @@ func run(o Options, startupOnly bool) error {
 				now := time.Now()
 				timing.fullSide = int(indexSide.Load())
 				line := rotate(timing.lines(now), now)
-				if autoRunning && autoWanted {
-					line = fmt.Sprintf("SYNCING - COMPARING THE TWO FILES %d S", int(time.Since(indexStart).Seconds()))
+				full := C.window_full() != 0
+				if percent := int(math.Round(float64(C.picture_percent()))); !full && percent != lastPercent {
+					if lastPercent != 0 {
+						percentUntil = now.Add(percentDuration)
+					}
+					lastPercent = percent
 				}
-				status += "\n" + noticeLine(notices.active(now), line)
+				status += "\n" + strings.TrimRight(fmt.Sprintf("%d%% %s", lastPercent, noticeLine(notices.active(now), line)), " ")
+				picture := onPicture.active(now)
+				switch {
+				case picture != "":
+				case autoRunning && autoWanted && autoPercent.Load() >= 0:
+					picture = fmt.Sprintf("SYNCING %d%%", autoPercent.Load())
+				case full:
+					picture = notices.active(now) // The strip is not there to show it.
+				case now.Before(percentUntil):
+					picture = fmt.Sprintf("%d%%", lastPercent)
+				}
+				if picture != lastPicture {
+					text := C.CString(picture)
+					C.picture_readout(text)
+					C.free(unsafe.Pointer(text))
+					lastPicture = picture
+					if pictureHook != nil {
+						pictureHook(picture)
+					}
+				}
 			}
 			if status != lastStatus {
 				text := C.CString(status)
@@ -2241,7 +2301,10 @@ func run(o Options, startupOnly bool) error {
 	}
 	dispatchControl := func(key, side int) error {
 		var e error
-		if key != 0 && key != 46 {
+		if key != 0 {
+			onPicture.dismiss()
+		}
+		if key != 0 && key != 46 && key != keyEscape {
 			tapResume = false
 		}
 		switch key {
@@ -2300,8 +2363,10 @@ func run(o Options, startupOnly bool) error {
 			e = setSync(choices)
 		case keyRateChoice:
 			e = rateKey(side)
-		case keyDumpOptions, keyFullscreen, keyHelpH, keyHelpSlash:
-			uiControl(key)
+		default:
+			if isUIKey(key) {
+				uiControl(key)
+			}
 		}
 		return e
 	}
@@ -2559,7 +2624,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		if o.FullscreenStress {
 			key = 0
-		} // Keep automated controls reproducible; Escape still closes.
+		} // Keep automated controls reproducible; Q still closes.
 		e := dispatchControl(key, side)
 		if e != nil {
 			fmt.Printf("control warning: %v\n", e)
@@ -2806,7 +2871,7 @@ func run(o Options, startupOnly bool) error {
 			onMain(func() { C.measurement_key(44, 2, C.int(i%2)) })
 		}
 		onMain(func() { C.measurement_key(81, 1, 0) })
-		if mainInt(func() C.int { return C.poll_events() }) == 0 || mainInt(func() C.int { return C.input() }) != 256 {
+		if mainInt(func() C.int { return C.poll_events() }) == 0 || mainInt(func() C.int { return C.input() }) != keyQuit {
 			return fmt.Errorf("quit blocked by flooded input queue")
 		}
 	}

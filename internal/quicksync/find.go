@@ -25,7 +25,10 @@ var ErrNoMatch = errors.New("the two files do not show the same pictures")
 type Options struct {
 	Started func(*os.Process)      // Called with every ffmpeg process, to lower its priority.
 	Early   func(timeline.TimeMap) // Called with the first answer, when two places agree.
-	Log     func(format string, a ...any)
+	// Called each time another place has been compared, also from several goroutines.
+	// The last of total is finding where the shift changes, which Find's return ends.
+	Progress func(done, total int)
+	Log      func(format string, a ...any)
 }
 
 // Result is a sync and the places it rests on.
@@ -39,6 +42,28 @@ type finder struct {
 	slots chan struct{}
 	a, b  *file
 	scale float64
+
+	mu   gosync.Mutex
+	done int // places compared
+}
+
+// firstPlaces and laterPlaces are where Find compares, as parts of A's length: two
+// first (again elsewhere if neither lines up), then the rest around what they gave.
+// The first two later ones are for a different cut of the opening, which is common.
+// They and the last often show logos or credits that match nothing: that is no evidence.
+var (
+	firstPlaces = [][]float64{{.04, .5}, {.25, .75}}
+	laterPlaces = []float64{.008, .02, .12, .2, .28, .38, .62, .72, .82, .92, .98}
+)
+
+// compared reports one more place, up to most.
+func (f *finder) compared(most int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.opt.Progress != nil && f.done < most {
+		f.done++
+		f.opt.Progress(f.done, len(firstPlaces[0])+len(laterPlaces)+1)
+	}
 }
 
 // Find compares the two files. It returns ErrNoMatch when they do not line up.
@@ -72,13 +97,12 @@ func Find(ctx context.Context, paths [2]string, opt Options) (Result, error) {
 			opt.Early(f.assemble(spots, steps))
 		}
 	}
-	// The first two are for a different cut of the opening, which is common. They and
-	// the last often show logos or credits that match nothing: that is no evidence.
-	places := []float64{.008, .02, .12, .2, .28, .38, .62, .72, .82, .92, .98}
+	places := laterPlaces
 	more := make([]Spot, len(places))
 	known := spots
 	if err := each(len(places), func(i int) (err error) {
 		more[i], err = f.near(ctx, places[i]*f.a.duration, known)
+		f.compared(len(firstPlaces[0]) + len(places))
 		return
 	}); err != nil {
 		return Result{}, err
@@ -178,7 +202,7 @@ func (f *finder) first(ctx context.Context) ([]Spot, error) {
 	}
 	d := f.a.duration
 	length := math.Min(30, d/5)
-	for round, places := range [][]float64{{.04, .5}, {.25, .75}} {
+	for round, places := range firstPlaces {
 		for _, try := range tries {
 			reach := 45.
 			if round > 0 { // Unusual: a long extra opening, or another cut.
@@ -187,6 +211,7 @@ func (f *finder) first(ctx context.Context) ([]Spot, error) {
 			found := make([][]Spot, len(places))
 			if err := each(len(places), func(i int) (err error) {
 				found[i], err = f.look(ctx, places[i]*d, length, -reach, reach, try...)
+				f.compared(len(places))
 				return
 			}); err != nil {
 				return nil, err

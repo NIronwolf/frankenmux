@@ -17,6 +17,12 @@ import (
 // noticeDuration is how long a control notice stays on screen.
 const noticeDuration = 5 * time.Second
 
+// percentDuration is how long the picture shows its new size in percent.
+const percentDuration = 1500 * time.Millisecond
+
+// stripLines is the number of lines of the status strip in an ordinary run.
+const stripLines = 4
+
 // noticeMax is the longest notice, in glyphs. At 12 pixels per glyph this fits a
 // 960-pixel window with its margin.
 const noticeMax = 70
@@ -24,13 +30,14 @@ const noticeMax = 70
 // statusGlyphSet is every character the strip can draw (status_chars in
 // native.c, plus the line break). TestStatusGlyphSetMatchesNative keeps the two
 // in step.
-const statusGlyphSet = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:\n"
+const statusGlyphSet = "0123456789ABCDEFILMNOPRSTX?.- KWHxGYUQV()=:Z%\n"
 
 // noticeBoard holds the one control notice that is on screen. A newer notice
 // replaces an older one.
 type noticeBoard struct {
 	text  string
 	until time.Time
+	held  bool // Stays until dismiss, not for a time.
 }
 
 // post shows text (already glyph-safe; see fitNotice) from now for noticeDuration.
@@ -38,12 +45,22 @@ func (b *noticeBoard) post(now time.Time, text string) {
 	if text == "" {
 		return
 	}
-	b.text, b.until = text, now.Add(noticeDuration)
+	b.text, b.until, b.held = text, now.Add(noticeDuration), false
+}
+
+// hold shows text until dismiss.
+func (b *noticeBoard) hold(text string) { b.text, b.held = text, true }
+
+// dismiss takes a held notice away.
+func (b *noticeBoard) dismiss() {
+	if b.held {
+		b.text, b.held = "", false
+	}
 }
 
 // active is the notice to draw at now, or "".
 func (b *noticeBoard) active(now time.Time) string {
-	if b.text == "" || !now.Before(b.until) {
+	if b.text == "" || !b.held && !now.Before(b.until) {
 		return ""
 	}
 	return b.text
