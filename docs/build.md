@@ -382,6 +382,11 @@ flags are given. `--compare-identity` scores pairs by the encoded frame ID
 instead of the PTS oracle, for retimed or re-encoded fixture paths; PTS-based
 clock and interval columns then describe the differing timestamps, not errors.
 
+`--fixture sync_pop` makes clips for measuring picture against sound, 60 s each, at 23.976,
+24, 25, 29.97, 30, 50, 59.94 and 60 fps, and opens them all in the list. Once a second one
+picture is white, and a 1 kHz tone lasts exactly as long. `--scratch DIR` keeps the files,
+for another player. The app itself still plays without sound.
+
 `long` and `long2398` are the low-entropy shot-list fixtures (see
 `internal/testmedia/README.md`): 1080p, 30 minutes by default
 (`--fixture-minutes`), about 64 MB per side and about a minute to generate.

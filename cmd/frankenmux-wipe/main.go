@@ -33,7 +33,7 @@ func run() error {
 	flag.BoolVar(&o.Debug, "debug", false, "print all effective mpv options for both cores")
 	flag.BoolVar(&o.Measure, "measure", false, "hidden-window synthetic measurement")
 	flag.Float64Var(&o.Duration, "auto-exit", 0, "exit after seconds (measurement defaults to 60)")
-	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), pan (60 fps, a fast white bar on black for judging tearing by eye), long (low-entropy shot list, A 24 / B 25 fps, same timeline) or long2398 (A 23.976 / B 24 fps). Naming a fixture without --measure opens it in an interactive window; press Space to play")
+	flag.StringVar(&fixture, "fixture", "1080", "synthetic pair: 1080, 4k10, visual_sync, mixed (A 24 fps / B 25 fps, same 70 s timeline) retimed (same pictures, A 23.976 / B 25 fps; implies --compare-identity and cadence alignment), pan (60 fps, a fast white bar on black for judging tearing by eye), long (low-entropy shot list, A 24 / B 25 fps, same timeline) long2398 (A 23.976 / B 24 fps) or sync_pop (one white picture and a tone of the same length every second, at eight picture rates, for measuring picture against sound). Naming a fixture without --measure opens it in an interactive window; press Space to play")
 	flag.BoolVar(&fixtureVisual, "fixture-visual-sync", false, "draw the visual-sync pattern (blue/yellow alternating every picture, lower half red every other second) into the 1080, mixed and retimed fixtures, for judging sync by eye")
 	flag.Float64Var(&minutes, "fixture-minutes", 30, "length of the long and long2398 fixtures in minutes (at most 180)")
 	flag.BoolVar(&o.IdentityCorrespondence, "compare-identity", false, "measurement: score pairs by encoded frame ID instead of the PTS oracle (retimed or re-encoded content)")
@@ -103,7 +103,7 @@ func run() error {
 	if o.Duration < 0 {
 		return fmt.Errorf("auto-exit must be nonnegative")
 	}
-	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "mixed" && fixture != "retimed" && fixture != "pan" && fixture != "long" && fixture != "long2398" {
+	if fixture != "1080" && fixture != "4k10" && fixture != "visual_sync" && fixture != "sync_pop" && fixture != "mixed" && fixture != "retimed" && fixture != "pan" && fixture != "long" && fixture != "long2398" {
 		return fmt.Errorf("unknown fixture %q", fixture)
 	}
 	if fixtureVisual && fixture != "1080" && fixture != "mixed" && fixture != "retimed" {
@@ -125,8 +125,8 @@ func run() error {
 	if minutes <= 0 || minutes > 180 {
 		return fmt.Errorf("--fixture-minutes must be in (0, 180]")
 	}
-	if scratch != "" && !o.Measure {
-		return fmt.Errorf("--scratch requires --measure")
+	if scratch != "" && !o.Measure && fixture != "sync_pop" {
+		return fmt.Errorf("--scratch requires --measure or --fixture sync_pop")
 	}
 	// With no paths, a measurement or an explicitly named fixture generates the
 	// synthetic pair; without --measure it opens an interactive window.
@@ -140,6 +140,27 @@ func run() error {
 			dir = scratch
 		} else {
 			defer os.RemoveAll(dir)
+		}
+		if fixture == "sync_pop" {
+			if o.Measure {
+				return fmt.Errorf("--measure cannot use the sync_pop fixture: its pictures carry no numbers")
+			}
+			fmt.Println("generating scratch fixture", fixture)
+			if e := os.MkdirAll(dir, 0o755); e != nil {
+				return e
+			}
+			for i, rate := range testmedia.PopRates {
+				p, e := testmedia.SyncPop(context.Background(), rate, 60, dir)
+				if e != nil {
+					return e
+				}
+				if i < 2 {
+					o.Paths[i] = p
+				} else {
+					o.More = append(o.More, p)
+				}
+			}
+			return render.Run(o)
 		}
 		if fixture == "long" || fixture == "long2398" {
 			// Same unedited shot timeline at two rates (contiguous IDs, which differ
