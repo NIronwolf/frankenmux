@@ -40,7 +40,7 @@ const codeOn, codeOff = "0x999999", "0x666666"
 
 // generatorVersion changes whenever the encoded picture changes, so that stale
 // cached fixtures are never reused.
-const generatorVersion = "4"
+const generatorVersion = "5"
 
 // MotionFrames is how many pictures a Motion bar takes to cross the width. At
 // 60 fps it crosses a 1920 px picture in 1.33 s (24 px per picture).

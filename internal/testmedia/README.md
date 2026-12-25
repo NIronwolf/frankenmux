@@ -96,6 +96,44 @@ detector finds exactly the true cuts and none of the traps. `TestLongShots`
 does the same for the 30-minute 1080p pair when `FRANKENMUX_LONG_DIR` is set.
 
 
+## Auto-alignment fixtures (F1-F10)
+
+These are the fixtures of section 11 of
+[the auto-alignment design note](../../docs/design/auto-alignment.md). All are
+generated at test time. Lists take a size and rate; tests use 160x90.
+
+| # | Entry point | Content and ground truth |
+| --- | --- | --- |
+| F1 | `AlignmentList`, `ShotList.Grade`, `Grades()`, `GradeRatePair` | 6 min; A at 24000/1001, graded B at 25 fps native, resampled and retimed. `RatePair.Piece` and per-side event times |
+| F2 | `OpeningTailList` | A-only 45 s opening and 60 s tail; `Pieces` |
+| F3 | `PatternList` | metronome, sparse, static, strobe, repeated, slow regular |
+| F4 | `DriftVariant`, `Drift.Time` | FFV1 re-encode, timeline runs (1+d) from picture K |
+| F5 | `OffsetRemux` | stream copy with a nonzero container start |
+| F6 | `UnrelatedList(seed)` | independent cut sequences from the same eight looks |
+| F7 | `FlashList` | `FlashCase`: first picture and per-picture luma levels |
+| F8 | `CloseCutList` | `CloseCase`: true changes and the events the detector should report |
+| F9 | `TwinList` | equal-mean cut and dissolve |
+| F10 | `EditFixtures`, `Pieces` | insertions, event-free stretches, two offsets |
+
+`ShotTruth.HardEvents()` lists cuts and flashes (a dropout counts as a flash)
+in picture numbers. `Flicker` holds strobing ranges, whose pictures are in
+neither list. For `CloseCutList` use `CloseCase.Want`, not the truth: the design
+merges cuts 1-2 pictures apart and reads a returning level as a flash. `Pieces`
+gives content correspondence (`B = Ratio*A + Offset`, seconds); whether a long
+event-free stretch should split a suggestion is the matcher's decision
+(`EditFixture.Static` says where it is).
+
+Grade conventions: `Gamma` is the exponent on normalized luma (0.8 lifts),
+`Brightness` is in display codes, and grades never touch the frame code band.
+
+**Ignore the frame code band when detecting.** At 160x90 it covers the top 16
+of 90 rows, and where many ID bits flip at once (around picture 4096, 8192) it
+alone changes the whole-picture 16x9 mean by about 6 codes, the detector's
+floor. Crop `CodeHeight(height)` rows, or skip the top two block rows.
+
+The F1-F10 tests add about 80 s on four cores. Real-size F1 files are opt-in:
+`FRANKENMUX_LONG_DIR=... go test ./internal/testmedia -run TestLongGradeRatePair`.
+
 ## Stream-layout fixtures
 
 `GenerateTracks(ctx, name, TracksVariants()[name], dir)` writes a three-second
