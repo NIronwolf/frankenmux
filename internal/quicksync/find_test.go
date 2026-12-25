@@ -4,6 +4,7 @@ package quicksync
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"math/rand/v2"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
@@ -259,6 +261,30 @@ func TestMixedRates(t *testing.T) {
 			}
 			check(t, r.Map, a, c.b)
 		})
+	}
+}
+
+// A decoder that does not work is passed over, and the others give the same pictures.
+func TestDecoders(t *testing.T) {
+	needFFmpeg(t)
+	path := release{newMovie(9, 20), 24, 1, run(24, 0, 12), false}.write(t, "a")
+	var want *clip
+	for _, ways := range [][]string{{"none"}, {"nonsense", "none"}, {"cuda", "auto", "none"}, {"auto"}} {
+		src, err := open(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &finder{opt: Options{Log: t.Logf}, slots: make(chan struct{}, 1), ways: ways}
+		c, err := f.read(context.Background(), src, 3, 5)
+		if err != nil {
+			t.Fatal(ways, err)
+		}
+		if want == nil {
+			want = c
+		}
+		if len(c.at) != 5*24 || !slices.Equal(c.at, want.at) || !slices.EqualFunc(c.raw, want.raw, bytes.Equal) {
+			t.Errorf("%v: %d pictures, not those of %d", ways, len(c.at), len(want.at))
+		}
 	}
 }
 

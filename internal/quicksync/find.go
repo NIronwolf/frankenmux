@@ -40,6 +40,7 @@ type Result struct {
 type finder struct {
 	opt   Options
 	slots chan struct{}
+	ways  []string // decoders
 	a, b  *file
 	scale float64
 
@@ -48,11 +49,12 @@ type finder struct {
 }
 
 // firstPlaces and laterPlaces are where Find compares, as parts of A's length: two
-// first (again elsewhere if neither lines up), then the rest around what they gave.
+// first, one after the other (again elsewhere if neither lines up), then the rest
+// around what they gave.
 // The first two later ones are for a different cut of the opening, which is common.
 // They and the last often show logos or credits that match nothing: that is no evidence.
 var (
-	firstPlaces = [][]float64{{.04, .5}, {.25, .75}}
+	firstPlaces = [][]float64{{.5, .04}, {.75, .25}}
 	laterPlaces = []float64{.008, .02, .12, .2, .28, .38, .62, .72, .82, .92, .98}
 )
 
@@ -73,7 +75,7 @@ func Find(ctx context.Context, paths [2]string, opt Options) (Result, error) {
 	if opt.Log == nil {
 		opt.Log = func(string, ...any) {}
 	}
-	f := &finder{opt: opt, slots: make(chan struct{}, jobs)}
+	f := &finder{opt: opt, slots: make(chan struct{}, jobs), ways: decoders()}
 	var files [2]*file
 	if err := each(2, func(i int) (err error) { files[i], err = open(ctx, paths[i]); return }); err != nil {
 		return Result{}, err
@@ -149,14 +151,29 @@ func each(n int, do func(int) error) error {
 	return errors.Join(errs...)
 }
 
+// stretch is one place, read from both files.
+type stretch struct {
+	a, b               *clip
+	at, length, lo, hi float64
+}
+
 // look compares length seconds of A from at with B, for shifts from lo to hi at
 // one or more scales that differ too little to need their own reading.
 func (f *finder) look(ctx context.Context, at, length, lo, hi float64, scales ...float64) ([]Spot, error) {
+	c, err := f.take(ctx, at, length, lo, hi, scales...)
+	if err != nil {
+		return nil, err
+	}
+	return f.judge(c, scales...), nil
+}
+
+// take reads what look compares.
+func (f *finder) take(ctx context.Context, at, length, lo, hi float64, scales ...float64) (stretch, error) {
 	at = math.Max(0, math.Min(at, f.a.duration-length))
-	var c [2]*clip
+	c := stretch{at: at, length: length, lo: lo, hi: hi}
 	err := each(2, func(i int) (err error) {
 		if i == 0 {
-			c[0], err = f.read(ctx, f.a, at, length)
+			c.a, err = f.read(ctx, f.a, at, length)
 			return
 		}
 		// Neighbouring scales move the place by a few seconds.
@@ -166,22 +183,24 @@ func (f *finder) look(ctx context.Context, at, length, lo, hi float64, scales ..
 		}
 		from = math.Max(0, from-.5)
 		if to -= from; to < 1 {
-			c[1] = &clip{step: 1 / f.b.fps}
+			c.b = &clip{step: 1 / f.b.fps}
 			return
 		}
-		c[1], err = f.read(ctx, f.b, from, to+.5)
+		c.b, err = f.read(ctx, f.b, from, to+.5)
 		return
 	})
-	if err != nil {
-		return nil, err
-	}
-	c[0].prepare(f.a)
-	c[1].prepare(f.b)
+	return c, err
+}
+
+// judge compares a stretch at each scale.
+func (f *finder) judge(c stretch, scales ...float64) []Spot {
+	c.a.prepare(f.a)
+	c.b.prepare(f.b)
 	out := make([]Spot, len(scales))
 	for i, s := range scales {
-		out[i] = compare(c[0], c[1], s, at, length, lo, hi)
+		out[i] = compare(c.a, c.b, s, c.at, c.length, c.lo, c.hi)
 	}
-	return out, nil
+	return out
 }
 
 // first compares two places over a wide range and settles the scale. It returns
@@ -208,10 +227,34 @@ func (f *finder) first(ctx context.Context) ([]Spot, error) {
 			if round > 0 { // Unusual: a long extra opening, or another cut.
 				reach = math.Min(150, 45+math.Abs(f.b.duration-try[0]*d))
 			}
-			found := make([][]Spot, len(places))
-			if err := each(len(places), func(i int) (err error) {
-				found[i], err = f.look(ctx, places[i]*d, length, -reach, reach, try...)
+			// Read little first: about as far as the running times differ, or around
+			// what the other place gave.
+			small := math.Min(reach, 10+math.Abs(f.b.duration-try[0]*d))
+			if round > 0 {
+				small = reach
+			}
+			taken, found := make([]stretch, len(places)), make([][]Spot, len(places))
+			for i, place := range places {
+				lo, hi := -small, small
+				if i > 0 && anyOK(found[0]) {
+					lo, hi = around(found[0], try)
+				}
+				var err error
+				if taken[i], err = f.take(ctx, place*d, length, lo, hi, try...); err != nil {
+					return nil, err
+				}
+				found[i] = f.judge(taken[i], try...)
 				f.compared(len(places))
+			}
+			// Then look wide where nothing showed. A dark place can hide where the black
+			// bars are until the other one is read, so judge it once more before that.
+			if err := each(len(places), func(i int) (err error) {
+				if !anyOK(found[i]) {
+					found[i] = f.judge(taken[i], try...)
+				}
+				if !anyOK(found[i]) && taken[i].hi-taken[i].lo < 2*reach {
+					found[i], err = f.look(ctx, places[i]*d, length, -reach, reach, try...)
+				}
 				return
 			}); err != nil {
 				return nil, err
@@ -238,6 +281,7 @@ func (f *finder) first(ctx context.Context) ([]Spot, error) {
 				}
 			}
 			if len(best) > 0 {
+				sort.Slice(best, func(i, j int) bool { return best[i].At < best[j].At })
 				return best, nil
 			}
 		}
@@ -245,17 +289,34 @@ func (f *finder) first(ctx context.Context) ([]Spot, error) {
 	return nil, ErrNoMatch
 }
 
+func anyOK(s []Spot) bool { return slices.ContainsFunc(s, func(s Spot) bool { return s.OK }) }
+
+// around is the range of shifts to look at next to a place that lined up.
+func around(s []Spot, scales []float64) (lo, hi float64) {
+	lo, hi = math.Inf(1), math.Inf(-1)
+	for i, v := range s {
+		if v.OK {
+			lo, hi = math.Min(lo, v.shift(scales[i])-4), math.Max(hi, v.shift(scales[i])+4)
+		}
+	}
+	return
+}
+
 // near compares the place at A time at, looking around the shifts already known.
 func (f *finder) near(ctx context.Context, at float64, known []Spot) (Spot, error) {
 	length := math.Min(20, f.a.duration/6)
+	short := math.Min(12, length)
 	if at < .04*f.a.duration {
-		length = math.Min(12, length) // Openings are cut up more: stay within one stretch.
+		length = short // Openings are cut up more: stay within one stretch.
 	}
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, k := range known {
 		lo, hi = math.Min(lo, k.shift(f.scale)), math.Max(hi, k.shift(f.scale))
 	}
-	s, err := f.look(ctx, at, length, lo-4, hi+4, f.scale)
+	s, err := f.look(ctx, at, short, lo-4, hi+4, f.scale)
+	if err == nil && !s[0].OK && length > short {
+		s, err = f.look(ctx, at, length, lo-4, hi+4, f.scale)
+	}
 	if err == nil && !s[0].OK && s[0].Change < minChange {
 		s, err = f.look(ctx, at, length, lo-45, hi+45, f.scale)
 	}
@@ -291,33 +352,20 @@ func (f *finder) narrow(ctx context.Context, p, q Spot, depth int) ([]step, erro
 	if f.same(p, q) {
 		return nil, nil
 	}
-	if q.At-p.At <= 30 || depth == 6 {
+	if q.At-p.At <= 30 || depth == 8 {
 		return f.locate(ctx, p, q)
 	}
-	n := 5
-	if q.At-p.At < 90 {
-		n = 2
-	}
-	lo, hi := p.shift(f.scale), q.shift(f.scale)
-	lo, hi = math.Min(lo, hi), math.Max(lo, hi)
-	const length = 12
-	between := make([]Spot, n)
-	if err := each(n, func(i int) error {
-		at := p.At + (q.At-p.At)*float64(i+1)/float64(n+1)
-		s, err := f.look(ctx, at-length/2, length, lo-2, hi+2, f.scale)
-		if err == nil {
-			between[i] = s[0]
-		}
-		return err
-	}); err != nil {
-		return nil, err
-	}
+	// Halving decodes the least; look at more places only if the middle shows nothing.
 	points := []Spot{p}
-	for _, s := range between {
-		f.log("between", s)
-		if s.OK {
-			points = append(points, s)
+	for _, n := range []int{1, 2, 5} {
+		if len(points) > 1 || n == 5 && q.At-p.At < 90 {
+			break
 		}
+		between, err := f.between(ctx, p, q, n)
+		if err != nil {
+			return nil, err
+		}
+		points = append(points, between...)
 	}
 	if len(points) == 1 {
 		return f.locate(ctx, p, q)
@@ -332,6 +380,28 @@ func (f *finder) narrow(ctx context.Context, p, q Spot, depth int) ([]step, erro
 		out = append(out, s...)
 	}
 	return out, nil
+}
+
+// between compares n places between p and q and returns those that line up.
+func (f *finder) between(ctx context.Context, p, q Spot, n int) ([]Spot, error) {
+	lo, hi := p.shift(f.scale), q.shift(f.scale)
+	lo, hi = math.Min(lo, hi), math.Max(lo, hi)
+	const length = 12
+	between := make([]Spot, n)
+	if err := each(n, func(i int) error {
+		at := p.At + (q.At-p.At)*float64(i+1)/float64(n+1)
+		s, err := f.look(ctx, at-length/2, length, lo-2, hi+2, f.scale)
+		if err == nil {
+			between[i] = s[0]
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	for _, s := range between {
+		f.log("between", s)
+	}
+	return slices.DeleteFunc(between, func(s Spot) bool { return !s.OK }), nil
 }
 
 // locate finds the picture at which the shift changes from p's to q's, by looking

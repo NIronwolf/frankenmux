@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	gosync "sync"
+	"sync/atomic"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
@@ -21,13 +22,32 @@ const (
 	wide, high = 64, 36 // Size the pictures are decoded to, gray.
 	cols, rows = 16, 9  // Size they are compared at, black bars removed.
 	black      = 24     // Darker rows and columns are bars.
-	jobs       = 8      // ffmpeg processes at once.
 )
+
+// How much runs at once, for this machine: ffmpeg processes, and threads of each
+// when it decodes on the processor.
+var (
+	jobs    = max(2, min(8, runtime.NumCPU()/4))
+	threads = max(2, min(8, runtime.NumCPU()/2))
+)
+
+// decoders are the values of ffmpeg's -hwaccel to try, in order; one that fails for
+// a file is not used again for it. The pictures are the same with all. Hardware helps
+// smaller machines, and leaves more of their processor to the player; "auto" takes the
+// processor when there is nothing better. Large machines keep to the processor.
+// NVIDIA's decoder could also shrink the pictures (-resize), but not to the same ones.
+func decoders() []string {
+	if runtime.NumCPU() > 16 {
+		return []string{"none"}
+	}
+	return []string{"cuda", "auto", "none"}
+}
 
 // file is one side of the pair.
 type file struct {
 	path                 string
 	start, duration, fps float64
+	way                  atomic.Int32 // Which of the decoders is in use.
 
 	mu  gosync.Mutex
 	lit int       // Pictures bright enough to tell black bars from the picture,
@@ -79,10 +99,21 @@ func (f *finder) read(ctx context.Context, src *file, from, length float64) (*cl
 		return nil, ctx.Err()
 	}
 	from = math.Max(0, from)
-	threads := max(2, min(8, runtime.NumCPU()/4))
+	for {
+		way := src.way.Load()
+		c, err := f.decode(ctx, src, from, length, f.ways[way])
+		if err == nil || ctx.Err() != nil || int(way) == len(f.ways)-1 {
+			return c, err
+		}
+		f.opt.Log("decoding with %s failed: %v", f.ways[way], err)
+		src.way.CompareAndSwap(way, way+1)
+	}
+}
+
+func (f *finder) decode(ctx context.Context, src *file, from, length float64, hwaccel string) (*clip, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-copyts",
-		"-threads", strconv.Itoa(threads), "-ss", strconv.FormatFloat(from, 'f', 3, 64), "-t", strconv.FormatFloat(length, 'f', 3, 64), "-i", src.path,
-		"-map", "0:v:0", "-vf", fmt.Sprintf("showinfo=checksum=0,scale=%d:%d:flags=area,format=gray", wide, high),
+		"-hwaccel", hwaccel, "-threads", strconv.Itoa(threads), "-ss", strconv.FormatFloat(from, 'f', 3, 64), "-t", strconv.FormatFloat(length, 'f', 3, 64), "-i", src.path,
+		"-map", "0:v:0", "-vf", fmt.Sprintf("sidedata=mode=delete,showinfo=checksum=0,scale=%d:%d:flags=area,format=gray", wide, high),
 		"-fps_mode", "passthrough", "-f", "rawvideo", "-")
 	var out, info bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &info
