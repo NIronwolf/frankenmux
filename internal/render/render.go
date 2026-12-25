@@ -8,7 +8,7 @@ package render
 #cgo linux pkg-config: mpv glfw3 opengl
 #cgo linux LDFLAGS: -ldl
 #cgo windows pkg-config: mpv glfw3
-#cgo windows LDFLAGS: -lopengl32
+#cgo windows LDFLAGS: -lopengl32 -ldwmapi -lshell32
 #include <stdlib.h>
 #include "native.h"
 */

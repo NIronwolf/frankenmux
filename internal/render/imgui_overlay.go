@@ -66,6 +66,7 @@ type overlay struct {
 	hidden  bool // The last frame had nothing to show.
 	settle  int  // Frames still to draw, for layout and hover to come to rest.
 	placed  []barRect
+	items   []barRect
 
 	panel panelState
 	show  int // The release to scroll to, plus one; 0 for none.
@@ -84,6 +85,7 @@ type overlay struct {
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
+	taken   atomic.Pointer[[]barRect] // What takes a press in them; the rest is open, and moves the window.
 	input   atomic.Bool               // Events came in since the last frame.
 	shifted atomic.Bool               // Shift was down at the last press,
 	alted   atomic.Bool               // or Alt.
@@ -142,8 +144,8 @@ func cancelDrag() bool {
 	return true
 }
 
-// overlayWants decides on the startup thread whether an event is ImGui's. A press on a
-// group belongs to it until the release. The split does not follow the mouse on a group or
+// overlayWants decides on the startup thread whether an event is ImGui's. A press on
+// something in a group belongs to it until the release. The split does not follow the mouse on a group or
 // in such a drag.
 func overlayWants(e overlayEvent) bool {
 	o := &ov
@@ -156,7 +158,7 @@ func overlayWants(e overlayEvent) bool {
 		}
 		o.at.Store(&[2]float64{o.x, o.y})
 		was := o.inside
-		o.inside = o.hit(o.x, o.y)
+		o.inside = hit(&o.groups, o.x, o.y)
 		want = o.inside || was || o.pressed
 	case C.ov_leave:
 		want = o.inside
@@ -168,7 +170,7 @@ func overlayWants(e overlayEvent) bool {
 		switch {
 		case e.a != C.GLFW_MOUSE_BUTTON_LEFT:
 		case e.b == C.GLFW_PRESS:
-			want = o.hit(o.x, o.y)
+			want = hit(&o.taken, o.x, o.y)
 			if want {
 				o.shifted.Store(e.mods&C.GLFW_MOD_SHIFT != 0)
 				o.alted.Store(e.mods&C.GLFW_MOD_ALT != 0)
@@ -193,16 +195,41 @@ func overlayWants(e overlayEvent) bool {
 			}
 		}
 	}
-	C.overlay_grab(glfwBool(o.inside || o.pressed))
+	switch {
+	case o.pressed || hit(&o.taken, o.x, o.y):
+		C.overlay_grab(1)
+	case o.inside:
+		C.overlay_grab(2)
+	default:
+		C.overlay_grab(0)
+	}
 	if want {
 		o.input.Store(true)
 	}
 	return want
 }
 
-func (o *overlay) hit(x, y float64) bool {
-	groups := o.groups.Load()
-	return groups != nil && slices.ContainsFunc(*groups, func(r barRect) bool { return r.has(x, y) })
+func hit(places *atomic.Pointer[[]barRect], x, y float64) bool {
+	rects := places.Load()
+	return rects != nil && slices.ContainsFunc(*rects, func(r barRect) bool { return r.has(x, y) })
+}
+
+// take notes that a press from here to there is for something in the current ImGui
+// window, as far as it is not scrolled out of sight.
+func (o *overlay) take(from, to imgui.Vec2) {
+	at, size := imgui.WindowPos(), imgui.WindowSize()
+	r := barRect{float64(max(from.X, at.X)), float64(max(from.Y, at.Y)), float64(min(to.X, at.X+size.X)), float64(min(to.Y, at.Y+size.Y))}
+	if r.x0 < r.x1 && r.y0 < r.y1 {
+		o.items = append(o.items, r)
+	}
+}
+
+// takeScrollBar does so for the scroll bar of a list, if it has one.
+func (o *overlay) takeScrollBar() {
+	if imgui.ScrollMaxY() > 0 {
+		at, size := imgui.WindowPos(), imgui.WindowSize()
+		o.take(imgui.NewVec2(at.X+size.X-imgui.CurrentStyle().ScrollbarSize(), at.Y), imgui.NewVec2(at.X+size.X, at.Y+size.Y))
+	}
 }
 
 func (o *overlay) init() {
@@ -239,6 +266,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	}
 	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
+		o.taken.Store(nil)
 		o.steps.Store(nil)
 		o.hidden = true
 		C.overlay_want(0)
@@ -262,7 +290,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	imgui.NewFrame()
 	// Window units are pixels on Windows and X11, and scaled already on Wayland.
 	unit := io.DisplayFramebufferScale().X
-	o.placed, o.stepAt = nil, nil
+	o.placed, o.items, o.stepAt = nil, nil, nil
 	x, y, wide, high := float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
@@ -286,7 +314,8 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	default:
 		o.pos.held = false
 	}
-	placed := o.placed
+	placed, items := o.placed, o.items
+	o.taken.Store(&items)
 	o.groups.Store(&placed)
 	steps := o.stepAt
 	o.steps.Store(&steps)
@@ -432,6 +461,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	for i := range o.panel.rows {
 		o.row(i, k)
 	}
+	o.takeScrollBar()
 	imgui.EndChild()
 	o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
 	o.flowButton(barHide)
@@ -463,6 +493,7 @@ func (o *overlay) row(i int, k float32) {
 	}
 	imgui.SetNextItemAllowOverlap()
 	clicked := imgui.InvisibleButton("row", imgui.NewVec2(wide, high))
+	o.take(at, imgui.NewVec2(at.X+wide, at.Y+high))
 	hovered := imgui.IsItemHovered()
 	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.cancelled.Load() {
 		o.drag = i + 1

@@ -4,7 +4,7 @@ local/
 # Build output
 /bin/
 /dist/
-/build/bin/
+/build/
 
 # Media and test artifacts
 *.mkv

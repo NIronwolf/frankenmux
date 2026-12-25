@@ -44,7 +44,7 @@ The normal player build (tags `mpvgl,imgui`) links cimgui-go v1.6.1, Dear ImGui 
 Proggy fonts), cimgui and the Dear ImGui OpenGL3 backend. They use MIT terms.
 Dear ImGui also includes stb code under public-domain or MIT terms. The GLFW
 platform adapter has a callback table declaration from cimgui-go's
-`cwrappers/cimgui.h`. GLFW itself remains the system library (zlib/libpng).
+`cwrappers/cimgui.h`. GLFW has its own section below.
 
 Copyright (c) 2022 Allen Dang
 Copyright (c) 2015 Stephan Dilly
@@ -67,6 +67,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## GLFW
+
+zlib licence, which is GPL-compatible. `make wipe` on Linux links an **altered** GLFW 3.5.1 statically: the official source plus
+`third_party/glfw/drag.patch`, which adds the function `glfwDragWaylandWindow`. The patch and the added code are marked as
+a change by this project. Only the patch is in this repository. Other builds use the system's or MSYS2's unaltered GLFW.
+A release must ship this notice and say that its GLFW is altered.
+
+Copyright (c) 2002-2006 Marcus Geelnard
+Copyright (c) 2006-2019 Camilla Löwy
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would
+   be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not
+   be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source
+   distribution.
 
 ## Bundled binaries
 

@@ -11,7 +11,7 @@ prebuilt `cimgui-go` module (C++, so a C++ compiler is needed too). `make wipe` 
 `make wipe-windows-cross` use both tags. With `mpvgl` alone the player has no buttons
 and works by its keys. The first build with `imgui` compiles about a minute and a half
 longer; later ones do not. If GCC itself crashes on that first build (`internal compiler
-error`, seen now and then with GCC 16.2), run it again. System mpv, GLFW and OpenGL remain runtime dependencies;
+error`, seen now and then with GCC 16.2), run it again. System mpv and OpenGL remain runtime dependencies, and so does GLFW except in `make wipe` on Linux;
 redistribution must include applicable GPL notices and sources.
 
 ## Linux
@@ -20,6 +20,20 @@ Install Go matching go.mod, a C compiler, pkg-config, FFmpeg (ffmpeg and ffprobe
 libmpv development headers, GLFW development headers and OpenGL development headers.
 For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
+
+`make wipe` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
+let the mouse move its window, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
+adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
+curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
+`curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev`.
+
+A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only dragging on Wayland. To
+test with ours (`CGO_LDFLAGS` is needed: Go's build cache does not notice what pkg-config finds):
+
+```sh
+glfw=$(scripts/glfw.sh)
+PKG_CONFIG_PATH=$glfw/lib/pkgconfig CGO_LDFLAGS="-O2 -g -L$glfw/lib" go test -tags 'mpvgl imgui' ./internal/render
+```
 
 ```sh
 make check
@@ -49,7 +63,13 @@ F11, or its button, turns full screen on and off. It shows the picture without t
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
-which is manual sync mode or the drag of a release; otherwise it does nothing. Q and the window's close button quit.
+which is manual sync mode or the drag of a release; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
+
+**No border.** The window has no border and no title bar. Drag the film to move it, from the sound panel too;
+the black around the film, the status strip and the open areas of the panel and the row work as well (beside and between the cards and buttons).
+A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
+On Wayland both need the GLFW that `make wipe` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
+the desktop's own way remains: Meta + drag to move, and Meta + drag with the middle or the right button to resize, whichever the desktop is set to.
 
 **The row of controls.** Under the film: one picture back (held down it goes on back), play or pause, one picture forward
 (held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
@@ -232,7 +252,8 @@ are cut at a word boundary with `...`; the console keeps the full text. Runs wit
 The vertical split follows the mouse over the picture, without a click. A thin white line marks
 it and fades out about a second after the mouse rests. The split stays where it was
 when the mouse leaves the picture, and the row, the panel and the buttons do not move it. A click on the
-picture (press and let go in place) holds the split; another click lets it follow again. The sound
+picture (press and let go in place) holds the split; another click lets it follow again, from the next time the mouse moves. A double click leaves the split alone. The split
+keeps still while the button is down, and a drag moves the window instead. The sound
 panel shows one picture, without a split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.
 A build without the `imgui` tag has no row and no buttons; there ? prints the list of all keys to stdout. The [status glossary](status-glossary.md) explains every term in the status

@@ -13,6 +13,7 @@
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxOverlayGeometry(uintptr_t);
 extern int on_startup_thread(void);
+extern int edge_press(double x, double y);
 extern bool frankenmuxOverlayPlatform(void *, int, float *, float *, char *);
 
 static uintptr_t window_id(GLFWwindow *w) {
@@ -34,6 +35,7 @@ static void button(GLFWwindow *w, int b, int action, int mods) {
   double x, y;
   glfwGetCursorPos(w, &x, &y);
   point(w, x, y);
+  if (window_id(w) == 1 && b == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && edge_press(x, y)) return;
   frankenmuxOverlayEvent(window_id(w), ov_button, b, action, mods, 0, 0);
 }
 static void enter(GLFWwindow *w, int entered) {

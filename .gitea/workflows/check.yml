@@ -15,6 +15,10 @@ jobs:
       - name: Install synthetic media tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: make check
+      - name: Build GLFW with our patch
+        run: |
+          sudo apt-get install -y curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev
+          scripts/glfw.sh
   # Cross-compiles the native Windows renderer (cgo, tag mpvgl) with mingw-w64 against
   # MSYS2 mpv/GLFW import libraries. Compile and link only: nothing Windows is executed.
   windows-native:

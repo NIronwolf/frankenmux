@@ -103,7 +103,7 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestHeldSteps` (visible, about 20 seconds): the step keys held down and tapped, with every picture
   shown on the way counted, and the jumps of a minute.
   And `TestSplitFollows` (visible, about 10 seconds, only with the `imgui` tag): the split under the mouse,
-  held by a click, and left alone by the row and the panels.
+  held by a click, and left alone by the row, the panels and a double click, which maximizes the window.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the three
   `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestHeldSteps` and `TestSplitFollows`. The two unanchored diagnostics

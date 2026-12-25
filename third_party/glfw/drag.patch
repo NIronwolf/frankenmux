@@ -1,0 +1,87 @@
+Altered version of GLFW 3.5.1, for frankenmux. GLFW is
+Copyright (c) 2002-2006 Marcus Geelnard, Copyright (c) 2006-2019 Camilla Löwy,
+under the zlib licence; so is this change.
+
+It adds one function, glfwDragWaylandWindow. A Wayland window can only be moved or
+resized through its xdg_toplevel, which GLFW does not give out.
+
+--- a/include/GLFW/glfw3native.h
++++ b/include/GLFW/glfw3native.h
+@@ -554,6 +554,20 @@
+  *  @ingroup native
+  */
+ GLFWAPI struct wl_surface* glfwGetWaylandWindow(GLFWwindow* window);
++
++/*! @brief Lets the compositor move or resize the window with the pointer.
++ *
++ *  Added by frankenmux; not in the official GLFW.  Call it from an event
++ *  callback while the left mouse button is held.  The button counts as released
++ *  afterwards, and its callback is called for that before this returns.
++ *
++ *  @param[in] window The window.
++ *  @param[in] edges 0 to move, or the edges to resize from: top 1, bottom 2,
++ *  left 4, right 8, or the sum of two that meet.
++ *
++ *  @thread_safety This function must only be called from the main thread.
++ */
++GLFWAPI void glfwDragWaylandWindow(GLFWwindow* window, int edges);
+ #endif
+ 
+ #if defined(GLFW_EXPOSE_NATIVE_EGL)
+--- a/src/wl_window.c
++++ b/src/wl_window.c
+@@ -1699,11 +1699,9 @@
+     const int action = (state == WL_POINTER_BUTTON_STATE_PRESSED);
+ 
+     _GLFWwindow* window = wl_surface_get_user_data(_glfw.wl.pointerSurface);
+-    if (window->wl.fallback.decorations)
+-    {
+-        if (action == GLFW_PRESS)
+-            window->wl.fallback.buttonPressSerial = serial;
+-    }
++    // frankenmux: also without decorations, for glfwDragWaylandWindow
++    if (action == GLFW_PRESS)
++        window->wl.fallback.buttonPressSerial = serial;
+ 
+     if (wl_pointer_get_version(pointer) >= WL_POINTER_FRAME_SINCE_VERSION)
+     {
+@@ -3616,5 +3614,39 @@
+     return window->wl.surface;
+ }
+ 
++// frankenmux: not in the official GLFW, see glfw3native.h
++//
++GLFWAPI void glfwDragWaylandWindow(GLFWwindow* handle, int edges)
++{
++    _GLFW_REQUIRE_INIT();
++
++    if (_glfw.platform.platformID != GLFW_PLATFORM_WAYLAND)
++    {
++        _glfwInputError(GLFW_PLATFORM_UNAVAILABLE,
++                        "Wayland: Platform not initialized");
++        return;
++    }
++
++    _GLFWwindow* window = (_GLFWwindow*) handle;
++    assert(window != NULL);
++
++    if (!window->wl.xdg.toplevel ||
++        window->mouseButtons[GLFW_MOUSE_BUTTON_LEFT] != GLFW_PRESS)
++    {
++        return;
++    }
++
++    const uint32_t serial = window->wl.fallback.buttonPressSerial;
++
++    if (edges)
++        xdg_toplevel_resize(window->wl.xdg.toplevel, _glfw.wl.seat, serial, edges);
++    else
++        xdg_toplevel_move(window->wl.xdg.toplevel, _glfw.wl.seat, serial);
++
++    // The compositor has the pointer now and keeps the release to itself
++    _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE,
++                         _glfw.wl.xkb.modifiers);
++}
++
+ #endif // _GLFW_WAYLAND
+ 

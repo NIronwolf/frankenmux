@@ -16,7 +16,11 @@
 #include <dlfcn.h>
 #else
 #include <windows.h>
+#include <dwmapi.h>
 #include <psapi.h>
+#include <shellapi.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
 #endif
 #include "native.h"
 #ifdef _WIN32
@@ -105,7 +109,7 @@ static _Atomic int overlay_frames, overlay_kb, overlay_mouse, overlay_input;
 static double overlay_last;
 void overlay_state(int frames, int kb, int mouse) { overlay_frames = frames; overlay_kb = kb; overlay_mouse = mouse; }
 void overlay_want(int frames) { overlay_frames = frames; }
-void overlay_grab(int pressed) { overlay_mouse = pressed; }
+void overlay_grab(int what) { overlay_mouse = what; }
 void overlay_touch(void) { overlay_input = 1; }
 void overlay_make_main_current(void) { glfwMakeContextCurrent(window); }
 #endif
@@ -318,17 +322,27 @@ static void draw_picture_text(rect r, int w) {
 
 // The mouse on the film (window thread). The split follows it there and stays where it
 // was elsewhere. A click, which is a press let go in place, holds the split; another one
-// lets it follow again.
+// lets it follow again. A press that moves on is a drag and moves the window, which has no
+// title bar; two clicks maximize or restore it. Both work from anywhere the layer does
+// not take the press.
 enum { click_units = 4 };
+static const double double_click = .4; // seconds
 static double mouse_x, mouse_y, press_x, press_y;
 static int film_pressed, film_dragged, split_hold;
+// The last click, and the split before it. After it the split waits for the mouse to
+// move away or for the time of a second click to pass, so a double click never moves it.
+static double click_x, click_y, click_at = -1e9, click_wipe;
+static int click_hold;
+static int just_clicked(void) {
+  return glfwGetTime() - click_at < double_click && fabs(mouse_x - click_x) <= click_units && fabs(mouse_y - click_y) <= click_units;
+}
 static _Atomic double split_shown = -1e9; // When the mouse last moved on the film.
 static int on_film(double *at) {
   int w, h;
   unsigned long long g = geometry;
   rect r = picture_rect(g);
   glfwGetWindowSize(window, &w, &h);
-  if (measuring || single || w <= 0 || h <= 0 || r.w <= 0) return 0;
+  if (measuring || w <= 0 || h <= 0 || r.w <= 0) return 0;
 #ifdef FRANKENMUX_IMGUI
   if (overlay_mouse) return 0;
 #endif
@@ -339,35 +353,131 @@ static int on_film(double *at) {
 }
 static void split_follow(void) {
   double at;
-  if (!on_film(&at)) return;
+  if (single || !on_film(&at)) return;
   split_shown = glfwGetTime();
   if (!split_hold) wipe = at;
 }
+static int on_wayland(void);
+// On Wayland only the desktop moves and resizes windows, and the official GLFW has no
+// call to ask it to. Ours does (third_party/glfw/drag.patch, which make wipe builds in);
+// with the system's this is NULL, and Meta + drag is what remains.
+#ifdef __linux__
+extern void glfwDragWaylandWindow(GLFWwindow *, int edges) __attribute__((weak));
+#endif
+// drag_window moves the window along with the mouse. Not a full screen, and not for a
+// press that a test made up.
+static void drag_window(void) {
+  if (glfwGetWindowMonitor(window) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) return;
+#ifdef __linux__
+  if (on_wayland()) {
+    // The desktop also takes the release, so GLFW reports one from in there.
+    film_pressed = 0;
+    if (glfwDragWaylandWindow) glfwDragWaylandWindow(window, 0);
+    return;
+  }
+#endif
+#ifdef _WIN32
+  // Windows does the rest, with snapping, as for a press on a title bar. It also takes
+  // the release, so GLFW gets one now. Posted, not sent: its loop must not run in here.
+  HWND w = glfwGetWin32Window(window);
+  POINT p;
+  GetCursorPos(&p);
+  LPARAM at = MAKELPARAM(p.x, p.y);
+  film_pressed = 0;
+  ScreenToClient(w, &p);
+  SendMessageW(w, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+  PostMessageW(w, WM_NCLBUTTONDOWN, HTCAPTION, at);
+#else
+  // Both places as they are now: the event's own can be from before the last move.
+  int wx, wy;
+  double x, y;
+  glfwGetWindowPos(window, &wx, &wy);
+  glfwGetCursorPos(window, &x, &y);
+  glfwSetWindowPos(window, wx + (int)(x - press_x), wy + (int)(y - press_y));
+#endif
+}
+// The band inside the window's edges that resizes it on Wayland, as on_window_message has
+// it for Windows. window_edge says which edges a place is at, in the numbers of
+// glfwDragWaylandWindow: top 1, bottom 2, left 4, right 8, and sums for the corners.
+#ifdef __linux__
+static int edge_shown; // What the cursor shows now.
+static GLFWcursor *edge_cursors[11];
+static int window_edge(double x, double y) {
+  if (!on_wayland() || !glfwDragWaylandWindow || glfwGetWindowMonitor(window) || glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) return 0;
+  enum { edge = 10, corner = 24 };
+  int w, h;
+  glfwGetWindowSize(window, &w, &h);
+  if (x < 0 || y < 0 || x >= w || y >= h || (x >= edge && y >= edge && x < w - edge && y < h - edge)) return 0;
+  int vertical = y < corner ? 1 : y >= h - corner ? 2 : 0, across = x < corner ? 4 : x >= w - corner ? 8 : 0;
+  if (vertical && across) return vertical + across;
+  return y < edge || y >= h - edge ? vertical : across;
+}
+// edge_cursor shows by the cursor's shape that the mouse is at an edge.
+static void edge_cursor(double x, double y) {
+  int edge = window_edge(x, y);
+  if (edge == edge_shown || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) return;
+  edge_shown = edge;
+  if (edge && !edge_cursors[edge])
+    edge_cursors[edge] = glfwCreateStandardCursor(edge < 3 ? GLFW_RESIZE_NS_CURSOR : edge == 4 || edge == 8 ? GLFW_RESIZE_EW_CURSOR
+                                                  : edge == 5 || edge == 10 ? GLFW_RESIZE_NWSE_CURSOR : GLFW_RESIZE_NESW_CURSOR);
+  glfwSetCursor(window, edge ? edge_cursors[edge] : NULL);
+}
+int edge_press(double x, double y) {
+  int edge = window_edge(x, y);
+  if (edge) glfwDragWaylandWindow(window, edge);
+  return edge != 0;
+}
+#else
+static void edge_cursor(double x, double y) { (void)x; (void)y; }
+int edge_press(double x, double y) { (void)x; (void)y; return 0; }
+#endif
 void film_move(double x, double y) {
-  if (x == mouse_x && y == mouse_y) return;
+  edge_cursor(x, y);
+  // While the window goes along, the mouse can be at the same place in it each time.
+  if (x == mouse_x && y == mouse_y && !(film_pressed && film_dragged)) return;
   mouse_x = x; mouse_y = y;
-  if (film_pressed && (fabs(x - press_x) > click_units || fabs(y - press_y) > click_units))
-    film_dragged = 1; // Not a click any more: here a drag of the film can move the window (#127).
-  split_follow();
+  if (!film_pressed) {
+    if (just_clicked()) return;
+    click_at = -1e9;
+    split_follow();
+    return;
+  }
+  if (fabs(x - press_x) > click_units || fabs(y - press_y) > click_units) film_dragged = 1;
+  if (film_dragged) drag_window();
 }
 void film_button(int pressed) {
   double at;
   if (pressed) {
-    film_pressed = on_film(&at); film_dragged = 0;
+    film_pressed = !measuring; film_dragged = 0;
+#ifdef FRANKENMUX_IMGUI
+    if (overlay_mouse == 1) film_pressed = 0;
+#endif
     press_x = mouse_x; press_y = mouse_y;
     return;
   }
-  if (film_pressed && !film_dragged) {
-    split_hold = !split_hold;
-    split_follow();
-  }
+  int click = film_pressed && !film_dragged;
   film_pressed = 0;
+  if (!click) return;
+  if (just_clicked()) {
+    wipe = click_wipe; split_hold = click_hold;
+    click_at = -1e9;
+    if (glfwGetWindowMonitor(window)) return;
+    if (glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) glfwRestoreWindow(window);
+    else glfwMaximizeWindow(window);
+    return;
+  }
+  click_x = mouse_x; click_y = mouse_y; click_at = glfwGetTime();
+  click_wipe = wipe; click_hold = split_hold;
+  if (single || !on_film(&at)) return;
+  split_follow(); // Held where it is clicked. Let go, it stays until the mouse moves.
+  split_hold = !split_hold;
 }
 #ifndef FRANKENMUX_IMGUI
 static void on_cursor(GLFWwindow *w, double x, double y) { (void)w; film_move(x, y); }
 static void on_button(GLFWwindow *w, int button, int action, int mods) {
   (void)w; (void)mods;
-  if (button == GLFW_MOUSE_BUTTON_LEFT) film_button(action == GLFW_PRESS);
+  if (button != GLFW_MOUSE_BUTTON_LEFT || (action == GLFW_PRESS && edge_press(mouse_x, mouse_y))) return;
+  film_button(action == GLFW_PRESS);
 }
 #endif
 // split_line is how much of the white line at the split shows: all of it while the mouse
@@ -570,8 +680,8 @@ void measurement_key(int key, int action, int mods) {
 void measurement_physical_key(int key, int action, int mods) {
   if (measuring) on_key(window, key, 0, action, mods);
 }
-// Windows runs its own message loop inside glfwPollEvents for as long as a title
-// bar or border is held. The playback loop waits for its window-thread tasks, so
+// Windows runs its own message loop inside glfwPollEvents for as long as the
+// window is dragged or resized. The playback loop waits for its window-thread tasks, so
 // those must still run meanwhile: onMain posts a message to this hidden window,
 // which Windows' loop dispatches like any other (issue #98).
 #ifdef _WIN32
@@ -607,6 +717,56 @@ static void task_window_close(void) {
   if (w) DestroyWindow(w);
   if (press_hook) UnhookWindowsHookEx(press_hook);
   press_hook = NULL;
+}
+// The window has no border, but Windows only snaps and maximizes one with the styles
+// of a border. So it gets those, and all of it is content: nothing of them shows. A
+// narrow band inside each edge resizes; the corners reach further.
+static WNDPROC glfw_proc;
+static LRESULT CALLBACK on_window_message(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_NCCALCSIZE) {
+    // A window over the whole display would keep a taskbar that hides itself from coming
+    // up: leave it a line of pixels at its edge.
+    RECT *r = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+    MONITORINFO m = {sizeof(m)};
+    if (IsZoomed(w) && !glfwGetWindowMonitor(window) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &m))
+      for (UINT edge = ABE_LEFT; edge <= ABE_BOTTOM; edge++) {
+        APPBARDATA bar = {sizeof(bar)};
+        bar.uEdge = edge; bar.rc = m.rcMonitor;
+        if (!SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar)) continue;
+        if (edge == ABE_LEFT) r->left += 2;
+        if (edge == ABE_TOP) r->top += 2;
+        if (edge == ABE_RIGHT) r->right -= 2;
+        if (edge == ABE_BOTTOM) r->bottom -= 2;
+      }
+    return 0;
+  }
+  if (msg == WM_NCHITTEST && !IsZoomed(w) && !glfwGetWindowMonitor(window)) {
+    RECT r;
+    float scale = 1;
+    GetWindowRect(w, &r);
+    glfwGetWindowContentScale(window, &scale, NULL);
+    int x = (short)LOWORD(lp), y = (short)HIWORD(lp), edge = (int)(10 * scale), corner = (int)(24 * scale);
+    int left = x - r.left, right = r.right - 1 - x, top = y - r.top, bottom = r.bottom - 1 - y;
+    if (left < edge || right < edge || top < edge || bottom < edge) {
+      if (top < corner && left < corner) return HTTOPLEFT;
+      if (top < corner && right < corner) return HTTOPRIGHT;
+      if (bottom < corner && left < corner) return HTBOTTOMLEFT;
+      if (bottom < corner && right < corner) return HTBOTTOMRIGHT;
+      return left < edge ? HTLEFT : right < edge ? HTRIGHT : top < edge ? HTTOP : HTBOTTOM;
+    }
+  }
+  return CallWindowProcW(glfw_proc, w, msg, wp, lp);
+}
+static void borderless(void) {
+  HWND w = glfwGetWin32Window(window);
+  glfw_proc = (WNDPROC)SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)on_window_message);
+  SetWindowLongPtrW(w, GWL_STYLE, GetWindowLongPtrW(w, GWL_STYLE) | WS_THICKFRAME | WS_MAXIMIZEBOX);
+  SetWindowPos(w, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  // Windows 11 would round the corners off the picture and draw a line around it.
+  // Numbers, as older headers lack the names; Windows 10 refuses both, which is fine.
+  DWORD square = 1, no_line = 0xFFFFFFFE; // DWMWCP_DONOTROUND, DWMWA_COLOR_NONE
+  DwmSetWindowAttribute(w, 33, &square, sizeof(square)); // DWMWA_WINDOW_CORNER_PREFERENCE
+  DwmSetWindowAttribute(w, 34, &no_line, sizeof(no_line)); // DWMWA_BORDER_COLOR
 }
 void wake_main(void) {
   HWND w = task_window;
@@ -715,13 +875,14 @@ static int on_wayland(void) {
 }
 // Wayland does not tell a program how much of the display panels leave free. It does
 // size a maximized window, though, before that window is first drawn: ask with one
-// that never is, so nothing shows. Framebuffer pixels, without the title bar.
+// that never is, so nothing shows. Framebuffer pixels.
 static int wayland_room_w, wayland_room_h;
 static void ask_wayland_room(void) {
   wayland_room_w = wayland_room_h = 0;
   glfwDefaultWindowHints();
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
+  glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
   glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
   GLFWwindow *w = glfwCreateWindow(640, 360, "frankenmux", NULL, NULL);
   glfwDefaultWindowHints();
@@ -758,14 +919,11 @@ static GLFWmonitor *window_monitor(void) {
   }
   return best;
 }
-// window_room is the largest content size, in framebuffer pixels, that fits the
-// usable part of the display together with the window's frame.
+// window_room is the usable part of the display, in framebuffer pixels.
 void window_room(int *w, int *h) {
   if (on_wayland() && wayland_room_w) { *w = wayland_room_w; *h = wayland_room_h; return; }
-  int x, y, l = 0, t = 0, r = 0, b = 0;
+  int x, y;
   glfwGetMonitorWorkarea(window_monitor(), &x, &y, w, h);
-  glfwGetWindowFrameSize(window, &l, &t, &r, &b);
-  *w -= l + r; *h -= t + b;
 }
 static int restored_w, restored_h; // size to take once Wayland has un-maximized the window
 // size_window gives the content w x h framebuffer pixels and keeps all of the window
@@ -783,16 +941,15 @@ void size_window(int w, int h, int center) {
     glfwSetWindowSize(window, uw * scale < w - .01 ? uw + 1 : uw, uh * scale < h - .01 ? uh + 1 : uh);
     return;
   }
-  int ax, ay, aw, ah, x, y, l, t, r, b;
+  int ax, ay, aw, ah, x, y;
   glfwGetMonitorWorkarea(window_monitor(), &ax, &ay, &aw, &ah);
-  glfwGetWindowFrameSize(window, &l, &t, &r, &b);
   glfwGetWindowPos(window, &x, &y);
-  int maxx = ax + aw - r - w, maxy = ay + ah - b - h;
-  if (center) { x = (ax + l + maxx) / 2; y = (ay + t + maxy) / 2; }
+  int maxx = ax + aw - w, maxy = ay + ah - h;
+  if (center) { x = (ax + maxx) / 2; y = (ay + maxy) / 2; }
   if (x > maxx) x = maxx;
-  if (x < ax + l) x = ax + l;
+  if (x < ax) x = ax;
   if (y > maxy) y = maxy;
-  if (y < ay + t) y = ay + t;
+  if (y < ay) y = ay;
   glfwSetWindowMonitor(window, NULL, x, y, w, h, 0); // position and size in one step
 }
 static void size_when_restored(void) {
@@ -810,10 +967,9 @@ int window_open(int w, int h, int visible) {
   perf_enabled = 0;
  glfwSetErrorCallback(glfw_error);
 #if defined(__linux__) && defined(GLFW_WAYLAND_LIBDECOR)
-  // libdecor's synchronous decoration commits block dispatch during resize on
-  // some Wayland desktops, even with paused video (see issue6-resize-followup).
-  // Use GLFW's lightweight fallback decorations on Wayland instead. This keeps
-  // border resizing and the full-resolution EGL surface; X11/Win32 are unchanged.
+  // The window has no border, so nothing needs libdecor. Its synchronous commits
+  // block dispatch during resize on some Wayland desktops, even with paused video
+  // (see issue6-resize-followup), so it stays out.
   // GLFW before 3.4 has no libdecor integration or corresponding init hint.
   glfwInitHint(GLFW_WAYLAND_LIBDECOR, GLFW_WAYLAND_DISABLE_LIBDECOR);
 #endif
@@ -841,6 +997,7 @@ int window_open(int w, int h, int visible) {
   // Keep its surface modest; source-sized FBOs are independent.
   glfwWindowHint(GLFW_VISIBLE, visible);
   glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+  glfwWindowHint(GLFW_DECORATED, GLFW_FALSE); // As in mpv: only the picture and the controls.
   canvas_w = w; canvas_h = h;
   window = glfwCreateWindow(w, h, "frankenmux wipe", 0, 0);
   if (!window) {
@@ -855,7 +1012,11 @@ int window_open(int w, int h, int visible) {
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
   wipe = .5; split_shown = -1e9;
-  mouse_x = mouse_y = -1; film_pressed = split_hold = 0;
+  mouse_x = mouse_y = -1; film_pressed = split_hold = 0; click_at = -1e9;
+#ifdef __linux__
+  edge_shown = 0;
+  memset(edge_cursors, 0, sizeof(edge_cursors)); // glfwTerminate has destroyed them.
+#endif
 #ifndef FRANKENMUX_IMGUI
   glfwSetCursorPosCallback(window, on_cursor);
   glfwSetMouseButtonCallback(window, on_button);
@@ -906,6 +1067,7 @@ int window_open(int w, int h, int visible) {
   overlay_main_open(window);
 #endif
 #ifdef _WIN32
+  borderless();
   if (!task_window_open()) fprintf(stderr, "task window creation failed: video will pause while a window is dragged\n");
 #endif
   return 0;

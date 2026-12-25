@@ -14,8 +14,14 @@ build:
 	go build -ldflags '$(LDFLAGS)' -o bin/frankenmux ./cmd/frankenmux
 # imgui adds the buttons (Dear ImGui). Without it the player works by its keys alone.
 WIPE_TAGS := mpvgl imgui
+# On Linux it links GLFW with our patch (scripts/glfw.sh), so that dragging works on Wayland.
+# CGO_LDFLAGS is there for Go's build cache, which does not notice what pkg-config finds.
 wipe:
-	mkdir -p bin
+	@mkdir -p bin; \
+	if [[ $$(uname) == Linux ]]; then \
+	  prefix=$$(scripts/glfw.sh) || exit $$?; \
+	  export PKG_CONFIG_PATH="$$prefix/lib/pkgconfig:$$PKG_CONFIG_PATH" CGO_LDFLAGS="-O2 -g -L$$prefix/lib"; \
+	fi; \
 	CGO_ENABLED=1 go build -tags '$(WIPE_TAGS)' -o bin/frankenmux-wipe ./cmd/frankenmux-wipe
 # Cross-compile the native Windows renderer (tags mpvgl, cgo) on Linux with mingw-w64
 # GCC/G++ and MSYS2 UCRT64 mpv/GLFW import libraries. This catches Windows-only compile and

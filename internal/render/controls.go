@@ -145,7 +145,7 @@ func (b *inputBacklog) next(read func() int) int {
 	return e
 }
 
-// keyQuit is the decoded key code for quit: Q, or the window's close button.
+// keyQuit is the decoded key code for quit: Q, or closing the window from the desktop (Alt+F4).
 const keyQuit = 81
 
 // keyEscape gets out of an action in progress, which is a release being dragged or manual
@@ -251,7 +251,7 @@ var (
 		{keys: "X", action: "swap left and right", edge: "swap left and right", panel: true},
 		{keys: "G / Shift+G", action: "pick the right / left release, or take the mark away", edge: "pick the right / left", panel: true},
 		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the film"},
-		{keys: "Mouse on the film", action: "the split follows it; a click holds the split, another lets it follow again"},
+		{keys: "Mouse on the film", action: "the split follows it; a click holds the split, another lets it follow again; a drag moves the window; a double click maximizes or restores it"},
 		{keys: "Click film", edge: "hold the split, or let it go"},
 		{keys: "Y", action: "manual sync: step the two pictures until they match"},
 		{keys: "Shift+Y", action: "find the automatic sync again", edge: "find the sync again"},

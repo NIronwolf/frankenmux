@@ -55,7 +55,7 @@ func pointerActive() bool {
 		return true
 	}
 	p := ov.at.Load()
-	return p != nil && ov.hit(p[0], p[1])
+	return p != nil && hit(&ov.groups, p[0], p[1])
 }
 
 // forceRedraw is for GUI tests.
@@ -125,6 +125,7 @@ func (o *overlay) button(b barButton, wide float32) {
 		imgui.PopStyleColorV(3)
 	}
 	from, to := imgui.ItemRectMin(), imgui.ItemRectMax()
+	o.take(from, to)
 	placed(name, from, to)
 	switch {
 	case b.key == keyForward || isStepKey(b.key, false) || isStepKey(b.key, true):
@@ -318,6 +319,7 @@ func (o *overlay) positionBar(x0, y, x1, h, k float32) {
 	}
 	imgui.SetCursorScreenPos(imgui.NewVec2(x0, y))
 	imgui.InvisibleButton("position", imgui.NewVec2(x1-x0, h))
+	o.take(imgui.NewVec2(x0, y), imgui.NewVec2(x1, y+h))
 	placed("position", imgui.NewVec2(x0, y), imgui.NewVec2(x1, y+h))
 	unit := imgui.CurrentIO().DisplayFramebufferScale().X
 	p.step = long / float64((x1-x0)*unit)

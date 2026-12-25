@@ -74,6 +74,7 @@ func (o *overlay) soundList(k float32, low bool) {
 	if low {
 		o.soundButtons(k)
 	}
+	o.takeScrollBar()
 	imgui.EndChild()
 	if !low {
 		top := imgui.CursorPosY()
@@ -161,6 +162,7 @@ func (o *overlay) track(i int, k float32) {
 	imgui.SetNextItemAllowOverlap()
 	clicked := imgui.InvisibleButton("track", imgui.NewVec2(wide, high))
 	to := imgui.NewVec2(at.X+wide, at.Y+high)
+	o.take(at, to)
 	placed(fmt.Sprintf("track %d", i), at, to)
 	if clicked {
 		click(keyPutTrack + i)

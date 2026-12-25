@@ -5,6 +5,7 @@
 package render
 
 import (
+	"github.com/AllenDang/cimgui-go/imgui"
 	"math"
 	"testing"
 	"time"
@@ -64,6 +65,10 @@ func TestSplitFollows(t *testing.T) {
 		return true
 	})
 	rest()
+	// The mouse is in window units, which are more than a pixel on a scaled Wayland display.
+	var unit float64
+	currentRenderer.call(func() { unit = float64(imgui.CurrentIO().DisplayFramebufferScale().X) })
+	wide, high = wide/unit, high/unit
 	// The film fills the room beside the panel, or lies in its middle.
 	film := 640 * high / 360
 	x := func(part float64) float64 { return (wide-film)/2 + part*film }
@@ -125,6 +130,7 @@ func TestSplitFollows(t *testing.T) {
 	// A click holds, with a little movement too; a drag is no click.
 	injectMouse(x(.4), y, true, 0)
 	move(x(.4)+2, y)
+	split("pressed", .4, false)
 	injectMouse(x(.4)+2, y, false, 0)
 	split("a click", .4+2/film, true)
 	move(x(.9), y)
@@ -139,7 +145,62 @@ func TestSplitFollows(t *testing.T) {
 	split("a drag, back to where it began", .4+2/film, true)
 	injectMouse(x(.9), y, true, 0)
 	injectMouse(x(.9), y, false, 0)
-	split("another click", .9, false)
+	split("another click, and the split waits for the mouse", .4+2/film, false)
+	move(x(.93), y)
+	split("the mouse moves on", .93, false)
+	move(x(.9), y)
+	injectMouse(x(.9), y, true, 0)
+	move(x(.5), y)
+	split("still during a drag", .9, false)
+	injectMouse(x(.5), y, false, 0)
+	split("after the drag", .9, false)
+	move(x(.9), y)
+
+	// A double click maximizes and restores, and does not move the split, held or not.
+	click := func(px, py float64) {
+		injectMouse(px, py, true, 0)
+		injectMouse(px, py, false, 0)
+	}
+	full := func(want bool) func() bool {
+		return func() bool {
+			w, _, _, _ := windowState()
+			return (w == int(math.Round(wide*unit))+panelBeside()) != want
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	click(x(.9), y)
+	move(x(.2), y)
+	split("held", .9, true)
+	click(x(.2), y)
+	split("the first of two clicks", .9, false)
+	move(x(.2)+1, y)
+	split("a little movement between them", .9, false)
+	click(x(.2)+1, y)
+	split("a double click on the film", .9, true)
+	until("maximized", full(true))
+	time.Sleep(500 * time.Millisecond)
+	click(10, 10)
+	click(10, 10)
+	split("another double click", .9, true)
+	until("restored", full(false))
+	time.Sleep(500 * time.Millisecond)
+	click(x(.6), y)
+	move(x(.6)+10, y)
+	split("following again", .6+10/film, false)
+	// The margin left of the cards of the panel. A single click there does nothing.
+	open := wide + 3
+	click(open, y)
+	time.Sleep(500 * time.Millisecond)
+	split("a click on an open area", .6+10/film, false)
+	click(open, y)
+	click(open, y)
+	until("maximized from the panel", full(true))
+	time.Sleep(500 * time.Millisecond)
+	click(open, y)
+	click(open, y)
+	until("restored again", full(false))
+	time.Sleep(500 * time.Millisecond)
+	move(x(.9), y)
 
 	// One picture: no split and no line.
 	time.Sleep(1400 * time.Millisecond)

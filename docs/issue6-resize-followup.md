@@ -154,6 +154,9 @@ the evidence; repeated runs do not erase it.
 
 ## Paused UHD follow-up: decoration work (2026-11-09)
 
+Since #127 the window has no border at all, so GLFW's fallback decorations described
+here are gone too. libdecor stays off.
+
 The timing-offset change above does not address paused resize. A second controlled
 A/B isolates a separate bottleneck: GLFW's optional libdecor decoration path on
 GNOME Wayland. The fix sets `GLFW_WAYLAND_DISABLE_LIBDECOR` before initialization

@@ -25,7 +25,8 @@ func TestOverlayWants(t *testing.T) {
 	check("pointer with nothing shown", overlayEvent{kind: cursor, x: 15, y: 15}, false)
 	check("press with nothing shown", press, false)
 	check("release with nothing shown", release, false)
-	ov.groups.Store(&[]barRect{{10, 10, 20, 20}})
+	ov.groups.Store(&[]barRect{{10, 10, 30, 20}}) // A button with an open area beside it.
+	ov.taken.Store(&[]barRect{{10, 10, 20, 20}})
 	check("key", overlayEvent{kind: key, a: 'M', b: 1}, false)
 	check("character", overlayEvent{kind: char, a: 'M'}, false)
 	check("wheel", overlayEvent{kind: scroll, y: 1}, false)
@@ -40,6 +41,9 @@ func TestOverlayWants(t *testing.T) {
 	check("pointer off it, still pressed", overlayEvent{kind: cursor, x: 50, y: 50}, true)
 	check("release off it", release, true)
 	check("pointer elsewhere again", overlayEvent{kind: cursor, x: 60, y: 50}, false)
+	check("pointer on the open area", overlayEvent{kind: cursor, x: 25, y: 15}, true)
+	check("press on the open area", press, false)
+	check("its release", release, false)
 	check("other mouse button", overlayEvent{kind: button, a: 1, b: 1}, false)
 }
 
