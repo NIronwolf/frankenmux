@@ -253,6 +253,23 @@ section 12 tests it at differing rates, and this is a deliberate loss of recall 
 Periodic GOP-boundary pumping in low-bitrate encodes looks like evenly spaced small events
 and is caught by G5.
 
+> **Proposed amendment (PR #92), pending owner acceptance.** Detector rules added by the implementation:
+>
+> - The median absolute deviation behind the candidate threshold is at least 0.25 code.
+> - A cluster longer than 8 pictures is motion, not a cut.
+> - A flash also consumes its settling tail.
+> - Strobing is also looked for **before** the adaptive threshold, which a dense strobe
+>   raises. A change is a *break* when it is at least the candidate floor and lands within a
+>   quarter of itself of a picture shown two to four pictures earlier, or is at least 20
+>   codes and does not carry on in the direction of the previous change that large. A 2 s
+>   window with at least 8 breaks, making up at least 40 % of its changes, is `flicker`.
+>   This identifies some strobing, not all of it.
+> - **Busy.** Time is `busy` where an ordinary cut would not have been seen: the change an
+>   edge needed there was more than half the file's typical cut (the median strength of its
+>   cuts), or change went on too long to make any event. It is a label that keeps a stretch
+>   from being `Consistent`, never a refusal. Both values are starting values.
+> - The first measurable transition of a run may be emitted as `Approx` (not matched).
+
 ## 5. How much is scanned, coverage, and cost
 
 Scans are per file. Each side keeps a **signature**: `Scanned` intervals (coverage mask),
@@ -295,6 +312,16 @@ Expected cost (estimates, **unmeasured** until S1):
   key on file identity (ADR 0003: path, size, mtime) **and** the measurement profile,
   panel dimensions, and the detector and measurement implementation versions. That is a
   later decision with its own schema migration.
+
+> **Proposed amendment (PR #92), pending owner acceptance.** Sample handling (sections 3 to 5):
+>
+> - A picture missing inside one generation counts as lost, so every seek must bump the
+>   generation.
+> - A picture one generation measured twice with different values is excluded and counted as
+>   lost. A sample with non-finite luma is excluded and counted as unresolved.
+> - A change that no single generation observed (a *seam* between visits) is unknown:
+>   `unseen change`, kept apart from `lost`.
+> - A lost stretch of at most 1 s still does not break the succession of events.
 
 ## 6. Matching, segmentation, offset, ratio
 
@@ -352,6 +379,16 @@ retried once, split at its largest internal gap, and each half is judged on its 
 neither half passes, the piece is dropped to diagnostics. Passing neighbours with the same
 hypothesis are not re-merged after a split.
 
+> **Proposed amendment (PR #92), pending owner acceptance.** Matching and splitting:
+>
+> - Gradual events pair only with gradual events.
+> - Pieces also split where the events between two matches contradict the alignment: two
+>   neighbouring contrary events on each side that agree on another offset, four on each
+>   side, or five on one side. An event is *contrary* when the other side's changes were
+>   observed for two pictures either side of where it should be and no event there, gradual
+>   included, explains it.
+> - No matched hard pair is dropped: each is in a proposed or a rejected piece.
+
 **6.4 Fit and drift estimate.** Per piece, `r` stays **nominal**; only the offset is fitted
 (median of `u − r·t` over matched hard events). The least-squares slope `s` of the residuals
 against time, with standard error `σ_s = σ_res / √Σ(t − t̄)²` (`σ_res` floored at `τ/√12`
@@ -388,6 +425,37 @@ most these three evaluations and no loop. Anchors are real frame starts, the fir
 each event. Target (hypothesis, to be tested): within 1 picture of the slower grid. A
 picture-for-picture conversion should give 0 pictures; a conversion that resamples by
 duplicating or dropping can place a cut one target picture off.
+
+> **Proposed amendment (PR #92), pending owner acceptance.** Applied evidence (sections 6.5, 6.6 and 8):
+>
+> - At every landmark of an ordinal cadence the mapping must name the exact B packet index.
+> - What is unverified is computed picture by picture through the applied mapping, B pictures
+>   passed over included. A landing repeats that and the clean gate.
+> - Coverage and landmark agreement support an **estimate**. An edit with no detected event
+>   between two landmarks is not observable, so agreement is not a claim about every picture.
+> - Landmarks are matched **timing**: times at which both sides changed. They are not
+>   observed picture correspondences. Only the user's review confirms pictures.
+> - **The picture selected, not only the time.** The 6.5 residual bounds the calculated time
+>   on the other side. Playback shows the picture holding that time, which starts earlier,
+>   so it can be one picture further from the match. At every landmark the selected B picture
+>   must start within one slower-grid picture of the matched B time (plus the 1.1 ms
+>   timestamp tolerance). This holds for the provisional anchor and for every landing, which
+>   is refused with the reason otherwise. A matched cut can still show the previous shot for
+>   that one picture.
+> - **Equal rates, rounded timestamps.** A millisecond of rounding can put a pair's time
+>   offset on the wrong side of a picture boundary. When more than half of the landmarks
+>   agree on a picture-index offset, the provisional anchor is the landmark nearest the
+>   median whose mapping keeps it on every picture of the piece. If none does, it is the two
+>   frame starts that far apart, nearest the median, that do (not necessarily a detected
+>   event). If nothing does, the median stays and the affected pictures are unverified. The
+>   landing anchor passes over landmarks whose mapping does not keep the offset, and anchors
+>   that would newly break it are refused. Stretches next to a landmark off the offset are
+>   `contradicted`.
+> - At different rates there is no constant picture offset to keep. When the median pair is
+>   inside the envelope but selects a wrong picture at some landmark, the anchor is the
+>   nearest pair that does neither. The landing anchor passes over such pairs too.
+> - Anchors with the same time offset as the piece's own land with the same warnings it
+>   carries. A successful landing is not a confirmation.
 
 **6.7 Kind.** The hypothesis picks the alignment kind (section 9) and never invents one:
 `r = 1` gives **timestamp offset** (also when the frame rates differ); `r = fpsA/fpsB ≠ 1`
@@ -433,6 +501,21 @@ as not a suggestion. There is no randomness and no best-guess path.
 Known limits: ambiguity is only visible in the data scanned, so a sequence repeated outside
 the scanned windows cannot be detected. No synthetic trial establishes a false-positive rate
 on real releases; the owner's verification includes unrelated pairs (section 12).
+
+> **Proposed amendment (PR #92), pending owner acceptance.** Gates:
+>
+> - G5 also needs at least 5 gaps, counting only gaps observed throughout on both sides.
+> - G6 also votes on the piece's own events against all of B's, with no 6-pair minimum. G7
+>   has no minimum either, shuffles within the compared scanned intervals, and may stop once
+>   the piece has failed.
+> - G9 also includes the check of the selected pictures (amendment to 6.5 and 6.6).
+> - Unresolved measurements have no position; they are judged once against the whole file.
+> - G8 goes through the applied mapping: loss is a share of pictures, flicker a share of
+>   time. A side that flickers for over 30 % of its whole scanned time proposes nothing.
+>
+> Input bounds: picture rates from 1 to 1,000; packet intervals finite, ordered and of
+> positive length; the offset histogram at most 2^22 bins (about 48 hours of event span on
+> the two sides together at 24 fps). Over any of these, nothing is proposed, with the reason.
 
 ## 8. Drift, edits, boundaries
 
@@ -533,6 +616,12 @@ What #18 must provide (requirements, not shapes):
 
 **Nothing applies automatically.** A scan completing never calls `Apply`. The only caller is
 the user's accept action (test T7).
+
+> **Proposed amendment (PR #92), pending owner acceptance.** Labels and naming (sections 8 and 9): the field sketched as `Verified` is `Consistent`
+> (measured and landmark-consistent, not picture-exact). Besides `hole` and `quiet`, stretches
+> inside a Range can be `unbacked`, `lost`, `unseen change`, `flicker`, `contradicted` or
+> `another picture` or `busy`. One contrary event on each side, or two on one side, labels a stretch
+> `contradicted` without splitting.
 
 ## 10. In-app evidence before accepting
 
