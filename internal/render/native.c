@@ -95,22 +95,15 @@ void bind_startup_thread(void) {startup_thread=1;}
 int on_startup_thread(void) {return startup_thread;}
 static GLFWwindow *window;
 #ifdef FRANKENMUX_IMGUI
-// Dear ImGui spike (#51), compiled only with -tags imgui. The overlay is drawn by
-// Go (imgui_overlay.go) on the render owner right before the swap. Events arrive on
-// the startup thread and ImGui is not thread-safe, so glfwPollEvents and the
-// overlay's CPU frame share overlay_lock.
-#include <pthread.h>
-static pthread_mutex_t overlay_lock = PTHREAD_MUTEX_INITIALIZER;
+#include "imgui_platform.h"
 extern void frankenmuxOverlayFrame(int, int);
+extern void frankenmuxOverlayShutdown(void);
+extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
+extern void frankenmuxOverlayGeometry(uintptr_t);
 static _Atomic int overlay_frames, overlay_kb, overlay_mouse;
 static double overlay_last;
-void overlay_lock_take(void) { pthread_mutex_lock(&overlay_lock); }
-void overlay_lock_drop(void) { pthread_mutex_unlock(&overlay_lock); }
 void overlay_state(int frames, int kb, int mouse) { overlay_frames = frames; overlay_kb = kb; overlay_mouse = mouse; }
-void *native_window(void) { return window; }
 void overlay_make_main_current(void) { glfwMakeContextCurrent(window); }
-void *overlay_context_save(void) { return glfwGetCurrentContext(); }
-void overlay_context_restore(void *c) { glfwMakeContextCurrent((GLFWwindow *)c); }
 #endif
 static unsigned program, vao;
 static int measuring, injecting_key, test_input;
@@ -119,7 +112,7 @@ void set_measurement(int enabled) { measuring = enabled; }
 static _Atomic float wipe = .5;
 static _Atomic int redraw = 1;
 #ifdef FRANKENMUX_IMGUI
-static void overlay_dirty(void) { atomic_store(&redraw, 1); }
+void overlay_dirty(void) { atomic_store(&redraw, 1); }
 #endif
 static _Atomic int framebuffer_w, framebuffer_h;
 static int composed_ids[2] = {-1, -1};
@@ -363,7 +356,14 @@ static void apply_focus(int focused) {if (!focused) forward_pause();}
 // Scripted runs own their inputs, as for keys: a physical focus change (another window
 // taking focus on a shared desktop) must not cancel a scripted hold. Focus loss is
 // injected explicitly through measurement_focus.
-static void on_focus(GLFWwindow *w,int focused) {(void)w;if (measuring || test_input) return;apply_focus(focused);}
+static void on_focus(GLFWwindow *w,int focused) {
+  (void)w;
+#ifdef FRANKENMUX_IMGUI
+  frankenmuxOverlayGeometry(1);
+#endif
+  if (measuring || test_input) return;
+  apply_focus(focused);
+}
 void measurement_focus(int focused) {if(measuring || test_input) apply_focus(focused);}
 static int last_key, last_action, last_mods, last_injected;
 const char *measurement_input_state(void) {
@@ -376,7 +376,8 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   if (measuring && !injecting_key) fprintf(stderr, "measurement ignores physical callback: key=%d scancode=%d action=%d mods=%d queue=%d/%d\n", key, scancode, action, mods, key_head, key_tail);
   (void)scancode;
 #ifdef FRANKENMUX_IMGUI
-  overlay_dirty();
+  if (!injecting_key && action != GLFW_REPEAT)
+    frankenmuxOverlayEvent(1, ov_key, key, action, mods, 0, 0);
   if (overlay_kb && !measuring) return; // a focused widget owns the keyboard
 #endif
   // Automated measurements own their inputs. Physical events still poll for
@@ -406,12 +407,9 @@ void measurement_physical_key(int key, int action, int mods) {
 int poll_events(void) {
   profile_dispatch();
 #ifdef FRANKENMUX_IMGUI
-  pthread_mutex_lock(&overlay_lock);
+  overlay_main_pump();
 #endif
   glfwPollEvents();
-#ifdef FRANKENMUX_IMGUI
-  pthread_mutex_unlock(&overlay_lock);
-#endif
   if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
   return glfwWindowShouldClose(window);
 }
@@ -451,6 +449,9 @@ static void on_refresh(GLFWwindow *w) {
 static void on_size(GLFWwindow *w, int width, int height) {
  atomic_store(&framebuffer_w, width); atomic_store(&framebuffer_h, height);
  if (perf_enabled && !profile_resize_at) profile_resize_at = glfwGetTime();
+#ifdef FRANKENMUX_IMGUI
+ frankenmuxOverlayGeometry(1);
+#endif
  on_refresh(w);
 }
 void enable_refresh(void) {
@@ -483,14 +484,6 @@ static void apply_vsync(void) {
   vsync_interval = interval;
   fprintf(stderr, "vsync: mode=%s source=%s swap_interval=%d\n", vsync_name[vsync_mode], vsync_source_name[vsync_source], interval);
 }
-#ifdef FRANKENMUX_IMGUI
-// Input that only the overlay consumes still has to wake the (otherwise retained)
-// compositor. Installed before ImGui's own chained callbacks.
-static void ov_cursor(GLFWwindow *w, double x, double y) { (void)w; (void)x; (void)y; overlay_dirty(); }
-static void ov_button(GLFWwindow *w, int b, int a, int m) { (void)w; (void)b; (void)a; (void)m; overlay_dirty(); }
-static void ov_scroll(GLFWwindow *w, double x, double y) { (void)w; (void)x; (void)y; overlay_dirty(); }
-static void ov_char(GLFWwindow *w, unsigned c) { (void)w; (void)c; overlay_dirty(); }
-#endif
 int window_open(int w, int h, int visible) {
   if (!on_startup_thread()) return -4;
   redraw = 1;
@@ -533,12 +526,6 @@ int window_open(int w, int h, int visible) {
   composed_ids[0] = composed_ids[1] = -1;
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
-#ifdef FRANKENMUX_IMGUI
-  glfwSetCursorPosCallback(window, ov_cursor);
-  glfwSetMouseButtonCallback(window, ov_button);
-  glfwSetScrollCallback(window, ov_scroll);
-  glfwSetCharCallback(window, ov_char);
-#endif
   glfwGetFramebufferSize(window, &w, &h);
   framebuffer_w = w; framebuffer_h = h;
   glfwMakeContextCurrent(window);
@@ -577,16 +564,25 @@ int window_open(int w, int h, int visible) {
   uniform_view = glGetUniformLocation(program, "view");
   glGenVertexArrays(1, &vao);
   for (int i=0; i<32; i++) { queries[i]=(gpu_query){0}; glGenQueries(1,&queries[i].id); }
+#ifdef FRANKENMUX_IMGUI
+  overlay_main_open(window);
+#endif
   return 0;
 }
 void context_attach(void) { glfwMakeContextCurrent(window); }
 void context_detach(void) { glfwMakeContextCurrent(NULL); }
 void graphics_close(void) {
+#ifdef FRANKENMUX_IMGUI
+  frankenmuxOverlayShutdown();
+#endif
   for (int i=0; i<32; i++) glDeleteQueries(1,&queries[i].id);
   glDeleteVertexArrays(1, &vao);
   glDeleteProgram(program);
 }
 void window_close(void) {
+#ifdef FRANKENMUX_IMGUI
+  overlay_main_close();
+#endif
   glfwDestroyWindow(window); window = NULL;
   glfwTerminate();
 }

@@ -1,19 +1,208 @@
 # Dear ImGui as the widget layer: spike findings, Linux half (#51)
 
-Status: **Linux half only, partly blocked, revised after review of a302be36.** Windows is not
-run (the orchestrator arranges it). Several GUI checks could not be finished because the GPU
+Status at the end of #51: **Linux half only, partly blocked, revised after review of
+a302be36.** Windows runtime work remains pending. Several GUI checks could not be finished because the GPU
 filled up mid-spike (see [Not validated](#not-validated-and-why)). Date: 2026-11-20. Owner
 approval for the `cimgui-go` dependency and the docking/multi-viewport requirement: comments on #51.
 
 **Review revision.** A review found the viewport results were taken with a GL-context bug (the
 prototype could draw the main window's draw data, and take its screenshot, with a secondary
 window's context current). That is fixed in the code (see [Threading and context
-ownership](#threading-and-context-ownership)) but **every viewport run, screenshot and timing
+ownership](#original-threading-and-context-ownership-51)) but **every viewport run, screenshot and timing
 row below was taken before the fix** and the viewport-creation check has not been repeated
 (the GPU had 0.26 GiB free). Timing statements are now observations, not verdicts.
 
 This is a spike: the prototype is behind the `imgui` build tag and is not product code.
 Default builds, `make check` and the Windows cross-build are unchanged (evidence below).
+
+## #89 follow-up
+
+The `imgui` build now has an asynchronous GLFW platform adapter. The #51 results
+below describe the earlier prototype unless this section says otherwise.
+
+### Ownership as implemented
+
+- The startup thread registers application callbacks and publishes initial geometry
+  and monitor bounds. Its callbacks enqueue key, character, pointer, button and
+  wheel events. Focus, geometry and close requests use snapshots. The event queue
+  coalesces adjacent pointer moves and wheel events, and clears the batch and resets
+  input if its 512 slots fill. GLFW dispatch runs with no overlay mutex held.
+- The render owner creates the ImGui context and initializes the OpenGL backend. It
+  publishes readiness, drains input into ImGui's IO API and uses cached platform
+  state for each frame. It queues viewport creation, updates and retirement by
+  window generation. GLFW creates shared contexts, installs callbacks, and applies
+  window changes on the startup thread. A hidden anchor joins the comparison
+  window's share group before the startup thread hands the comparison context to
+  the render owner. Secondary contexts share with the anchor, which is never
+  made current by the application. This follows the
+  [GLFW 3.5.1 Win32 sharing rule](https://www.glfw.org/docs/3.5.1/group__window.html#gaaccd00fafe81e2db94e8cdf55721e055).
+  The render owner skips pending and closed windows, draws and swaps ready ones,
+  and restores the comparison GL context. GLFW's clock drives ImGui with a
+  positive delta even when successive frames read the same timestamp.
+- On Win32, window commands wait in the queue while `glfwPollEvents` is inside a
+  native move/size loop. The render owner has no synchronous request to the startup
+  thread in the overlay path, and callbacks can still publish input and geometry
+  during dispatch. Win32 modal behavior and shared WGL context creation need runtime
+  validation.
+- Shutdown stops accepting input, cancels the theme watcher and disposes of ImGui
+  and the OpenGL backend on the render owner. After it detaches from GL and exits,
+  the startup thread destroys any remaining secondary windows, then the anchor,
+  then the comparison window. It resets the overlay for the next comparison.
+  Viewport retirement releases its held keys and modifiers. Repeated focus
+  requests move to the end of the queue so the latest requested window wins.
+- The adapter uses the platform callback table from cimgui-go v1.6.1. Recheck its
+  layout when upgrading the module. Native Wayland stays in-window. Monitor bounds
+  are captured at startup. The spike does not implement monitor hot-plug, GLFW OS
+  cursor shapes, platform clipboard integration on Linux, or IME composition.
+  If minimizing the comparison produces a zero-size framebuffer, the compositor
+  skips the overlay and detached panels pause until restore. A window manager
+  can also place a panel somewhere other than ImGui requested. A correction
+  absorbed into the post-command snapshot can leave ImGui and the OS disagreeing
+  about where clicks land. The reviewer observed this on both the base and the
+  first #89 revision near the XWayland screen edge.
+
+### Windows build evidence
+
+With MinGW-w64 GCC/G++ 16.2.0 on Linux and the pinned MSYS2 UCRT64 imports from
+`scripts/windows-cross-deps.sh`, the old tagged build failed with 29 distinct
+undefined GLFW names in `imgui_impl_glfw.cpp.obj`. The new tagged build linked
+with the same toolchain and package imports. The GLFW platform adapter uses the
+app's existing GLFW import library. The linker no longer pulls
+`imgui_impl_glfw.cpp.obj` from `cimgui.a`; the PE imports include `glfw3.dll`
+and UCRT, and the binary has no `ImGui_ImplGlfw` symbols. The PE also imports
+`libmpv-2.dll`, `libstdc++-6.dll` and `libgcc_s_seh-1.dll`. Their on-machine
+resolution and WGL behavior are unverified. Both `make check` and the tagged
+license check passed. A cross-compiled layout probe matched the callback table
+offsets against cimgui-go's generated header. The tagged dependency remains
+cimgui-go v1.6.1 (MIT).
+
+`CGO_LDFLAGS_ALLOW='-l:cimgui\.a'` is needed because cimgui-go's Windows cgo
+directive uses the exact-archive form `-l:cimgui.a`, which the tested Go toolchain
+rejects by default. The command permits only that flag. From Linux, run
+`make wipe-imgui-windows-cross` with MinGW-w64 GCC and G++ on PATH. The target
+uses the pinned UCRT64 imports and produces `bin/frankenmux-wipe-imgui-cross.exe`.
+The review rerun used Arch's `mingw-w64-gcc` 16.2.0-2 with its matching
+binutils, headers, CRT and winpthreads packages.
+
+### Linux runtime and timing
+
+Visible XWayland/GLX windows on GNOME/Mutter, NVIDIA GeForce RTX 3090 Ti, swap
+interval 0. Each trial played the same 640×360, 24 fps synthetic clip on both
+sides for eight seconds. The tagged timing trials animated the UI and kept one
+Queue viewport detached. The untagged executable gives playback context with
+fewer presents. The before/after order alternated. The harness sampled GPU
+utilization at 9–57% and free GPU memory at 7,318–9,690 MiB during the matrix.
+There were no allocation failures in these runs. Host load is the one-minute
+Linux load average immediately before and after each run.
+
+| Run | Host load | Presents | mpv mean ms/render | Main swap p99 ms | Overlay mean / max ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Untagged 1 | 7.53 → 10.60 | 208 | 0.307 | 0.393 | — |
+| Before 1 | 10.60 → 9.87 | 536 | 0.288 | 0.381 | 0.849 / 8.080 |
+| After 1 | 9.87 → 9.46 | 549 | 0.209 | 0.083 | 0.462 / 3.530 |
+| Untagged 2 | 10.47 → 9.47 | 196 | 0.303 | 0.661 | — |
+| After 2 | 9.47 → 10.22 | 543 | 0.257 | 0.370 | 0.542 / 12.711 |
+| Before 2 | 10.22 → 10.50 | 539 | 0.219 | 0.069 | 0.735 / 3.543 |
+| Untagged 3 | 10.42 → 10.23 | 194 | 0.201 | 0.152 | — |
+| Before 3 | 10.23 → 11.56 | 554 | 0.212 | 0.075 | 0.800 / 6.586 |
+| After 3 | 11.56 → 13.01 | 549 | 0.219 | 0.077 | 0.434 / 3.191 |
+
+Timing is **inconclusive for render-owner pacing**. Mean overlay time fell in
+all three pairs, while mpv render time and main-window swap p99 moved in both
+directions. Machine load varied between runs. The queued panel swapped
+549, 543 and 549 times, with total secondary swap times of 34.303, 37.788 and
+29.605 ms. Overlay time includes secondary draws and swaps.
+Main-window swap percentiles exclude them. These runs sampled presentation
+timing and playback position. Picture identity and color were out of scope.
+
+| Stress trial | Host load | Created / destroyed | Secondary swaps | Final playback positions A / B (s) | Longest dispatch gap (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 9.46 → 10.47 | 24 / 24 | 257 | 7.958 / 8.000 | 58.528 |
+| 2 | 10.50 → 10.42 | 25 / 25 | 260 | 7.958 / 8.000 | 70.313 |
+| 3 | 13.01 → 15.03 | 25 / 25 | 266 | 7.958 / 8.000 | 88.035 |
+
+All three stress runs exited on schedule without deadlock, failed creates or
+input-queue drops. Some presents and event gaps were long during churn. The
+test exercises the create/draw/destroy path. A separate XWayland trial sent
+`WM_DELETE_WINDOW` to the detached Queue and observed its destruction while
+both playheads continued to 7.958 s. Two consecutive comparisons in one process
+also passed on each of XWayland and native Wayland. XWayland created and retired
+one detached window in each comparison, and Wayland advertised the in-window
+fallback and created none. Native drag/resize and interactive input on two
+physical displays still need dedicated validation.
+
+Reproduce with a tagged executable from base `4615823`, a tagged executable from
+this branch, and optionally an untagged one. The harness opens real windows for
+eight seconds per trial and samples host load and GPU utilization before and after
+each run. It logs playback position, window lifecycle counts and timings. The
+stress alternates showing and omitting the detached Queue every 12 UI frames,
+and requires at least ten real create/destroy cycles, working secondary swaps,
+and both playheads within one second of the scheduled exit.
+
+```sh
+ffmpeg -nostdin -f lavfi -i testsrc2=size=640x360:rate=24 -t 40 \
+  -threads 2 -c:v libx264 -preset ultrafast synthetic.mkv
+python3 docs/spikes/imgui-harness/stress_viewports.py \
+  ./wipe-before ./wipe-after synthetic.mkv ./imgui-runs --no-imgui ./wipe-untagged
+```
+
+#### Review rerun with the share anchor
+
+Three eight-second XWayland trials used a race-instrumented tagged executable.
+All 73 secondary windows were retired, with zero failed creates, dropped input
+events or Go race reports. Both playheads reached 7.958 s or later in every trial.
+The anchor is excluded from the lifecycle counts. GPU utilization sampled
+6–20%, with 10,052–10,092 MiB free. The race detector covers Go memory.
+
+| Trial | Host load | Created / destroyed | Secondary swaps |
+| --- | --- | ---: | ---: |
+| 1 | 6.56 → 8.42 | 24 / 24 | 262 |
+| 2 | 8.42 → 9.28 | 25 / 25 | 267 |
+| 3 | 9.28 → 9.38 | 24 / 24 | 257 |
+
+`make check`, the tagged license check, the tagged render tests with `-race`,
+and `make wipe-imgui-windows-cross` passed. The untagged Linux native C object
+still matches the base byte for byte. The Windows executable still imports
+`glfw3.dll`, `libmpv-2.dll` and the Universal C Runtime. WGL and native modal
+behavior remain laptop checks.
+
+### Windows run checklist
+
+Run in the MSYS2 UCRT64 shell with the comparison dependencies and their runtime
+DLLs on PATH, once the owner has authorized a laptop run.
+
+```sh
+export CGO_LDFLAGS_ALLOW='-l:cimgui\.a'
+CGO_ENABLED=1 go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe-imgui.exe ./cmd/frankenmux-wipe
+ffmpeg -nostdin -f lavfi -i testsrc2=size=640x360:rate=24 -t 60 \
+  -threads 2 -c:v libx264 -preset ultrafast synthetic.mkv
+export FRANKENMUX_IMGUI_MODE=viewports FRANKENMUX_IMGUI_STRESS=1
+./bin/frankenmux-wipe-imgui.exe --auto-exit 15 --profile synthetic.mkv synthetic.mkv
+```
+
+1. Repeat the stress three times. Record toolchain, GPU and driver, display scales
+   and vsync interval, both final playback positions, counts for created,
+   destroyed, failed, input drops, secondary swaps and any hang. Require
+   created = destroyed, no failed creates, and playback advancing during churn.
+2. Unset `FRANKENMUX_IMGUI_STRESS`. Set `FRANKENMUX_IMGUI_DETACH=1` and
+   `FRANKENMUX_IMGUI_DECORATE=1`. Run with `--auto-exit 45 --profile` and hold
+   a native title-bar drag and a border resize for several seconds on the
+   comparison and detached windows. Watch the video advance before releasing
+   the mouse. Confirm repositioning and resizing settle after release. Close
+   the detached window through its native close button and repeat with Alt+F4.
+   Check that Alt and F4 do not stay pressed in ImGui. Reopen by detaching a panel,
+   minimize and restore the comparison window, then exit with a panel still
+   detached. Record whether the panel pauses during minimization and whether
+   input and drawing recover on restore.
+3. Move a detached Settings panel across two displays with different scale.
+   Fullscreen the comparison on the other display and use the panel with mouse
+   and keyboard. Check focus changes, held-key releases, UTF-8 typing, dragging,
+   docking back into the comparison window, and wipe input reaching only the
+   intended surface. Record DPI and z-order observations.
+4. Repeat timing with a single detached panel and with a matched baseline over
+   several passes. Record secondary swap time separately and verify the
+   composed-video and GL-state checks. Windows theme following and IME support
+   remain separate #51 work.
 
 ## Verdicts
 
@@ -36,7 +225,7 @@ the vendored source only, **–** = not run. Nothing was run on Windows.
 | Multi-viewport on native Wayland | **fail, by design** | R + S | `imgui_impl_glfw` clears `PlatformHasViewports` on Wayland (commit "[Docking] Disable multi-viewports under Wayland", 2025-04-26). Backend flags at runtime: 5150 (no 2048 bit) on Wayland, 7198 on X11 |
 | Multi-viewport on XWayland (`GLFW_PLATFORM_X11`) | **partial, pre-fix** | R | Panels became separate X windows; one was dragged with real input to an X window position inside a second *virtual* monitor region of a nested compositor. Not repeated after the context fix. Not shown: a fullscreen comparison plus an interactive panel on another physical display, or mixed display scaling |
 | Detached panel keeps working while the main window is fullscreen | **unresolved** | R, inconclusive | The fullscreen hotkey did not fire in my run (cause not found), so the case was not reached |
-| Render owner creating/destroying platform windows | **not viable as built** | R (X11) + S | Worked on X11 without a crash, but GLFW requires the main thread and the locking has a deadlock path; see [Threading](#threading-and-context-ownership) |
+| Render owner creating/destroying platform windows | **not viable as built** | R (X11) + S | Worked on X11 without a crash, but GLFW requires the main thread and the locking has a deadlock path; see [Threading](#original-threading-and-context-ownership-51) |
 
 **Reading.** Inside the comparison window, ImGui is a workable widget layer on Linux. Detached
 panels are a different matter: they cannot exist on a native Wayland session with this backend,
@@ -44,35 +233,27 @@ and on XWayland they need the comparison window to run on XWayland too. The ADR'
 (a window that never overlays the video) is therefore not only for forms: it is the only way to
 get panels onto a second display on the owner's Wayland session. Details and cost below.
 
-## What was built
-
-Everything is behind `-tags imgui` (plus `mpvgl`):
+## Tagged build and switches
 
 ```sh
 go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe-imgui ./cmd/frankenmux-wipe
 ```
 
-| File | Change |
-| --- | --- |
-| `internal/render/imgui_overlay.go` | New, `//go:build cgo && mpvgl && imgui`. Creates the ImGui context, drives `imgui_impl_glfw` + `imgui_impl_opengl3` against the existing GLFW window, builds four test panels (Settings with a UTF-8 path field, Queue, Components, Spike diagnostics), exports `frankenmuxOverlayFrame` |
-| `internal/render/native.c` | `#ifdef FRANKENMUX_IMGUI` blocks only: overlay hook before `glfwSwapBuffers`, lock around `glfwPollEvents`, event callbacks that wake the retained compositor, keyboard/mouse gating, platform selection by env, screenshot helper, profile line |
-| `internal/render/native.h` | Four declarations under the same `#ifdef` |
-| `go.mod`, `go.sum` | `github.com/AllenDang/cimgui-go v1.6.1` (+2 `go.sum` lines). Module-graph pruning keeps the optional backends' packages and `go.sum` entries out, but not from the graph: `go list -m all` grows from 26 to 35 modules (9 more: cimgui-go, Ebitengine and its gomobile/hideconsole/purego, raylib-go, go-drm-egl, jupiterrider/ffi, golang.org/x/exp), none compiled, none license-audited here. Default builds still change the module graph/download surface |
-| `docs/spikes/imgui-harness/` | The scripts used to drive a private nested Mutter ([Reproduce](#reproduce)) |
+`imgui_overlay.go` drives the ImGui UI and OpenGL backend.
+`imgui_platform.go` and `imgui_platform.c` queue commands and input between the
+render and startup threads. Tagged hooks in `native.c` attach the overlay to the
+comparison compositor. Builds without the tag exclude these hooks and have no
+cimgui-go packages in their dependency graph.
 
-Environment switches (spike only): `FRANKENMUX_IMGUI_MODE=off|panel|dock|viewports`,
-`FRANKENMUX_IMGUI_PLATFORM=x11|wayland`, `FRANKENMUX_IMGUI_ANIMATE=1` (UI frame every ~16 ms,
-worst case), `FRANKENMUX_IMGUI_DETACH=1`, `FRANKENMUX_IMGUI_FONT=<ttf>`,
-`FRANKENMUX_IMGUI_SHOT=<dir>` (+ `_SHOT_AT=<frames>` or a `trigger` file). One comparison per process: the overlay has no shutdown or reset (see Threading).
-
-**Default builds are unchanged.** Every addition in `native.c`/`native.h` is inside
-`#ifdef FRANKENMUX_IMGUI`. `gcc -E -P` of `native.c` without the define is byte-identical before
-and after (5389 lines each, same flags; re-checked after the review fixes), so the Linux and Windows `mpvgl` builds compile the same
-C. `go list -deps -tags mpvgl ./cmd/frankenmux-wipe` contains no `cimgui-go` package. On this
-branch: `make check` passes (exit 0), `make wipe` builds, `go vet -tags 'mpvgl imgui'
-./internal/render/` is clean, and `go-licenses check` with the `make licenses` flags passes with
-the `imgui` tag too. `make wipe-windows-cross` could not run here (`x86_64-w64-mingw32-gcc` is not
-installed on this machine); the argument for "unchanged" is the preprocessor result above.
+Environment switches for the spike include
+`FRANKENMUX_IMGUI_MODE=off|panel|dock|viewports`,
+`FRANKENMUX_IMGUI_PLATFORM=x11|wayland`, `FRANKENMUX_IMGUI_ANIMATE=1`,
+`FRANKENMUX_IMGUI_DETACH=1`, `FRANKENMUX_IMGUI_STRESS=1`,
+`FRANKENMUX_IMGUI_DECORATE=1`, `FRANKENMUX_IMGUI_FONT=<ttf>`, and
+`FRANKENMUX_IMGUI_SHOT=<dir>` with `FRANKENMUX_IMGUI_SHOT_AT=<frames>`
+or a `trigger` file. The [#89 follow-up](#89-follow-up) describes repeat startup
+and the current platform bridge. The implementation details below record the
+original #51 spike.
 
 ## How cimgui-go fits our C-side GLFW
 
@@ -97,7 +278,7 @@ installed on this machine); the argument for "unchanged" is the preprocessor res
   `on_key`/focus callbacks, so those keep working; the extra callbacks added for waking the
   compositor are installed *before* ImGui's so they are chained too.
 
-## Threading and context ownership
+## Original threading and context ownership (#51)
 
 The render owner (a pinned goroutine) owns the GL context; GLFW events are dispatched on the
 startup thread (`glfwPollEvents` from `render.Main`). ImGui is not thread-safe, so the prototype
@@ -118,7 +299,7 @@ explicitly; `RenderDrawData(main)`; screenshot; save the current context;
 context and make the comparison context current again. All earlier viewport visuals and timings
 predate this and must be repeated.
 
-### Problems with the locking design (not fixed)
+### Problems with the original locking design (#51)
 
 1. **A lock across `glfwPollEvents` stalls the owner on Windows.** There the startup thread sits
    in the modal move/resize loop *inside* `glfwPollEvents`, holding the lock for the whole drag;
@@ -141,10 +322,10 @@ predate this and must be repeated.
    **Not validated.**
 
 **Consequence: this harness cannot produce valid Windows multi-viewport evidence.** Any Windows
-run of the current prototype would measure these defects, not the backend. Windows
+run of the original prototype would measure these defects, not the backend. Windows
 multi-viewport acceptance has to wait for the redesign below (or a different decision).
 
-### Coherent redesign (design only, not built, not validated)
+### Original redesign sketch (#51)
 
 Ownership rule: the ImGui context and every `ImGui_ImplGlfw_*`/`ImGui_ImplOpenGL3_*` call belong
 to the render owner; every GLFW window, and every GLFW call that touches window state, belongs
@@ -387,9 +568,10 @@ checked again: 0.26 GiB free, so the viewport-creation recheck was **not** run. 
     secondary rendering, but that is not proof that mpv output or color is unchanged.
 11. Everything on Windows (checklist below).
 
-## Windows checklist (nothing here has been run)
+## Original Windows checklist (#51)
 
-Gate for any Windows evidence: the threading redesign above, or acceptance that results taken
+The #89 checklist above supersedes the build and threading steps here. The original gate for
+Windows evidence was the threading redesign, or acceptance that results taken
 before it only demonstrate its defects. Then:
 
 - Platform-window creation and destruction thread; input and move/size on detached windows.

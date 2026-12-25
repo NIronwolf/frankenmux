@@ -2,7 +2,7 @@ SHELL := bash
 VERSION := $(shell git describe --tags --always --dirty)
 LDFLAGS := -X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(VERSION)
 
-.PHONY: wipe wipe-windows-cross fmt vet test build build-windows license licenses check
+.PHONY: wipe wipe-windows-cross wipe-imgui-windows-cross fmt vet test build build-windows license licenses check
 fmt:
 	@files=$$(gofmt -l $$(find . -name '*.go' -not -path './local/*')); if [[ -n "$$files" ]]; then printf '%s\n' "$$files"; exit 1; fi
 vet:
@@ -20,6 +20,7 @@ wipe:
 # link errors. It runs nothing: Windows tests still only run on the Windows laptop.
 # Needs x86_64-w64-mingw32-gcc, pkg-config, curl, zstd (see docs/build.md).
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc
+WINDOWS_CXX ?= x86_64-w64-mingw32-g++
 wipe-windows-cross:
 	@command -v $(WINDOWS_CC) >/dev/null || { echo '$(WINDOWS_CC) not found (install mingw-w64 GCC)' >&2; exit 1; }
 	@prefix=$$(scripts/windows-cross-deps.sh) || exit $$?; \
@@ -33,6 +34,14 @@ wipe-windows-cross:
 	for src in input_queue refresh_policy defer_policy swap_stats; do \
 	  $(WINDOWS_CC) -std=c99 -Wall -Wextra -Werror -Iinternal/render -c internal/render/testdata/$$src.c -o bin/$$src-cross.o || exit $$?; \
 	done
+# Optional ImGui spike link, separate from the untagged CI build.
+wipe-imgui-windows-cross:
+	@prefix=$$(scripts/windows-cross-deps.sh) || exit $$?; \
+	export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=$(WINDOWS_CC) CXX=$(WINDOWS_CXX) \
+	  PKG_CONFIG_PATH="$$prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$$prefix/lib/pkgconfig" \
+	  CGO_LDFLAGS_ALLOW='-l:cimgui\.a'; \
+	mkdir -p bin && \
+	go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe-imgui-cross.exe ./cmd/frankenmux-wipe
 build-windows:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o bin/frankenmux.exe ./cmd/frankenmux
