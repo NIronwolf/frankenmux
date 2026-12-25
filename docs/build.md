@@ -32,12 +32,35 @@ The window is resizable and maximizable. F toggles fullscreen and restores the
 previous window placement. The compositor fits its fixed-resolution comparison
 canvas into the framebuffer with black letterboxing; resize never stretches it.
 
-Space pauses/resumes; left/right seek A five seconds, and Shift-left/right seek B.
+**Automatic sync.** Two files that are opened are synced by themselves. Playback and
+controls work from the start; meanwhile the app decodes a few short stretches of both
+files in the background and compares the pictures. After some seconds B moves into place
+and the strip says so, for example `SYNCED - B 21.6 S LATER - CHECKING THE REST`. The rest
+of the film is then checked at ten places. If the offset changes along the way, the change
+is searched for and followed too, in playback and in every seek. Until that check is
+finished, pictures far from the start can be a few pictures out. The result is
+remembered, so the same pair is in sync at once the next time, until one of the files
+changes. Two frame rates (23.976, 24 and 25) work, whether the film runs faster or has the
+same length. If the two do not look like the same film, nothing changes and the strip says
+`NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM`. Backspace undoes the sync. Sync set
+by hand (Enter, M, R, or moving B) wins over an automatic result that comes later. Moving
+B with the Shift keys after the sync corrects it for the whole film. `--no-auto-sync`
+turns all of this off; `--aligned-*` and `--offset-*` flags do too.
+
+It can miss a sync, or part of one: when one release has far more material before the film
+(over about 45 seconds; up to two and a half minutes is tried in a second round), when an
+inserted scene is undone again between two of the places checked, or when a file runs at a
+speed that its frame rate does not explain.
+
+Space pauses/resumes; left/right seek both files five seconds, and Shift-left/right seek B
+alone (with `--no-auto-sync`, left/right seek A alone).
 0 returns home and 1–9 jump to 10–90% of reference A duration (unavailable
 duration leaves position unchanged); q or Escape quits. PgUp/PgDn seek A to the
 previous/next chapter and B follows the current mapping; PgUp more than 5 s into
-a chapter returns to that chapter's start first. Comma/period step A
-backward/forward; Shift-comma/period step B. A forward tap steps once. Tapped
+a chapter returns to that chapter's start first. Comma/period step both files one
+picture back/forward, and holding period plays the pair until it is released;
+Shift-comma/period step B alone. With `--no-auto-sync`, comma/period step A alone and the
+following applies to A as it does to B. A forward tap steps once. Tapped
 during playback, it steps the selected side once and playback resumes on release,
 keeping the stepped pair as the new alignment. Holding past 180 ms plays only the
 selected side until release, then stays paused. The side is captured at press;

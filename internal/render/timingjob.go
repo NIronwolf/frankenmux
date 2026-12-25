@@ -40,6 +40,7 @@ type timingJob struct {
 	throttle *throttleStatus // Whether low priority and pausing took effect; may be nil.
 	samples  chan<- sampledMsg
 	full     chan<- indexed
+	after    <-chan struct{} // The full scan waits for this, so it does not slow the automatic sync down; may be nil.
 }
 
 // entries opens each file's cache handle once (a file named twice shares one).
@@ -105,6 +106,13 @@ func (j *timingJob) run(ctx context.Context) {
 	}
 	if j.noFull || ctx.Err() != nil {
 		return
+	}
+	if j.after != nil {
+		select {
+		case <-j.after:
+		case <-ctx.Done():
+			return
+		}
 	}
 	// Full scan, side by side (a pair that names one file reads it once).
 	t := time.Now()

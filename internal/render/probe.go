@@ -140,6 +140,7 @@ type Options struct {
 	VSyncSource                                     string // Where VSync came from, for the startup line: "default" (empty), "setting" or "flag".
 	NoBrightness                                    bool   // Do not measure picture brightness during playback (brightness.go).
 	SuggestAlignment                                bool   // Let the S key suggest an alignment (review.go). Off until the tuning results are reviewed.
+	AutoSync                                        bool   // Find how the files line up when the pair opens and follow it (autosync.go). The plain arrow and step keys then move both files.
 	ReadbackEvery                                   int    // Measurement: sample readbacks every N presents during timed playback (<=1: every present).
 	RequireBudgetEvidence                           bool   // Measurement: a mixed-rate budget run with too few dated samples fails instead of reporting insufficient evidence.
 }

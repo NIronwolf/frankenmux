@@ -176,3 +176,47 @@ func TestTimingTableAddedToV1Database(t *testing.T) {
 		t.Fatalf("the old probe row was lost: %d", n)
 	}
 }
+
+func TestPairKeyNamesBothFiles(t *testing.T) {
+	dir := t.TempDir()
+	c, _, _ := openTest(t, filepath.Join(dir, "cache"))
+	ctx := context.Background()
+	paths := [2]string{filepath.Join(dir, "a.mkv"), filepath.Join(dir, "b.mkv")}
+	keys := func() (k [2]TimingKey) {
+		for i, p := range paths {
+			var err error
+			if k[i], err = c.TimingKey(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return k
+	}
+	has := func(k TimingKey) bool {
+		_, ok, err := c.GetTiming(ctx, k, TimingPair, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	writeFile(t, paths[0], "one film")
+	writeFile(t, paths[1], "another release")
+	k := keys()
+	if err := c.PutTiming(ctx, PairKey(k[0], k[1]), TimingPair, 1, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !has(PairKey(k[0], k[1])) || has(PairKey(k[1], k[0])) || has(k[0]) {
+		t.Error("the record belongs to this pair in this order only")
+	}
+	// Changing either file makes it read as absent.
+	for i := range paths {
+		writeFile(t, paths[i], "changed contents")
+		if n := keys(); has(PairKey(n[0], n[1])) {
+			t.Errorf("file %d changed, but the record is still used", i)
+		}
+		writeFile(t, paths[i], []string{"one film", "another release"}[i])
+		k = keys()
+		if err := c.PutTiming(ctx, PairKey(k[0], k[1]), TimingPair, 1, []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

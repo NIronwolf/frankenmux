@@ -17,6 +17,11 @@ the same content moments in both. We detect those moments on each side, match th
 sequences, and **suggest** an alignment. The user inspects the matched events and accepts or
 dismisses. Accepting sets the alignment through #18. Nothing is applied automatically.
 
+> **2026-12-25:** opening a pair now syncs it by itself, by a different and much faster
+> method (#103, `internal/quicksync`, [ADR 0004 amendment](../decisions/0004-scoped-alignment-no-matching-frame.md#amendment-2026-12-25-automatic-sync-covers-the-whole-film)).
+> This note describes the older watch-and-measure suggestions (`--suggest-alignment`),
+> which still work as written here.
+
 In scope: viewing alignment only. Out of scope: normalising or compensating the displayed
 picture, audio-based sync, applying any offset to a combined output, track retiming,
 frame-rate conversion, merging. A suggestion never authorizes any of those (brief 05:

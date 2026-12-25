@@ -122,6 +122,10 @@ func (m *memStore) Entry(_ context.Context, path string) (TimingEntry, error) {
 	return memEntry{m, filepath.Base(path)}, nil
 }
 
+func (m *memStore) Pair(_ context.Context, paths [2]string) (TimingEntry, error) {
+	return memEntry{m, filepath.Base(paths[0]) + "+" + filepath.Base(paths[1])}, nil
+}
+
 type memEntry struct {
 	m   *memStore
 	key string

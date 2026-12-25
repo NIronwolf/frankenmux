@@ -5,6 +5,7 @@
 - **Issue:** #68 (design note: [auto-alignment](../design/auto-alignment.md), section 9,
   decision 7; the contract itself is decision 2, implemented under #67)
 - **Date:** 2026-11-21
+- **Amended:** 2026-12-25, see [Amendment: automatic sync covers the whole film](#amendment-2026-12-25-automatic-sync-covers-the-whole-film)
 
 ## Context
 
@@ -129,3 +130,34 @@ note, decision 2) and an ADR change (decision 7).
   validated at runtime.
 - To revisit: if the single label proves confusing in the owner's review of the strip view,
   split the counters then. That would be a new amendment.
+
+## Amendment 2026-12-25: automatic sync covers the whole film
+
+Decided by the owner on 2026-12-25 for issue #103. A pair that is opened is synced by
+itself within seconds. Four things change:
+
+1. **A second decoder is allowed for short background reads.** The app may run ffmpeg
+   next to the two playing cores to decode short, small stretches of both files. It
+   only reads. Playback and controls never wait for it. ADR 0002's two playing cores and
+   one GL context are unchanged.
+2. **A confident sync is applied without asking.** Backspace undoes it, and a sync set
+   by hand always wins over an automatic result that arrives later. When the pictures at
+   the places compared do not support a sync, nothing is applied and the window says so.
+   Suggestions from watched cuts (`--suggest-alignment`) are still reviewed first.
+3. **It covers the whole film.** For this sync, points 5 and 6 above no longer hold B
+   outside a matched Range: there is no such outside. The alignment (kind `WholeFilm`)
+   carries a `TimeMap`: one speed, and a list of segments that each say from which A time
+   on which offset applies. B follows from one segment to the next.
+4. **B still shows no match where it has no picture:** before its start, after its end,
+   and inside material only A has. That is the original meaning of the state in ADR 0002
+   item 4, with the same handling (never scored, never repaired, B holds). One exception
+   keeps playback smooth: over less than half a second of A-only material B is not held;
+   the next repair puts it right.
+
+Unchanged: scoped alignments (an accepted suggestion) keep their Range and points 1 to 6,
+A is the reference clock, and a correction is one paired repair per episode. A repair is
+also how playback follows a change of offset, so a change costs a short hitch.
+
+The `TimeMap` is in seconds, not pictures, and is stored per pair of files, so later code
+can place audio, commentary or subtitles of one release on the pictures of the other
+(`render.LoadPairSync`). Preparing pairs ahead of time is not part of this decision.

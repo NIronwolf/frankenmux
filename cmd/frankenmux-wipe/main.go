@@ -23,7 +23,7 @@ func main() {
 func run() error {
 	var o render.Options
 	var fixture, scratch string
-	var fixtureVisual bool
+	var fixtureVisual, noAutoSync bool
 	var minutes float64
 	var alignment timeline.FrameAlignment
 	alignment.Anchors = [2]float64{math.NaN(), math.NaN()}
@@ -57,6 +57,7 @@ func run() error {
 	flag.BoolVar(&o.NoFullScan, "no-full-scan", false, "do not run the background full packet scan: rates stay as measured by the quick sampled check, and exact stepping, the measurement oracle and dropped-picture positions are unavailable")
 	flag.BoolVar(&o.NoBrightness, "no-brightness", false, "do not measure the brightness of the pictures being played (used for alignment suggestions); it also stops by itself when playback drops pictures or the GPU is too slow")
 	flag.BoolVar(&o.SuggestAlignment, "suggest-alignment", false, "let the S key suggest an alignment from the cuts seen so far, to review and accept or dismiss (experimental)")
+	flag.BoolVar(&noAutoSync, "no-auto-sync", false, "do not find out how the two files line up when they are opened; the arrow and step keys then move A alone")
 	flag.Float64Var(&o.IndexDelay, "index-delay", 0, "diagnostic: delay packet-index installation in seconds")
 	flag.Var(timeline.RateFlag(&alignment.Cadences[0]), "aligned-fps-a", "explicit A cadence: same unedited ordered pictures; requires B cadence and both anchors; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
 	flag.Var(timeline.RateFlag(&alignment.Cadences[1]), "aligned-fps-b", "explicit B cadence; mutually exclusive with aligned-fps; decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
@@ -64,10 +65,13 @@ func run() error {
 	flag.Float64Var(&alignment.Anchors[0], "aligned-frame-a", math.NaN(), "local PTS of an explicitly identified corresponding picture in A")
 	flag.Float64Var(&alignment.Anchors[1], "aligned-frame-b", math.NaN(), "local PTS of that corresponding picture in B")
 	flag.Parse()
-	alignmentRequested, fixtureRequested, vsyncRequested := false, false, false
+	alignmentRequested, fixtureRequested, vsyncRequested, offsetRequested := false, false, false, false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "vsync" {
 			vsyncRequested = true
+		}
+		if f.Name == "offset-a" || f.Name == "offset-b" {
+			offsetRequested = true
 		}
 		if f.Name == "fixture" || f.Name == "fixture-visual-sync" {
 			fixtureRequested = true
@@ -208,6 +212,8 @@ func run() error {
 		}
 	} else if flag.NArg() == 2 {
 		o.Paths = [2]string{flag.Arg(0), flag.Arg(1)}
+		// A sync given on the command line is the one to use.
+		o.AutoSync = !noAutoSync && !o.Measure && !alignmentRequested && !offsetRequested
 		if !o.Measure {
 			// Real files: remember their measured timing between runs. A failure
 			// to open the cache only costs the re-measuring.

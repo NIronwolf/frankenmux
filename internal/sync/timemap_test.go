@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package sync
+
+import (
+	"math"
+	"testing"
+)
+
+// B starts two seconds later; at 100 s it skips one second ahead, and at 200 s A
+// has a scene of three seconds that B lacks.
+var changing = TimeMap{Scale: 1, Segments: []Segment{{0, 2}, {100, 3}, {200, 0}}}
+
+func TestTimeMap(t *testing.T) {
+	for _, c := range []struct {
+		a, b float64
+		ok   bool
+	}{{0, 2, true}, {99.9, 101.9, true}, {100, 103, true}, {196.9, 199.9, true}, {197, 200, false}, {199.9, 200, false}, {200, 200, true}, {300, 300, true}} {
+		if b, ok := changing.At(c.a); math.Abs(b-c.b) > 1e-9 || ok != c.ok {
+			t.Errorf("At(%g) = %g, %t; want %g, %t", c.a, b, ok, c.b, c.ok)
+		}
+	}
+	if r, shift := changing.Span(150); r != (Range{100, 197}) || shift != 3 {
+		t.Errorf("span %v, shift %g", r, shift)
+	}
+	if changing.Brief(198) {
+		t.Error("three seconds are not brief")
+	}
+	short := TimeMap{Scale: 1, Segments: []Segment{{0, 0}, {10, -.1}}}
+	if !short.Brief(9.95) || short.Brief(9.5) || short.Brief(10) {
+		t.Error("only the tenth of a second before the change is brief")
+	}
+	if b, _ := changing.Shifted(-.5).At(150); b != 152.5 {
+		t.Errorf("shifted: %g", b)
+	}
+	for _, bad := range []TimeMap{{}, {Scale: 1}, {Scale: 0, Segments: []Segment{{0, 0}}}, {Scale: 1, Segments: []Segment{{0, math.NaN()}}}, {Scale: 1, Segments: []Segment{{5, 0}, {5, 1}}}} {
+		if bad.Validate() == nil {
+			t.Errorf("%+v is accepted", bad)
+		}
+	}
+	if err := changing.Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Every picture of A gets the picture of B with the same number, although B runs
+// at another rate and timestamps are rounded to milliseconds as in Matroska.
+func TestWholeFilmPictures(t *testing.T) {
+	fps := [2]float64{24000. / 1001, 25}
+	round := func(x float64) float64 { return math.Round(x*1000) / 1000 }
+	var s [2]Source
+	for i := range s {
+		s[i].FPS = fps[i]
+		for n := range 5000 {
+			s[i].Frames = append(s[i].Frames, Frame{round(float64(n) / fps[i]), round(float64(n+1) / fps[i])})
+		}
+	}
+	// From A's picture 2000 on, B is two pictures further along.
+	m := TimeMap{Scale: fps[0] / fps[1], Segments: []Segment{{0, 0}, {round(2000 / fps[0]), 2 / fps[1]}}}
+	a := FrameAlignment{Kind: WholeFilm, Map: &m}
+	if err := a.Validate(s); err != nil {
+		t.Fatal(err)
+	}
+	for n := range 4990 {
+		want := n
+		if n >= 2000 {
+			want += 2
+		}
+		pts := s[0].Frames[n].Start
+		if same, ok := a.Matches(s, pts, s[1].Frames[want].Start); !same || !ok {
+			t.Fatalf("picture %d does not match B's %d", n, want)
+		}
+		if same, _ := a.Matches(s, pts, s[1].Frames[want+1].Start); same {
+			t.Fatalf("picture %d also matches B's %d", n, want+1)
+		}
+	}
+	// A correction by hand moves the whole film by as much.
+	c := a.Through(s, [2]float64{s[0].Frames[100].Start, s[1].Frames[101].Start})
+	for _, n := range []int{10, 100, 1900} {
+		if same, ok := c.Matches(s, s[0].Frames[n].Start, s[1].Frames[n+1].Start); !same || !ok {
+			t.Errorf("corrected: picture %d does not match B's %d", n, n+1)
+		}
+	}
+	if same, _ := c.Matches(s, s[0].Frames[3000].Start, s[1].Frames[3003].Start); !same {
+		t.Error("corrected: the later stretch did not move along")
+	}
+	if m.Segments[0].Shift != 0 {
+		t.Error("the map in force was changed in place")
+	}
+}

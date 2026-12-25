@@ -11,10 +11,12 @@ import (
 )
 
 // Levels of a timing record. A sampled record comes from reading packet
-// timestamps in a few short windows; a full record from reading every packet.
+// timestamps in a few short windows; a full record from reading every packet. A
+// pair record says how two files line up (PairKey).
 const (
 	TimingSampled = 1
 	TimingFull    = 2
+	TimingPair    = 3
 )
 
 // maxTimingPayload bounds one record. A regular film needs a few hundred bytes;
@@ -39,6 +41,14 @@ func (c *Cache) TimingKey(ctx context.Context, path string) (TimingKey, error) {
 	}
 	key, _ := Key(path)
 	return TimingKey{Path: key, FP: fp}, nil
+}
+
+// PairKey is the key for something known about a and b together, in that order. A
+// record under it reads as absent once either file has changed.
+func PairKey(a, b TimingKey) TimingKey {
+	id := b.FP.Identity
+	a.FP.Value = fmt.Sprintf("%s+%s:%s:%d:%d.%09d", a.FP.Value, b.FP.Algorithm, b.FP.Value, id.Size, id.MTimeSec, id.MTimeNsec)
+	return a
 }
 
 // GetTiming returns the payload stored for key at level, if it was written with

@@ -20,6 +20,7 @@ import (
 	"math"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -437,6 +438,7 @@ func run(o Options, startupOnly bool) error {
 	defer cancel()
 	index := make(chan indexed, 1)
 	sampledCh := make(chan sampledMsg, 2)
+	autoCh := make(chan autoFound, 2)
 	var playingFlag atomic.Bool     // True while the pair plays; the full scan yields to it.
 	var scanThrottle throttleStatus // Whether the background scan's priority and pausing took effect.
 	var throttle throttleReporter
@@ -620,6 +622,9 @@ func run(o Options, startupOnly bool) error {
 	// A forward tap dispatched during playback steps the selected side, then
 	// resumes once every press is released without becoming a hold.
 	tapResume := false
+	// With the automatic sync the plain keys move both files, so holding the
+	// forward key plays the pair until it is released.
+	pairHold := false
 	var pause func(bool) error
 	var backlog inputBacklog
 	var uiControl func(key int) // set once dumpOptions exists; see isUIKey
@@ -657,8 +662,21 @@ func run(o Options, startupOnly bool) error {
 			holdSeen = false
 		}
 		side := int(intent.side)
+		if pairHold && !controlling && (intent.down == 0 || !holdSeen) {
+			pairHold = false
+			if !paused {
+				paused = true
+				if e := pause(true); e != nil {
+					return e
+				}
+			}
+		}
 		if !controlling && !holdSeen && intent.down != 0 && intent.dispatched == intent.generation && intent.elapsed >= .180 && !cs[side].completionPending && !cs[side].seeking {
 			holdSeen = true
+			if o.AutoSync && side == 0 {
+				pairHold, tapResume, paused = true, false, false
+				return pause(false)
+			}
 			// Never resume the other side: manual alignment remains deliberately open.
 			var accepted C.int
 			onMain(func() { accepted = C.forward_play(cs[side].p.mpv, intent.generation) })
@@ -829,8 +847,19 @@ func run(o Options, startupOnly bool) error {
 		// and in the foreground, as always.
 		timing.fullPhase = fullOff
 		go buildIndex()
+		if o.AutoSync {
+			done := make(chan struct{})
+			defer func() { cancel(); <-done }() // Leave no ffmpeg running.
+			go autoSync(ctx, o.Paths, o.Timings, autoCh, done)
+		}
 	} else {
-		job := &timingJob{paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
+		var after chan struct{}
+		if o.AutoSync {
+			after = make(chan struct{})
+			defer func() { cancel(); <-after }() // Leave no ffmpeg running.
+			go autoSync(ctx, o.Paths, o.Timings, autoCh, after)
+		}
+		job := &timingJob{after: after, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: &indexSide, throttle: &scanThrottle, samples: sampledCh, full: index}
 		if o.NoFullScan {
 			timing.fullPhase = fullOff
 		}
@@ -870,25 +899,28 @@ func run(o Options, startupOnly bool) error {
 	}
 	scopeRange := func() timeline.Range {
 		if o.FrameAlignment != nil {
-			return o.FrameAlignment.Range
+			return o.FrameAlignment.RangeAt(cs[0].framePTS())
 		}
 		return timeline.Range{}
 	}
 	alignedSources := func() [2]timeline.Source {
 		if o.FrameAlignment != nil {
-			return o.FrameAlignment.Mapped(sources())
+			return o.FrameAlignment.Mapped(sources(), cs[0].framePTS())
 		}
 		return sources()
 	}
-	// timestampMapped: B follows A by timestamp (the plain policy, or a scoped
-	// timestamp offset), so a mixed-rate pair is gated by the content-time budget.
+	// timestampMapped: B follows A by timestamp (the plain policy, a scoped
+	// timestamp offset, or an automatic sync at one speed), so a mixed-rate pair is
+	// gated by the content-time budget.
 	timestampMapped := func() bool {
-		return o.FrameAlignment == nil || o.FrameAlignment.Kind == timeline.TimestampOffset
+		return o.FrameAlignment == nil || o.FrameAlignment.ByTime()
 	}
-	// mapShift is B's local time minus A's for the timestamp relations.
-	mapShift := func() float64 {
-		if o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.TimestampOffset {
-			return o.FrameAlignment.Anchors[1] - o.FrameAlignment.Anchors[0]
+	// mapShift is B's local time minus A's at ref for the timestamp relations.
+	mapShift := func(ref float64) float64 {
+		if o.FrameAlignment != nil {
+			if shift, ok := o.FrameAlignment.ShiftAt(ref); ok {
+				return shift
+			}
 		}
 		return cs[0].offset - cs[1].offset
 	}
@@ -913,7 +945,9 @@ func run(o Options, startupOnly bool) error {
 	var nativeConstant [2]bool
 	var unverified []autoalign.Stretch // Of the accepted suggestion in force, if any.
 	var review alignReview
-	var undo *reviewPlace // The place before the last accepted suggestion, until sync is changed by hand.
+	var undo *reviewPlace                             // The place before the last accepted suggestion or automatic sync, until sync is changed by hand.
+	autoWanted, autoRunning := o.AutoSync, o.AutoSync // An automatic sync may still be applied; is still being found.
+	var autoNext *autoFound
 	// nativeFPS is what the status shows as each source's own rate: the index
 	// rate once installed, mpv's container rate before. mean is true when the
 	// packets are not at one constant rate, so the figure is an average.
@@ -1010,7 +1044,7 @@ func run(o Options, startupOnly bool) error {
 			default:
 				fallbackReason = err.Error()
 			}
-			if err == nil && !o.Measure {
+			if err == nil && !o.Measure && o.FrameAlignment.Kind == timeline.OrdinalCadence {
 				for i := range cs {
 					if !gridFits(i, o.FrameAlignment.LocalFPS(i)) {
 						fallbackReason = fmt.Sprintf("%c declared rate %.5f does not fit the measured %.5f", "AB"[i], o.FrameAlignment.LocalFPS(i), timing.full[i].Rate)
@@ -1031,7 +1065,9 @@ func run(o Options, startupOnly bool) error {
 				}
 			}
 		}
-		if wasSampled {
+		if o.AutoSync {
+			// Its result is what matters, and must not be replaced on screen.
+		} else if wasSampled {
 			notices.post(time.Now(), "FULL SCAN DONE - ANCHORED SYNC VERIFIED")
 		} else {
 			notices.post(time.Now(), "PACKET INDEX READY - ANCHORED SYNC AVAILABLE")
@@ -1067,7 +1103,7 @@ func run(o Options, startupOnly bool) error {
 			for _, f := range g.Findings(m.s.Advertised) {
 				fmt.Printf("timing-check %s: %s\n", side, f.Text)
 			}
-			if o.FrameAlignment != nil && !gridFits(m.side, o.FrameAlignment.LocalFPS(m.side)) {
+			if o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.OrdinalCadence && !gridFits(m.side, o.FrameAlignment.LocalFPS(m.side)) {
 				fmt.Printf("timing-check warning: %s declared rate %.5f does not fit the measured %.5f\n", side, o.FrameAlignment.LocalFPS(m.side), g.Rate)
 				notices.post(time.Now(), fitNotice(fmt.Sprintf("%s DECLARED RATE %.3f DOES NOT FIT MEASURED %.3f", side, o.FrameAlignment.LocalFPS(m.side), g.Rate), noticeMax))
 			}
@@ -1163,7 +1199,12 @@ func run(o Options, startupOnly bool) error {
 	// previous relation (and the manual-alignment state) as it was.
 	adoptPair := func() error {
 		actual := [2]float64{cs[0].framePTS(), cs[1].framePTS()}
-		if o.FrameAlignment != nil {
+		autoWanted = false
+		if o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.WholeFilm {
+			// A correction by hand moves the whole automatic sync by as much.
+			corrected := o.FrameAlignment.Through(sources(), actual)
+			o.FrameAlignment = &corrected
+		} else if o.FrameAlignment != nil {
 			// A manual anchor is an unscoped alignment (ADR 0004): it carries the
 			// whole file, so it replaces a scoped alignment's Range.
 			previous := *o.FrameAlignment
@@ -1516,7 +1557,7 @@ func run(o Options, startupOnly bool) error {
 		if e := commitRelation(relation); e != nil {
 			return e
 		}
-		undo = nil
+		undo, autoWanted = nil, false
 		if plan.mode != syncTimestamp {
 			for i := range chosen.override {
 				if note := overrideNote(i, chosen.override[i], native[i]); note != "" {
@@ -1637,7 +1678,7 @@ func run(o Options, startupOnly bool) error {
 				_ = commitRelation(place.relation)
 				return e
 			}
-			aligning = false
+			aligning, autoWanted = false, false
 			before := place
 			undo = &before
 			fmt.Printf("suggest accepted: %s, %d matched cuts\n", syncTitle(mode, &a, 0), len(p.Pairs))
@@ -1678,8 +1719,8 @@ func run(o Options, startupOnly bool) error {
 			return e
 		}
 		back := *undo
-		undo = nil
-		notices.post(time.Now(), "SUGGESTION UNDONE - SYNC IS AS IT WAS BEFORE")
+		undo, autoWanted = nil, false
+		notices.post(time.Now(), "SYNC UNDONE - IT IS AS IT WAS BEFORE")
 		if aligning = back.aligning; aligning {
 			paused = true
 			return showPair(back.at)
@@ -1742,6 +1783,72 @@ func run(o Options, startupOnly bool) error {
 			notices.post(time.Now(), controlNotice(e))
 		}
 	}
+	// applyAuto puts an automatic sync in force. A stays where it is.
+	applyAuto := func(m timeline.TimeMap) error {
+		controlling = true
+		defer func() { controlling = false }()
+		wasPaused := paused
+		if e := pause(true); e != nil {
+			return e
+		}
+		if undo == nil {
+			undo = &reviewPlace{relation: currentRelation()}
+		}
+		if e := commitRelation(syncRelation{mode: syncAuto, alignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}, offsetB: cs[1].offset}); e != nil {
+			return e
+		}
+		if e := follow(); e != nil {
+			return e
+		}
+		if !wasPaused {
+			return pause(false)
+		}
+		return settle()
+	}
+	// pollAuto acts on the automatic sync's answers. A sync set by hand meanwhile
+	// wins, and a key being held or a review is not interrupted.
+	pollAuto := func() {
+		select {
+		case f := <-autoCh:
+			autoNext, autoRunning = &f, !f.final
+		default:
+		}
+		if autoNext == nil {
+			return
+		}
+		down := false
+		onMain(func() { down = C.forward_read().down != 0 })
+		if down || holdSide >= 0 || pairHold || tapResume || review.active() {
+			return
+		}
+		f := *autoNext
+		autoNext = nil
+		var e error
+		switch {
+		case !autoWanted || aligning:
+			autoWanted = false
+			if f.err == nil && f.final {
+				fmt.Println("auto-sync: not applied, sync was set by hand")
+			}
+			return
+		case f.err != nil:
+			if mode == syncAuto { // The first answer did not hold up.
+				e = undoAccept()
+			}
+			notices.post(time.Now(), notSyncedNotice(f.err))
+		case mode == syncAuto && reflect.DeepEqual(*o.FrameAlignment.Map, f.m):
+			notices.post(time.Now(), syncedNotice(f))
+		default:
+			if e = applyAuto(f.m); e == nil {
+				notices.post(time.Now(), syncedNotice(f))
+				fmt.Printf("auto-sync applied elapsed_ms=%.0f final=%t cached=%t A=%.6f B=%.6f\n", time.Since(startup).Seconds()*1000, f.final, f.cached, cs[0].framePTS(), cs[1].framePTS())
+			}
+		}
+		if e != nil {
+			fmt.Printf("control warning: %v\n", e)
+			notices.post(time.Now(), controlNotice(e))
+		}
+	}
 	// pollTiming takes what the background timing work has produced: sampled
 	// rates, then the full scan, and acts on it. It runs from the main loop and
 	// from service, never inside a control (setSync is not re-entered).
@@ -1776,6 +1883,7 @@ func run(o Options, startupOnly bool) error {
 			notices.post(time.Now(), fitNotice("FULL SCAN: TIMING DOES NOT FIT - BACK TO TIMESTAMP SYNC", noticeMax))
 		}
 		pollSuggest()
+		pollAuto()
 		playingFlag.Store(!paused)
 		// The yielding state is read on every poll; each failure kind is reported
 		// once. A priority failure must not hide a later suspension failure.
@@ -1822,7 +1930,7 @@ func run(o Options, startupOnly bool) error {
 	// choice for the next anchored mode.
 	rateKey := func(side int) error {
 		next := overrideAfterKey(mode, override, side)
-		if mode == syncTimestamp {
+		if mode == syncTimestamp || mode == syncAuto {
 			override = next
 			fmt.Printf("sync_rate_override A=%s B=%s (used when an anchored mode is chosen)\n", rateLabel(override[0]), rateLabel(override[1]))
 			notices.post(time.Now(), fitNotice(fmt.Sprintf("%s RATE %s - USED WHEN AN ANCHORED MODE IS CHOSEN", string("AB"[side&1]), rateLabel(override[side&1])), noticeMax))
@@ -1880,7 +1988,7 @@ func run(o Options, startupOnly bool) error {
 			mismatch, missing = mismatch+m, missing+n
 			return
 		}
-		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + mapShift())
+		n, ok := truth[1].Timeline.At(truth[0].Timeline[refID].Start + mapShift(truth[0].Timeline[refID].Start))
 		if o.IdentityCorrespondence {
 			// Encoded IDs survive transcode and trim; no timestamp rule participates.
 			n = cs[0].id - o.IdentityOrigins[1]
@@ -1900,7 +2008,7 @@ func run(o Options, startupOnly bool) error {
 		if !o.IdentityCorrespondence && timestampMapped() && followerID >= 0 && followerID < len(truth[1].Timeline) {
 			// Reference interval in B's local time, as the strict rule maps it.
 			r := truth[0].Timeline[refID]
-			shift := mapShift()
+			shift := mapShift(r.Start)
 			// How long this reference picture has been on screen: dated from the
 			// sample that first saw it, so the picture already showing when
 			// playback began is undated.
@@ -2167,7 +2275,10 @@ func run(o Options, startupOnly bool) error {
 			cs[1].noMatch = !valid
 			// The hold is not taken while a repair runs: it already holds both clocks
 			// and seeks B to this same target, and its release keeps the hold.
-			if !valid && timeline.Finite(a) && !followerHeld && !repair.Active() {
+			// Over a few pictures only A has, B plays on: stopping it would cost more
+			// than the repair that follows them.
+			brief := !valid && o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.WholeFilm && o.FrameAlignment.Map.Brief(a)
+			if !valid && !brief && timeline.Finite(a) && !followerHeld && !repair.Active() {
 				target, _ := pairTarget(a)
 				if e := cs[1].set("pause", "yes", false); e != nil {
 					return e
@@ -2374,7 +2485,11 @@ func run(o Options, startupOnly bool) error {
 				status += " UNVERIFIED STRETCH"
 			}
 			readout := syncReadout(mode, o.FrameAlignment, cs[1].offset, override)
-			if tag := timing.verified(); mode != syncTimestamp && tag != "" && !o.Measure {
+			if mode == syncAuto {
+				_, shift := o.FrameAlignment.Map.Span(frontPTS[0])
+				readout = "SYNCED " + shiftText(shift, o.FrameAlignment.Map.Scale, 3)
+			}
+			if tag := timing.verified(); mode != syncTimestamp && mode != syncAuto && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
 			status += statusNote + "\n"
@@ -2389,7 +2504,11 @@ func run(o Options, startupOnly bool) error {
 				// scoring was built on.
 				now := time.Now()
 				timing.fullSide = int(indexSide.Load())
-				status += "\n" + noticeLine(notices.active(now), rotate(timing.lines(now), now))
+				line := rotate(timing.lines(now), now)
+				if autoRunning && autoWanted {
+					line = fmt.Sprintf("SYNCING - COMPARING THE TWO FILES %d S", int(time.Since(indexStart).Seconds()))
+				}
+				status += "\n" + noticeLine(notices.active(now), line)
 			}
 			if status != lastStatus {
 				text := C.CString(status)
@@ -2442,7 +2561,7 @@ func run(o Options, startupOnly bool) error {
 				notices.post(time.Now(), "NO SUGGESTION TO STEP THROUGH - PRESS S FIRST")
 			}
 		case keyGoBack:
-			if o.SuggestAlignment {
+			if o.SuggestAlignment || undo != nil {
 				e = undoAccept()
 			}
 		case 32:
@@ -2458,6 +2577,21 @@ func run(o Options, startupOnly bool) error {
 			}
 		case 262, 263, 46, 44:
 			resume := key == 46 && (!paused || tapResume)
+			if o.AutoSync && side == 0 {
+				if aligning {
+					if e = adoptPair(); e != nil {
+						break
+					}
+				}
+				if key == 262 || key == 263 {
+					e = seek(math.Max(0, cs[0].framePTS()+float64(5-10*(key-262))))
+					break
+				}
+				paused = true
+				e = step(key == 44)
+				tapResume = resume && e == nil
+				break
+			}
 			if key == 46 && !paused && !aligning {
 				// Pausing from playback can land the pair a picture apart. Restore
 				// the current relation first so the tap nudges it by exactly one.

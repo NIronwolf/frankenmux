@@ -57,6 +57,7 @@ const timingSchema = 1
 const (
 	levelSampled = 1
 	levelFull    = 2
+	levelPair    = 3
 )
 
 // TimingStore is where compact timing records live between runs. A file is
@@ -67,6 +68,8 @@ type TimingStore interface {
 	// Entry identifies the file. Cached values are read from, and written to,
 	// the handle it returns.
 	Entry(ctx context.Context, path string) (TimingEntry, error)
+	// Pair is the same for the two files together, in this order.
+	Pair(ctx context.Context, paths [2]string) (TimingEntry, error)
 }
 
 // TimingEntry is one file's records.

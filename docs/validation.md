@@ -45,8 +45,8 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestScopedAlignment' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags mpvgl ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestScopedAlignment' -v -count=1
 ```
 
 Each tier is one process. Its modes run as subtests and share the generated media
@@ -57,8 +57,11 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   sampled timing check (`TestSampledAnchoredBeforeFullScan`,
   `TestFullScanSendsBadAnchoredRelationBack`, `TestFullScanKeepsGridMappingAcrossGap`;
   [picture timing](timing-check.md)). Those open the ordinary (visible) window, once each.
+  Also `TestAutoSyncInApp` (hidden, about half a minute): a pair opens out of sync and
+  syncs by itself; jumps, keys, a hold, undo, the stored result and playback across a
+  change of offset are checked by the picture numbers on both sides.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
-  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests and the
+  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, `TestAutoSyncInApp` and the
   scoped-alignment tests (`TestScopedAlignmentInApp`, `TestScopedAlignmentMeasured`,
   `TestScopedAlignmentManualAnchorIsWholeFile`, `TestScopedAlignmentShortRange`, `TestScopedAlignmentStalledReentry`: playback and seeks across both edges of
   a Range (also one shorter than the follower's re-entry seek), the hold, the status reason, and the no-match counters; hidden windows;
@@ -106,6 +109,7 @@ those stay visible.
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
+| `TestAutoSyncInApp` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
 | `TestOwnerLifecycle` | hidden | initialization failure cleanup (already hidden before this change) |
 | `TestColorOutput`, `TestDecoderColor` | hidden | the C probe opens its own hidden window and reads the backbuffer before swap (already hidden before this change); not on-screen color |

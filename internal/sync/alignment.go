@@ -25,6 +25,7 @@ type FrameAlignment struct {
 	FPS      float64    // Same-cadence shorthand, mutually exclusive with Cadences. OrdinalCadence only.
 	Cadences [2]float64 // Explicit local picture rates; never inferred from metadata. OrdinalCadence only.
 	Range    Range      // A frame starts where the mapping is defined; zero is the whole file.
+	Map      *TimeMap   // WholeFilm only, instead of Anchors. Never changed in place.
 }
 
 // LocalFPS returns the explicitly declared cadence for one source.
@@ -38,8 +39,11 @@ func (a FrameAlignment) LocalFPS(side int) float64 {
 // Speed is the follower clock rate with A running at speed one. A timestamp offset
 // runs both clocks at one.
 func (a FrameAlignment) Speed() float64 {
-	if a.Kind == TimestampOffset {
+	switch a.Kind {
+	case TimestampOffset:
 		return 1
+	case WholeFilm:
+		return a.Map.Scale
 	}
 	return a.LocalFPS(0) / a.LocalFPS(1)
 }
@@ -60,6 +64,11 @@ func (a FrameAlignment) Validate(s [2]Source) error {
 	case OrdinalCadence:
 	case TimestampOffset:
 		return a.validateTimestamp(s)
+	case WholeFilm:
+		if a.Map == nil {
+			return fmt.Errorf("no time map")
+		}
+		return a.Map.Validate()
 	default:
 		return fmt.Errorf("unknown alignment kind %d", int(a.Kind))
 	}
@@ -152,6 +161,15 @@ func (a FrameAlignment) Target(s [2]Source, reference float64) (float64, bool) {
 
 // target is the mapping itself, with no regard to the Range.
 func (a FrameAlignment) target(s [2]Source, reference float64) (float64, bool) {
+	if a.Kind == WholeFilm {
+		// Judged at the middle of A's picture, so that rounded timestamps cannot tip
+		// the answer to a neighbour. B's own Offset plays no part.
+		at, ok := a.Map.At(reference + s[0].pictureLength(reference)/2)
+		b := s[1]
+		b.Offset = 0
+		p, covered := b.Target(at)
+		return p, ok && covered
+	}
 	if a.Kind == TimestampOffset {
 		src, content := a.timestampSource(s, reference)
 		return src.Target(content)
@@ -185,6 +203,9 @@ func (a FrameAlignment) Matches(s [2]Source, reference, shown float64) (bool, bo
 		return src.Matches(content, shown)
 	}
 	target, valid := a.Target(s, reference)
+	if a.Kind == WholeFilm && !valid {
+		return false, false
+	}
 	return a.samePicture(s[1], target, shown), valid
 }
 

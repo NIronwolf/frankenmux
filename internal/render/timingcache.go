@@ -20,6 +20,17 @@ func (s cacheTimings) Entry(ctx context.Context, path string) (TimingEntry, erro
 	return cacheEntry{ctx, s.c, k}, nil
 }
 
+func (s cacheTimings) Pair(ctx context.Context, paths [2]string) (TimingEntry, error) {
+	var k [2]cache.TimingKey
+	for i, p := range paths {
+		var err error
+		if k[i], err = s.c.TimingKey(ctx, p); err != nil {
+			return nil, err
+		}
+	}
+	return cacheEntry{ctx, s.c, cache.PairKey(k[0], k[1])}, nil
+}
+
 type cacheEntry struct {
 	ctx context.Context
 	c   *cache.Cache

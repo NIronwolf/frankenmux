@@ -22,6 +22,7 @@ The third reads like
 | PTS | Presentation timestamp: the time, in seconds from the start of that file, at which the picture on screen is meant to be shown. Think of the timecode on a reel, not a clock on the wall. |
 | N FPS | The source's own picture rate (its native frame rate), read from the file's picture list once that is ready and from the container before. `?` means unknown. `N MEAN FPS` means the file's pictures are not at one steady rate, so N is only the average. |
 | PLAYING Sx (= E) | The speed that side plays at as reported by the player, and the picture rate that works out to (native rate times speed). In the example, B is a 25 fps file played at 0.959x, so it shows 23.976 pictures a second, the same as A. `PLAYING ?` means the speed is not known yet. The window title shows the same readout as `B 25.000 fps · playing 0.959x (= 23.976)`. |
+| SYNCED B 21.563 S LATER | The two files were synced by themselves when you opened them: each moment comes 21.563 seconds later in file B, at the point of the film you are at. The number changes along the way when one release has something cut or added. `AT 0.959x SPEED` means B is played at that speed to run along with A. Backspace undoes it. |
 | SYNC TIMESTAMP | B follows A by timestamp. `B OFFSET s` appears when the pair you last set moved B's timeline by `s` seconds. |
 | SYNC ANCHORED SAME CADENCE | A and B share one declared rate and are tied together at the two anchor pictures. |
 | SYNC ANCHORED UNEQUAL CADENCE | A and B have different declared rates (for example 23.976 and 25, a PAL speed-up) and are tied together at the two anchor pictures; B plays at the speed that makes the pictures line up. |
@@ -49,6 +50,11 @@ than expected replaces it for 5 seconds.
 
 | Message | What it means |
 | --- | --- |
+| SYNCING - COMPARING THE TWO FILES 4 S | The program is comparing short stretches of both files to find out how they line up. You can already play and jump. |
+| SYNCED - B 21.6 S LATER - CHECKING THE REST | B has just been put in place. The rest of the film is still being checked, so far from the start B can still be a few pictures out. |
+| SYNCED - B 21.6 S LATER (- CHANGES ONCE / 2 TIMES) | The whole film is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
+| NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same film after all. |
+| NOT SYNCED - COULD NOT READ BOTH FILES | Reading or decoding one of the files in the background failed. Nothing was changed; the console says why. |
 | CHECKING RATES 3 S - ANCHORED SYNC NEEDS IT | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. Anchored sync (M, R) becomes available when it ends. |
 | RATES MEASURED - ANCHORED SYNC AVAILABLE (UNVERIFIED) | The quick check finished. Anchored sync works from the measured rates; the full scan is still running to verify them. |
 | FULL SCAN (B) 42 S - ANCHORED SYNC UNVERIFIED UNTIL DONE | The background full read of file B's picture list has run for 42 seconds. It runs at low priority and slows down while the pair plays. |
@@ -72,7 +78,7 @@ than expected replaces it for 5 seconds.
 | NO SUGGESTION YET - (reason) - WATCH MORE OF BOTH FILES | S found too few cuts that line up in what you have played. Keep playing and press S again. |
 | NO SUGGESTION - (reason) - TRY ANOTHER PART | The cuts seen fit more than one alignment, fit only roughly, or are too regular (or flicker), so none is offered. |
 | SUGGESTIONS ARE OFF - START WITH --SUGGEST-ALIGNMENT | S does nothing until the program is started with that option. |
-| ACCEPTED ... / SUGGESTION NOT USED ... / SUGGESTION UNDONE ... / NOTHING TO GO BACK TO | What Enter or Backspace just did. |
+| ACCEPTED ... / SUGGESTION NOT USED ... / SYNC UNDONE ... / NOTHING TO GO BACK TO | What Enter or Backspace just did. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

@@ -89,3 +89,16 @@ func (s Source) ObservedStart(p float64) float64 {
 	}
 	return s.Start + math.Round((p-s.Start)*s.FPS)/s.FPS
 }
+
+// pictureLength is how long the picture at p is meant to be shown: the file's
+// regular picture length where that is known, so that a gap in the file or a long
+// first picture does not count as one long picture.
+func (s Source) pictureLength(p float64) float64 {
+	if s.FPS > 0 && Finite(s.FPS) {
+		return 1 / s.FPS
+	}
+	if n, ok := s.Frames.At(p); ok {
+		return s.Frames[n].End - s.Frames[n].Start
+	}
+	return 0
+}

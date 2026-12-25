@@ -354,11 +354,11 @@ func TestTimestampOffsetKind(t *testing.T) {
 		}
 	}
 	// Mapped carries the shift for the content-time budget.
-	m := al.Mapped(s)
+	m := al.Mapped(s, 0)
 	if got := m[0].Offset - m[1].Offset; math.Abs(got-shift) > 1e-12 {
 		t.Fatalf("mapped shift %g, want %g", got, shift)
 	}
-	if o := (FrameAlignment{Kind: OrdinalCadence, FPS: 24}).Mapped(s); o[0].Offset != 0 || o[1].Offset != 0 {
+	if o := (FrameAlignment{Kind: OrdinalCadence, FPS: 24}).Mapped(s, 0); o[0].Offset != 0 || o[1].Offset != 0 {
 		t.Fatal("an ordinal alignment leaves the sources alone")
 	}
 }

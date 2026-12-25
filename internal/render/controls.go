@@ -181,12 +181,12 @@ const glossaryPath = "docs/status-glossary.md"
 // with dispatchControl in render.go and with docs/build.md.
 var hotkeys = []struct{ keys, action string }{
 	{"Space", "pause / resume (resume keeps the pair you aligned)"},
-	{"Left / Right", "seek A back / forward 5 seconds"},
+	{"Left / Right", "seek both back / forward 5 seconds (with --no-auto-sync: A alone)"},
 	{"Shift+Left / Shift+Right", "seek B back / forward 5 seconds"},
 	{"0", "return to the start"},
 	{"1 to 9", "jump to 10% to 90% of A's duration"},
 	{"PgUp / PgDn", "previous / next chapter of A (B follows)"},
-	{", / .", "step A back / forward one picture (hold . to play A alone)"},
+	{", / .", "step both back / forward one picture, hold . to play (with --no-auto-sync: A alone)"},
 	{"Shift+, / Shift+.", "step B back / forward one picture (hold . to play B alone)"},
 	{"Enter", "set the shown A and B pictures as the sync anchor (while paused)"},
 	{"M", "switch sync mode: timestamp, anchored same-cadence, anchored unequal-cadence"},
@@ -194,7 +194,7 @@ var hotkeys = []struct{ keys, action string }{
 	{"S", "suggest an alignment from the cuts watched so far (needs --suggest-alignment); again: next suggestion"},
 	{"N / P", "while reviewing a suggestion: next / previous matched cut (Shift: last / first)"},
 	{"Enter", "while reviewing a suggestion: accept it"},
-	{"Backspace", "go back to how it was: leave the review, or undo the accepted suggestion"},
+	{"Backspace", "go back to how it was: undo the automatic sync or an accepted suggestion, or leave the review"},
 	{"Mouse drag (left button)", "move the vertical split"},
 	{"D", "print all effective mpv options"},
 	{"F", "toggle fullscreen"},

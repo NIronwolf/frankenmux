@@ -19,7 +19,8 @@ const (
 	syncTimestamp       syncMode = iota // B follows A by timestamp, shifted by the offset of the last adopted pair.
 	syncAnchoredSame                    // One shared cadence, two anchor pictures (--aligned-fps).
 	syncAnchoredUnequal                 // A cadence per source, two anchor pictures (--aligned-fps-a/-b).
-	syncModes
+	syncModes                           // How many modes the mode key goes through.
+	syncAuto                            // Found when the pair was opened: one speed, an offset that can change (autosync.go).
 )
 
 // String is the human wording used in the title and the console.
@@ -29,6 +30,8 @@ func (m syncMode) String() string {
 		return "anchored same-cadence"
 	case syncAnchoredUnequal:
 		return "anchored unequal-cadence"
+	case syncAuto:
+		return "automatic"
 	}
 	return "timestamp"
 }
@@ -38,6 +41,8 @@ func (m syncMode) String() string {
 // the timestamp relation limited to a Range.
 func alignmentMode(a *timeline.FrameAlignment) syncMode {
 	switch {
+	case a != nil && a.Kind == timeline.WholeFilm:
+		return syncAuto
 	case a == nil || a.Kind == timeline.TimestampOffset:
 		return syncTimestamp
 	case a.FPS != 0 || sameRate(a.Cadences[0], a.Cadences[1]):
@@ -51,7 +56,11 @@ func sameRate(a, b float64) bool {
 }
 
 // modesAfter is the order the mode key tries modes in: the others, cyclically.
+// The automatic sync is left for timestamp mode.
 func modesAfter(m syncMode) []syncMode {
+	if m == syncAuto {
+		return []syncMode{syncTimestamp}
+	}
 	return []syncMode{(m + 1) % syncModes, (m + 2) % syncModes}
 }
 
@@ -213,6 +222,8 @@ func syncReadout(mode syncMode, a *timeline.FrameAlignment, offset float64, over
 // syncTitle is the window-title form of the same information.
 func syncTitle(mode syncMode, a *timeline.FrameAlignment, offset float64) string {
 	switch mode {
+	case syncAuto:
+		return "sync automatic: " + mapText(*a.Map)
 	case syncAnchoredSame, syncAnchoredUnequal:
 		text := fmt.Sprintf("sync %s A %.3f fps B %.3f fps B speed %.5gx anchors A %.3f B %.3f", mode, a.LocalFPS(0), a.LocalFPS(1), a.Speed(), a.Anchors[0], a.Anchors[1])
 		if a.Scoped() {
