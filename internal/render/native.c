@@ -746,7 +746,8 @@ int panel_draw(panel *p) {
   // parking it in mpv's target-time wait (up to video-timing-offset per panel)
   // starved those tasks. Keep the update pending until the target is near; the
   // blocking render below then waits at most about one owner tick.
-  // Only steady playback defers (Go sets defer_paced): a frame still queued
+  // Only a playing core defers, outside controls (Go sets defer_paced per core,
+  // see deferPaced): a frame still queued
   // when a pause/control/repair starts must render promptly, as before, or it
   // surfaces later as a new picture after that control has settled. Go's
   // settle also waits while `deferred` reports such a held frame.

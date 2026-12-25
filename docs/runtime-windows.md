@@ -179,3 +179,63 @@ swap interval is 0 (no vsync); that predates 533587f. #20 adds `--vsync`
 [vsync.md](vsync.md).
 Not verified: physical scanout timing, 4K PQ, `--hwdec=auto`, and the Intel
 measure-mode starvation fix.
+
+## Loop stalls while B is held, fixed (#82, 2026-12-24)
+
+Windows 11, GTX 1070 Max-Q (`mpvgl optimus`) and Intel UHD 630 (default), 60 Hz
+panel, synthetic 1080p24 H.264 pair, ordinary visible window, keys injected through
+the GLFW callback, temporary timers (not committed). One run per cell; background CPU
+load was 8-34 % before each run (66 % before the first GTX auto run). Evidence:
+**runtime-windows**.
+
+**Paused is not slow.** With both cores paused, the main loop ticks every 8 ms (its
+deliberate sleep), and present and service cost about nothing, on both GPUs with
+`--vsync auto` and `off`:
+
+| Loop period p50 / p95 ms | Paused | Playing, matched pair | Swap p99 ms (whole run) |
+| --- | --- | --- | --- |
+| GTX auto | 8.1 / 9.5 | 1.2 / 3.7 | 0.7 |
+| GTX off | 8.1 / 9.3 | 1.1 / 3.6 | 0.3 |
+| Intel auto | 8.1 / 9.2 | 1.1 / 8.4 | 5.2 |
+| Intel off | 8.1 / 9.0 | 1.1 / 8.2 | 1.9 |
+
+**The stall is A playing while B is held** (no matching frame, or A outside a scoped
+alignment's Range), and any forward hold (`.` kept down). The hold path above was
+switched off for *both* cores in those states, so each picture of the playing core
+parked the render owner in mpv's target-time wait (about 40 ms at 24 fps) and every
+service, present and control task queued behind it. Linux does not wait there
+(`video-timing-offset=0`). Swap interval, readback, sleeps and timer resolution are not
+the cause: the median swap stayed under 1 ms while the draw took about 40 ms, `off` stalled
+like `auto`, and the interactive app does no readback.
+
+**Fix:** deferral is decided per core (`deferPaced`): a playing core defers outside
+controls, a paused core never does. The loop still sleeps 1 ms playing, 8 ms paused.
+
+| `--offset-b 20` (A plays, B has no match) | GTX auto | GTX off | Intel auto | Intel off |
+| --- | --- | --- | --- | --- |
+| Draw A p50 ms, before / after | 39.7 / 1.0 | 39.3 / 0.7 | 34.1 / 0.6 | 34.8 / 0.6 |
+| Loop p95 ms, B held, before / after | - / 2.0 | 170 / 1.9 | - / 2.2 | 170 / 2.1 |
+| M while playing, key to present ms | 738 / 280 | 442 / 244 | 858 / 233 | 349 / 258 |
+| Forward hold: loop p95 ms | 168 / 10 | 167 / 10 | 131 / 14 | 163 / 14 |
+| Forward hold: presents in 1.8 s (about 40 pictures) | 23 / 41 | 23 / 41 | 26 / 40 | 24 / 41 |
+
+"-": the first two runs did not separate this state; their loop over a phase that also
+contains paused time had p95 204 ms on both GPUs. What remains of the key latency is the
+control itself (settle and the 100 ms pause quiesce). Key latencies are single samples
+and depend on when in a picture the key arrives.
+
+Not fixed or not explained: in the hidden-window Range test, B's queued pictures still
+block for about 40 ms each around a Range edge (one 250-300 ms loop when B is released).
+The GTX build shows one 215-340 ms present right after startup in each of its six
+interactive runs; cause not isolated. With Intel `auto`, swaps in the B-held run now wait
+for the blank more often (p95 12 ms, max 15 ms), as the known partial wait in
+[vsync.md](vsync.md); with `off` p95 is 0.9 ms.
+
+GUI checks after the fix (one process at a time; not the full smoke tier):
+
+| Test | Result |
+| --- | --- |
+| `TestAnchorsInApp/retimed`, `TestComposedSync` `retimed`, `TestScopedAlignmentInApp/ordinal` (GTX) | pass |
+| `TestComposedSync` `mixed` (GTX) | **fails intermittently**: 2 fails (11 and 16 budget violations, no identity mismatch), 1 pass; 1 pass before the fix. In the passing run the old and new deferral decisions were compared on every loop (about 20,900): none differed in effect, so this pair's playback is not changed by the fix |
+| `TestForwardHold` (Intel) | **fails on Windows before and after** (`rapid taps coalesced`): the pause quiesce moves the second tap to the backlog, which the test does not read |
+| `TestForwardHold`, local edit to pass that point | failed once at `EOF retained hold` (not paused 300 ms after the seek; not reproduced), then passed with a longer wait before and after the fix. 32 alternating trials each in one window: end-of-file to pause median 46 ms old, 41 ms new, max 120 / 142 ms |

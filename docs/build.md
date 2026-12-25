@@ -114,7 +114,8 @@ GLFW dispatch stays on the process startup thread. A separate pinned render owne
 services both render contexts, including during a modal resize loop, while a
 control owner handles synchronous mpv commands and properties. Size and refresh
 callbacks request redraw without taking ownership of the GL context.
-On Windows, steady playback (not paused, controlling, aligning or held) keeps a
+On Windows, a core that is playing outside a control (steady playback, A while B is
+held, or the side a forward hold plays; `deferPaced`) keeps a
 panel update pending until its mpv target time is within 1 ms (window: more than
 1 ms and at most 250 ms ahead on the `mpv_get_time_ns` clock; anything else takes
 the unchanged blocking draw), so the shared owner is not parked in target-time

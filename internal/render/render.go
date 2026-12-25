@@ -666,10 +666,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		draw := true
 		// Published with each snapshot; only Windows' native draw reads it.
-		steady := !paused && !controlling && !aligning && !followerHeld
 		for i := range cs {
 			cs[i].p.defer_paced = 0
-			if steady && holdSide < 0 {
+			if deferPaced(cs[i].playing, controlling, paused, aligning, holdSide >= 0) {
 				cs[i].p.defer_paced = 1
 			}
 			if e := cs[i].pump(o.Measure, draw); e != nil {
