@@ -35,7 +35,7 @@ jobs:
         with:
           path: ~/.cache/frankenmux/windows-cross
           key: windows-cross-${{ hashFiles('scripts/windows-cross-deps.sh') }}
-      - run: make wipe-windows-cross
+      - run: make app-windows-cross
   pr-title:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

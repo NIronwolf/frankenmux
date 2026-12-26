@@ -428,7 +428,7 @@ func buildKeys() []*Key {
 			func(s *Settings) *string { return &s.Preservation.UnknownLanguageTracks }),
 
 		enumKey("comparison", "vsync", VSyncAuto, []string{VSyncAuto, VSyncOn, VSyncOff, VSyncAdaptive},
-			"Window swap interval of the comparison window. auto (default) waits for the vertical blank on Windows, where windowed OpenGL tears, and not elsewhere; on always waits (can park the render thread for a whole refresh per swap); off never waits (may tear); adaptive waits unless a frame is late, where the platform supports it (otherwise it is on). Read at start; the --vsync flag of frankenmux-wipe overrides it for one run.",
+			"Window swap interval of the comparison window. auto (default) waits for the vertical blank on Windows, where windowed OpenGL tears, and not elsewhere; on always waits (can park the render thread for a whole refresh per swap); off never waits (may tear); adaptive waits unless a frame is late, where the platform supports it (otherwise it is on). Read at start; the --vsync flag of frankenmux overrides it for one run.",
 			func(s *Settings) *string { return &s.Comparison.VSync }),
 
 		pathKey("storage", "staging_dir",

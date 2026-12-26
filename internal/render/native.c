@@ -171,7 +171,7 @@ enum { vsync_off, vsync_on, vsync_adaptive, vsync_auto };
 static const char *const vsync_name[] = {"off", "on", "adaptive", "auto"};
 static int vsync_mode = vsync_auto, vsync_interval;
 // Where the mode came from, for the startup line: the default, the user's
-// comparison.vsync setting, or the --vsync flag (see cmd/frankenmux-wipe).
+// comparison.vsync setting, or the --vsync flag (see cmd/frankenmux).
 static const char *const vsync_source_name[] = {"default", "setting", "flag"};
 static int vsync_source;
 void set_vsync(int mode, int source) {
@@ -370,7 +370,7 @@ static void split_follow(void) {
 static int on_wayland(void);
 extern void frankenmuxDrop(int count, char **paths, int side);
 // On Wayland only the desktop moves and resizes windows, and the official GLFW has no
-// call to ask it to. Ours does (third_party/glfw/drag.patch, which make wipe builds in);
+// call to ask it to. Ours does (third_party/glfw/drag.patch, which make app builds in);
 // with the system's this is NULL, and Meta + drag is what remains.
 #ifdef __linux__
 extern void glfwDragWaylandWindow(GLFWwindow *, int edges) __attribute__((weak));

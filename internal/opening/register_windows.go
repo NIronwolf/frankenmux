@@ -17,6 +17,8 @@ const (
 	classes = `Software\Classes`
 	progID  = "frankenmux.video"
 	appName = "frankenmux"
+	// The program's earlier file name, whose entry Register takes away.
+	oldExe = "frankenmux-wipe.exe"
 )
 
 func appKey() (exe, key string, err error) {
@@ -32,6 +34,9 @@ func Register() error {
 	}
 	// Windows starts the program itself, without a shell, once for each file.
 	command := `"` + exe + `" --open-with "%1"`
+	if err := errors.Join(deleteApp(classes + `\Applications\` + oldExe)...); err != nil {
+		return err
+	}
 	type value struct{ key, name, text string }
 	values := []value{
 		{app, "FriendlyAppName", appName},
@@ -62,9 +67,8 @@ func Unregister() error {
 	if err != nil {
 		return err
 	}
-	var errs []error
+	errs := deleteApp(app)
 	for _, key := range []string{
-		app + `\SupportedTypes`, app + `\shell\open\command`, app + `\shell\open`, app + `\shell`, app,
 		classes + `\` + progID + `\Application`, classes + `\` + progID + `\shell\open\command`, classes + `\` + progID + `\shell\open`,
 		classes + `\` + progID + `\shell`, classes + `\` + progID,
 	} {
@@ -81,6 +85,15 @@ func Unregister() error {
 	}
 	tellExplorer()
 	return errors.Join(errs...)
+}
+
+// deleteApp deletes what Register has written under Applications. A key that is not there
+// is no error.
+func deleteApp(app string) (errs []error) {
+	for _, key := range []string{app + `\SupportedTypes`, app + `\shell\open\command`, app + `\shell\open`, app + `\shell`, app} {
+		errs = append(errs, unlessGone(registry.DeleteKey(registry.CURRENT_USER, key)))
+	}
+	return errs
 }
 
 // deleteEmpty deletes a key that holds nothing.

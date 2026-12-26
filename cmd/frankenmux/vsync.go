@@ -54,7 +54,7 @@ func resolveVSync(flagValue string, flagSet bool, configDirFlag string, warn io.
 	}
 	for _, p := range res.Problems {
 		if p.Key == vsyncKey {
-			fmt.Fprintf(warn, "settings: %s; vsync uses %s (fix it with: frankenmux settings set %s MODE)\n", p, settings.VSyncAuto, vsyncKey)
+			fmt.Fprintf(warn, "settings: %s; vsync uses %s (correct or remove %s in %s)\n", p, settings.VSyncAuto, vsyncKey, res.Path)
 		}
 	}
 	s := res.Settings

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build GLFW 3.5.1 with third_party/glfw/drag.patch as a static library, for `make wipe`
+# Build GLFW 3.5.1 with third_party/glfw/drag.patch as a static library, for `make app`
 # on Linux. Prints the prefix directory on stdout; its lib/pkgconfig has a glfw3.pc.
 # Nothing is installed outside build/glfw, and a finished build is used again.
 #

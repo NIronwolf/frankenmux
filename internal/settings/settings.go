@@ -116,8 +116,8 @@ func (s *Settings) IsInvalid(id string) bool {
 }
 
 // VSync values: the window swap interval of the comparison window. They are the
-// values of frankenmux-wipe's --vsync flag (render.ValidateVSync accepts the same
-// four; a test in cmd/frankenmux-wipe keeps the two lists equal).
+// values of frankenmux's --vsync flag (render.ValidateVSync accepts the same
+// four; a test in cmd/frankenmux keeps the two lists equal).
 const (
 	VSyncAuto     = "auto"     // interval 1 on Windows, 0 elsewhere (the default)
 	VSyncOn       = "on"       // interval 1 everywhere

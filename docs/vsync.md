@@ -33,22 +33,20 @@ only throttles, and measured as a pure cost. Windows is where the tearing was ob
 (#76) The owner checked the `pan` fixture on Windows: with vsync on there was no tearing,
 with it off there was. So the mode is also a user setting, `comparison.vsync`, in the
 versioned `settings.json` ([settings.md](settings.md)), with the same four values as the
-flag and the same default, `auto`:
+flag and the same default, `auto`. To set it, edit the file:
 
-```sh
-frankenmux settings set comparison.vsync on     # edit
-frankenmux settings get comparison.vsync        # prints: on
-frankenmux settings reset comparison.vsync      # back to auto, key removed from the file
+```json
+{"schema": 1, "comparison": {"vsync": "on"}}
 ```
 
 Where the mode comes from, highest first:
 
-1. `--vsync MODE` on `frankenmux-wipe`, for that run only. The flag has no default of its
+1. `--vsync MODE` on `frankenmux`, for that run only. The flag has no default of its
    own: it is "unset" unless given, so a flag that names the same mode as the setting
    still counts as the flag. A bad value is an error.
 2. The `comparison.vsync` setting, read once at start. The file comes from `--config-dir`,
-   else `FRANKENMUX_CONFIG_DIR`, else the OS per-user config directory, like
-   `frankenmux settings`. `--measure` and fixture runs read it too, so pin a measurement
+   else `FRANKENMUX_CONFIG_DIR`, else the OS per-user config directory.
+   `--measure` and fixture runs read it too, so pin a measurement
    with `--vsync` (or point `--config-dir` at an empty directory).
 3. `auto`.
 
@@ -125,7 +123,7 @@ the 24/25 fixture, not a difference between the binaries.
 
 ## Tearing check by eye: the `pan` fixture
 
-`frankenmux-wipe --fixture pan` generates (ffmpeg, at run time, deleted on exit) a
+`frankenmux --fixture pan` generates (ffmpeg, at run time, deleted on exit) a
 1920×1080 60 fps pair: a full-height white bar on black moving 24 px per picture
 (1440 px/s, wrapping). Without `--measure` it opens an interactive window; press
 Space to play. A swap that lands mid-scanout shows the bar cut into two horizontally
@@ -173,14 +171,14 @@ owner-verified: the by-eye `pan` check below is open.
 Build per [build.md](build.md) in MSYS2 UCRT64, both variants:
 
 ```sh
-go build -tags mpvgl -o bin/frankenmux-wipe-intel.exe ./cmd/frankenmux-wipe
-go build -tags "mpvgl optimus" -o bin/frankenmux-wipe-gtx.exe ./cmd/frankenmux-wipe
+go build -tags mpvgl -o bin/frankenmux-intel.exe ./cmd/frankenmux
+go build -tags "mpvgl optimus" -o bin/frankenmux-gtx.exe ./cmd/frankenmux
 ```
 
 Run each step with the GTX build (on the GTX 1070 Max-Q) and with the Intel build
 (on the UHD 630), 60 Hz panel as it is. Record `profile swap_samples=...` lines.
 
-1. Control, tearing visible: `bin/frankenmux-wipe-gtx.exe --fixture pan --vsync off`,
+1. Control, tearing visible: `bin/frankenmux-gtx.exe --fixture pan --vsync off`,
    Space, watch the bar for ~20 s, Q.
 2. Default: `... --fixture pan` (auto = interval 1). Expect a solid bar, no cut.
    Also try `--vsync on` and `--vsync adaptive`; note any difference.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch the Windows (MSYS2 UCRT64) headers and import libraries that the native
 # `mpvgl` renderer needs, so a Linux host with a mingw-w64 GCC can cross-compile it.
-# Used by `make wipe-windows-cross` (CI and local). Nothing here is committed or run:
+# Used by `make app-windows-cross` (CI and local). Nothing here is committed or run:
 # only headers and import libraries (.dll.a) are extracted, never DLLs.
 #
 # Usage: scripts/windows-cross-deps.sh [DEST]   prints the prefix directory on stdout.

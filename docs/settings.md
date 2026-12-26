@@ -1,8 +1,10 @@
 # Settings (`settings.json`)
 
-Implemented by `internal/settings` and `frankenmux settings` (issue #46). Design: brief 04
-and [ADR 0003](decisions/0003-local-persistence.md) item 5. The settings screen waits for
-the widget layer (ADR 0002 item 7); until then the CLI is the editor.
+Implemented by `internal/settings` (issue #46). Design: brief 04 and
+[ADR 0003](decisions/0003-local-persistence.md) item 5. There is no settings screen yet:
+it waits for the widget layer (ADR 0002 item 7). Until then the file is edited by hand, and
+the program reads only `comparison.vsync` from it. The rules below about writing, `set` and
+`reset` are those of the package.
 
 ## File
 
@@ -39,11 +41,11 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   or cache directory (the key is absent, empty, invalid or was set aside) is inside,
   equal to or around a media root, that directory is **unusable**. `Settings.StagingDir`
   and `Settings.CacheDir` return an error naming the key to set,
-  `Settings.UnusableDirs` and `Store.Load`'s problems list it, `Validate` does not pass
-  it, and `settings show` marks it NOT USABLE. Readable preferences stay in use and
+  `Settings.UnusableDirs` and `Store.Load`'s problems list it, and `Validate` does not pass
+  it. Readable preferences stay in use and
   unrelated saves and repairs are not blocked; a change that would *introduce* such an
   overlap (a new root over a default, or a reset to a default inside a root) is refused.
-  The repair is `settings set storage.cache_dir DIR` (or `storage.staging_dir`) with a
+  The repair is to set `storage.cache_dir` (or `storage.staging_dir`) to a
   directory outside every media root.
   - A write that changes some other key **keeps each invalid value in the file exactly as
     the user typed it** (whitespace inside the value may be compacted; every token is
@@ -52,8 +54,7 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
     the raw text is already in hand, so nothing needs to be guessed.
   - `set KEY VALUE` or `reset KEY` (or `reset GROUP`, `reset`) on an invalid key replaces
     what the file held, so the user never has to edit the file by hand. A media root that
-    is gone is removed with `settings set storage.media_roots ""` or
-    `settings reset storage.media_roots`.
+    is gone is removed by setting `storage.media_roots` to an empty list, or resetting it.
   - The preferences revision and hash are those of the settings in use (defaults for the
     invalid keys), so an invalid key never changes them by itself. An invalid key outside
     the `preservation` group cannot; one inside it counts as the default, which is what
@@ -83,9 +84,9 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
 - **Damaged file** (ADR 0003 item 5: "a file that cannot be read"): not JSON, not an
   object, no usable `schema`, a group that is not an object, or larger than 1 MiB. (A
   wrong JSON type on a single key is not damage; see above.)
-  Reading (`show`, `get`, `validate`, `path`, and `Store.Load`, `StateInvalid`) reports
+  Reading (`Store.Load`, `StateInvalid`) reports
   each problem with the key named, runs on the defaults, and never changes or moves the
-  file. A write (`set`, `reset`; `Store.Modify`) applies the change to the defaults and,
+  file. A write (`Store.Modify`) applies the change to the defaults and,
   only if that succeeds, moves the damaged file to `settings.json.broken-<UTC time>` and
   writes a new one. The move happens under the lock, after checking that the file still
   has the content that was judged damaged. The preferences revision continues from the
@@ -119,19 +120,6 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   value other than its default is written (so a `Reset` followed by an edit persists the
   edit, whether it equals the original value or not), and a reset survives only when the
   final value is the default.
-- **Every command that opens the cache or writes outside the config directory checks the
-  directory first** with `Store.CheckWritableDir(dir)` (or `Settings.CheckWritableDir`):
-  not inside, equal to or around a protected media root (roots in use and invalid entries
-  that are left out), whatever chose the path (flag, environment, settings, OS default).
-  `frankenmux probe`, `recommend`, `pair show`, `pair open` and `queue probe` do this for their cache
-  (`openCache`, `cmd/frankenmux/cachecheck.go`): if the
-  directory is in a root, the cache is off for that run with a warning naming
-  `--cache-dir` or `FRANKENMUX_CACHE_DIR`. Damaged or newer settings only warn, because
-  the roots are then unknown. `queue probe` has nothing to do without the cache, so it
-  stops with exit 1 and the same warning; the other commands run without it. These
-  commands read the settings from `--config-dir`, else
-  `FRANKENMUX_CONFIG_DIR`, else the OS default, like `frankenmux settings`. It does not
-  read `storage.cache_dir` yet.
 - **List order**: language lists are sets. Order never matters for what is kept or
   discarded, so they are stored sorted and de-duplicated, and reordering one is not a
   change (no new revision, no write). `storage.media_roots` is not part of the preferences
@@ -140,7 +128,8 @@ the widget layer (ADR 0002 item 7); until then the CLI is the editor.
   changes the content of the `preservation` group. `preferences_hash` is the SHA-256 of the
   group's canonical JSON (`Preservation.Canonical`: compact, fields in declaration order,
   lists sorted). Editing the file by hand is detected through the hash and counts as one
-  change. `frankenmux decide` records both, and a snapshot of the group, with every decision (`Settings.Preferences()`; see [schema.md](schema.md), version 2), and `queue` flags decided pairs whose proposal a later change of this group would alter.
+  change.
+
 
 ## Languages
 
@@ -154,12 +143,11 @@ missing or `und` is never matched, even by `any`: it is held for review.
 
 ## Keys
 
-`frankenmux settings show` lists every key with its default and explanation; the table in
-the PR that introduced them is the reviewed list.
+The keys, their defaults and their explanations are in `internal/settings/keys.go`.
 
 - `comparison.vsync` (`auto`, `on`, `off`, `adaptive`; default `auto`): the swap interval of
-  the comparison window, the same four values as `frankenmux-wipe --vsync`. Read when the
-  window starts; the flag overrides it for that run. Set it with
-  `frankenmux settings set comparison.vsync off`. A wrong value in the file is that key's
+  the comparison window, the same four values as `frankenmux --vsync`. Read when the
+  window starts; the flag overrides it for that run. To set it, edit the file:
+  `{"schema": 1, "comparison": {"vsync": "off"}}`. A wrong value there is that key's
   problem alone: the window starts on `auto` and prints one warning naming the key. See
   [vsync.md](vsync.md#the-vsync-setting).

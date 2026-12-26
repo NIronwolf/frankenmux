@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offers bin/frankenmux-wipe under "Open with" for videos, for this user, or takes that
+# Offers bin/frankenmux under "Open with" for videos, for this user, or takes that
 # back:
 #
 #   scripts/open-with.sh install PROGRAM

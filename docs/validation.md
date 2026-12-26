@@ -40,8 +40,8 @@ screen can be used for that long. On the Windows laptop, ask first.
 
 | Change | Tier | Run |
 | --- | --- | --- |
-| Nothing under `internal/render`, `internal/sync` or the wipe app | none | no GUI tests |
-| Render, sync or wipe-app behavior | smoke | `FRANKENMUX_GUI_SYNC=smoke` |
+| Nothing under `internal/render`, `internal/sync` or the app (`cmd/frankenmux`) | none | no GUI tests |
+| Render, sync or app behavior | smoke | `FRANKENMUX_GUI_SYNC=smoke` |
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```

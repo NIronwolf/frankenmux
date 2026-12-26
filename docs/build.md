@@ -1,17 +1,16 @@
-# Building the wipe prototype
+# Building frankenmux
 
-The native renderer is opt-in (`mpvgl` plus cgo). The ordinary CLI and the
-wipe command's diagnostic stub build without native libraries; `make check`
-checks these portable paths, including a Windows stub. A stub executable is
-**not** a Windows rendering build. `make wipe` builds the real Linux renderer;
-`make wipe-windows-cross` compile-checks the real Windows renderer from Linux
-(see below; it runs nothing).
+The native renderer is opt-in (`mpvgl` plus cgo). Without it the program builds with no
+native libraries but cannot show anything; `make check` builds that portable path for Linux
+and Windows. It is **not** a rendering build. `make app` builds the real Linux program,
+`bin/frankenmux` (`make app` is its old name); `make app-windows-cross` compile-checks the
+real Windows renderer from Linux (see below; it runs nothing).
 Tag `imgui` adds the buttons in the window, drawn with Dear ImGui through the
-prebuilt `cimgui-go` module (C++, so a C++ compiler is needed too). `make wipe` and
-`make wipe-windows-cross` use both tags. With `mpvgl` alone the player has no buttons
+prebuilt `cimgui-go` module (C++, so a C++ compiler is needed too). `make app` and
+`make app-windows-cross` use both tags. With `mpvgl` alone the player has no buttons
 and works by its keys. The first build with `imgui` compiles about a minute and a half
 longer; later ones do not. If GCC itself crashes on that first build (`internal compiler
-error`, seen now and then with GCC 16.2), run it again. System mpv and OpenGL remain runtime dependencies, and so does GLFW except in `make wipe` on Linux;
+error`, seen now and then with GCC 16.2), run it again. System mpv and OpenGL remain runtime dependencies, and so does GLFW except in `make app` on Linux;
 redistribution must include applicable GPL notices and sources.
 
 ## Linux
@@ -21,7 +20,7 @@ libmpv development headers, GLFW development headers and OpenGL development head
 For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
 
-`make wipe` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
+`make app` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
 let the mouse move its window, and to know which half of the picture a file is dropped on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
 adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
 curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
@@ -37,9 +36,10 @@ PKG_CONFIG_PATH=$glfw/lib/pkgconfig CGO_LDFLAGS="-O2 -g -L$glfw/lib" go test -ta
 
 ```sh
 make check
-make wipe
-bin/frankenmux-wipe --diag
-bin/frankenmux-wipe 'source A.mkv' 'source B.mkv'
+make app
+bin/frankenmux --version
+bin/frankenmux --diag
+bin/frankenmux 'source A.mkv' 'source B.mkv'
 ```
 
 GLFW selects its installed platform backend. The app prints the selected backend.
@@ -68,7 +68,7 @@ which is manual sync mode or the drag of a version; otherwise it does nothing. Q
 **No border.** The window has no border and no title bar. Drag the picture to move it, from the sound panel too;
 the black around the picture, the status strip and the open areas of the panel and the row work as well (beside and between the cards and buttons).
 A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
-On Wayland both need the GLFW that `make wipe` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
+On Wayland both need the GLFW that `make app` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
 the desktop's own way remains: Meta + drag to move, and Meta + drag with the middle or the right button to resize, whichever the desktop is set to.
 
 **The row of controls.** Under the video: one picture back (held down it goes on back), play or pause, one picture forward
@@ -107,7 +107,7 @@ dropped is added to the list of versions and disturbs nothing that plays. A sing
 the picture goes to that side too. A file that is in the list already is not added again, and one that is no video is
 refused with a line over the picture.
 
-`make install-desktop` offers `bin/frankenmux-wipe` under "Open with" for videos on Linux, for this user, and
+`make install-desktop` offers `bin/frankenmux` under "Open with" for videos on Linux, for this user, and
 `make uninstall-desktop` takes that back. The program must stay where it is. The default player stays the same: where the
 desktop would take the new program because none was chosen by hand, the one it used before is written down as the choice.
 Windows: see [below](#open-with-on-windows).
@@ -150,7 +150,7 @@ list needs the `imgui` tag.
 **Several versions.** Give two or more files of one title:
 
 ```sh
-bin/frankenmux-wipe 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
+bin/frankenmux 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 ```
 
 The first two are shown left and right (A and B in the status strip). A panel beside the picture
@@ -406,9 +406,9 @@ and make sure the UCRT64 compiler and DLL directory precede other toolchains in 
 ```sh
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-ffmpeg
 export CGO_LDFLAGS_ALLOW='-l:cimgui\.a'
-CGO_ENABLED=1 go build -tags 'mpvgl imgui' -o bin/frankenmux-wipe.exe ./cmd/frankenmux-wipe
-bin/frankenmux-wipe.exe --diag
-bin/frankenmux-wipe.exe 'C:\Media\source A.mkv' '\\server\share\source B.mkv'
+CGO_ENABLED=1 go build -tags 'mpvgl imgui' -ldflags "-X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(git describe --tags --always --dirty)" -o bin/frankenmux.exe ./cmd/frankenmux
+bin/frankenmux.exe --diag
+bin/frankenmux.exe 'C:\Media\source A.mkv' '\\server\share\source B.mkv'
 ```
 
 `CGO_LDFLAGS_ALLOW` lets through the one linker option of cimgui-go that Go does not
@@ -420,18 +420,19 @@ native build results and remaining owner checks.
 ### Open with on Windows
 
 ```sh
-bin/frankenmux-wipe.exe --register-open-with
-bin/frankenmux-wipe.exe --unregister-open-with
+bin/frankenmux.exe --register-open-with
+bin/frankenmux.exe --unregister-open-with
 ```
 
 The first offers the program, where it is now, under "Open with" for video files; the second takes that back. Both write
-only to the user's own part of the registry and leave the default player alone. Started from there, the program needs
+only to the user's own part of the registry and leave the default player alone. Registering also removes the entry that the
+program made under its old name, `frankenmux-wipe.exe`. Started from there, the program needs
 its DLLs, `ffmpeg` and `ffprobe` in the PATH of the user, not only in that of the MSYS2 shell. Windows starts it once for each
 selected file, with `--open-with`: the first waits until no other has come for a second and opens
 all of them in one window, in the order of their names. They find each other through small files in `opening` in the cache directory.
 
 For an Optimus high-performance driver hint, build a separate executable:
-`go build -tags "mpvgl imgui optimus" -o bin/frankenmux-wipe-nvidia.exe ./cmd/frankenmux-wipe`.
+`go build -tags "mpvgl imgui optimus" -o bin/frankenmux-nvidia.exe ./cmd/frankenmux`.
 The optional `optimus` tag exports `NvOptimusEnablement` and
 `AmdPowerXpressRequestHighPerformance` on Windows. Omit it for the default adapter.
 This is a startup driver hint, not a runtime flag; Windows per-app preferences
@@ -449,9 +450,9 @@ the same options and obtain owner verification of color and wipe.
 
 ## Windows cross-build check (Linux, CI)
 
-`make wipe-windows-cross` cross-compiles the native renderer for Windows from Linux.
+`make app-windows-cross` cross-compiles the native renderer for Windows from Linux.
 CI runs it on every PR (job `windows-native`), because the only runner is Linux.
-It builds `frankenmux-wipe` with `-tags 'mpvgl imgui'` (and with `optimus`) through cgo,
+It builds `frankenmux` with `-tags 'mpvgl imgui'` (and with `optimus`) through cgo,
 runs `go vet` with and without `imgui`, compiles every test binary without running it
 (`go test -run '^$' -exec /bin/true`), and compiles the C test harnesses in
 `internal/render/testdata` with the Windows compiler. That catches Windows-only
@@ -489,19 +490,19 @@ unequal-cadence mode) the blue/yellow alternation also matches. In `mixed`
 (24 against 25 fps, different pictures) it does not, and is not expected to.
 
 ```sh
-bin/frankenmux-wipe --fixture mixed --fixture-visual-sync
-bin/frankenmux-wipe --fixture retimed --fixture-visual-sync
+bin/frankenmux --fixture mixed --fixture-visual-sync
+bin/frankenmux --fixture retimed --fixture-visual-sync
 ```
 
 ## Measurement
 
 ```sh
-bin/frankenmux-wipe --measure --fixture 1080 --auto-exit 60
-bin/frankenmux-wipe --measure --fixture 4k10 --auto-exit 60
-bin/frankenmux-wipe --measure --fixture mixed --auto-exit 60
-bin/frankenmux-wipe --measure --fixture retimed --auto-exit 60
-bin/frankenmux-wipe --measure --fixture long --auto-exit 1740
-bin/frankenmux-wipe --measure --fixture long2398 --fixture-minutes 10 --auto-exit 540
+bin/frankenmux --measure --fixture 1080 --auto-exit 60
+bin/frankenmux --measure --fixture 4k10 --auto-exit 60
+bin/frankenmux --measure --fixture mixed --auto-exit 60
+bin/frankenmux --measure --fixture retimed --auto-exit 60
+bin/frankenmux --measure --fixture long --auto-exit 1740
+bin/frankenmux --measure --fixture long2398 --fixture-minutes 10 --auto-exit 540
 ```
 
 `mixed` pairs a 24 fps A with a 25 fps B over the same 70 s timeline. `retimed`
@@ -580,8 +581,8 @@ logging or readback; native timers are off without this flag. Use ordinary
 synthetic paths to measure the normal rendering path:
 
 ```sh
-bin/frankenmux-wipe --profile --fullscreen-stress --auto-exit 12 'fixture.mkv' 'fixture.mkv'
-bin/frankenmux-wipe --profile --fullscreen-stress --start-paused --auto-exit 12 'fixture.mkv' 'fixture.mkv'
+bin/frankenmux --profile --fullscreen-stress --auto-exit 12 'fixture.mkv' 'fixture.mkv'
+bin/frankenmux --profile --fullscreen-stress --start-paused --auto-exit 12 'fixture.mkv' 'fixture.mkv'
 ```
 
 `--vsync auto|on|off|adaptive` selects the window swap interval for one run. Without it
@@ -597,7 +598,7 @@ For an independent frame-code correctness check, combine `--measure --visible
 --fixture visual_sync --fullscreen-stress --auto-exit 60`. Measurement readback
 and GPU queries perturb timing, so those CPU figures are not normal-path profiles.
 
-The wipe prototype accepts `--offset-a` / `--offset-b`: seconds of shared content
+The program accepts `--offset-a` / `--offset-b`: seconds of shared content
 at each file's local PTS zero (e.g. `--offset-a=.5` for a 12-frame cut at 24 fps).
 Offsets are supplied alignment, not automatically detected cuts. `--measure`
 can take two generated fixture paths; `--identity-a` / `--identity-b` specify

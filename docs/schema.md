@@ -1,5 +1,9 @@
 # frankenmux.db schema
 
+The program does not use this database at present: the command line program that wrote it
+was removed (#141). `internal/store` still has the code, an existing file stays where it is,
+and this page describes it.
+
 `frankenmux.db` holds what the owner cannot rebuild: pairs, and the decisions, notes and
 evidence saved about them ([ADR 0003](decisions/0003-local-persistence.md)). It is a SQLite file in the
 per-user data directory, never next to media, with `synchronous=FULL` and WAL mode.
@@ -9,10 +13,7 @@ per-user data directory, never next to media, with `synchronous=FULL` and WAL mo
 | --- | --- | --- | --- |
 | Directory | `$XDG_DATA_HOME/frankenmux`, else `~/.local/share/frankenmux` | `%LOCALAPPDATA%\frankenmux\data` | `~/Library/Application Support/frankenmux` |
 
-Override with `--data-dir` or `FRANKENMUX_DATA_DIR`. `frankenmux db path` prints the file name;
-`frankenmux db check` reports versions and runs SQLite's integrity checks (like every command that opens
-the file, it first upgrades an older schema, after a backup);
-`frankenmux export` writes everything as JSON. The current schema is **2**.
+Override with `FRANKENMUX_DATA_DIR`. The current schema is **2**.
 
 ## Rules that are not tables
 
@@ -64,15 +65,6 @@ transaction increments (the migration uses it to notice a write between its back
 | `created` | Unix seconds. |
 | `last_opened` | Unix seconds, NULL if never opened. |
 | `archived` | 0 or 1. Pairs are archived, never deleted. |
-
-### Who writes version 1
-
-`frankenmux pair add` inserts sources and pairs (a pair of the same two sources, in either order, is
-never inserted twice); `pair open` updates a source's identity and fingerprint and sets
-`pairs.last_opened`; `pair archive` and `unarchive` set `pairs.archived`. Nothing is deleted. A queue
-state (`new`, `opened`, `source missing`, ...) is never stored: it is worked out on every run from the
-rows and the files on disk. The states `decided` and `needs reconsideration` come from an
-`inventory.Decider`, which `internal/decision` implements over the tables of schema version 2 (below).
 
 ## Version 2: decisions
 
@@ -127,7 +119,7 @@ One row per side, `PRIMARY KEY (decision_id, side)`.
 | `source_id` | Foreign key to `sources.id`. |
 | `path` | Copy of the exact path. |
 | `size`, `mtime_sec`, `mtime_nsec` | File identity when the decision was made. |
-| `fingerprint_algorithm`, `fingerprint` | The partial fingerprint of the file at that identity. Never NULL: `decide` computes it when `sources` has none for the current identity (reading 3 MiB, never on the playback path), or refuses. |
+| `fingerprint_algorithm`, `fingerprint` | The partial fingerprint of the file at that identity. Never NULL: it is computed when `sources` has none for the current identity (reading 3 MiB, never on the playback path), or refuses. |
 | `ffprobe_version` | The ffprobe that produced the probe, empty if the probe did not say. |
 | `probe_schema_version` | `media.ProbeSchemaVersion` of the probe. |
 | `probe_json` | The full probe document (`media.Source`) the proposal and the selections were made from. |
@@ -161,34 +153,9 @@ or `role`: one of the `recommend` role names) and `value`, in `position` order, 
 field. They are recorded and shown as judgments, never as facts read from the file. They do not change the
 probe documents the decision keeps, and do not change the proposal.
 
-### Who writes version 2
-
-`frankenmux decide` writes one decision with all its rows in a single transaction, and nothing else does.
-`decision show`, `decision history`, `queue`, `pair show` and `export` only read.
-
-### Reconsideration
-
-Never stored: `queue` and `pair show` work it out on every run, from the current decision of each pair
-(`decision.Decider`, plugged into `inventory.Build`), file metadata and `settings.json`. It needs no cache
-and runs no ffprobe. A pair with a concluded decision (any outcome but `unresolved`) carries the flag, with
-one reason per cause, when:
-
-- a source file is **missing** (the queue state stays `source missing`; the flag rides along);
-- a source's **identity changed**: its size or modification time is not the one the decision recorded, or,
-  where the file matches the `sources` row, the row's fingerprint differs from the decision's. A file that
-  cannot be reached right now (an unmounted share) is not a reason;
-- the **preferences changed and the proposal for this pair now differs**. The decision's saved probes are
-  proposed twice with the current rules: under the decision's preferences snapshot, and under today's
-  preferences. The two digests are compared (dispositions, roles, losses, merge suggestions; wording is
-  ignored). A change that leaves them equal flags nothing, so editing a key no rule reads for this pair, or
-  reordering a language list, does not.
-
-`unresolved` leaves the pair open in the queue (`opened`/`new`, still actionable) and is never flagged. A
-new decision supersedes the flagged one and clears the flag.
-
 ## Export format
 
-`frankenmux export` writes one JSON object: `export_schema_version`, `frankenmux_version`, `database`
+`Export` writes one JSON object: `export_schema_version`, `frankenmux_version`, `database`
 (the `meta` values), `sources`, `pairs` and `decisions`, each ordered by `id`. Each decision carries its
 `seq`, `supersedes`, `current`, outcome, target, note, selections, overrides, both sources (identity,
 fingerprint, versions and the full probe) and its evidence (`internal/store/export_decisions.go`); adding the

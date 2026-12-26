@@ -2,31 +2,30 @@ SHELL := bash
 VERSION := $(shell git describe --tags --always --dirty)
 LDFLAGS := -X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(VERSION)
 
-.PHONY: wipe install-desktop uninstall-desktop wipe-windows-cross wipe-imgui-windows-cross fmt vet test build build-windows license licenses check
+.PHONY: app wipe install-desktop uninstall-desktop app-windows-cross app-imgui-windows-cross fmt vet test cross-build license licenses check
 fmt:
 	@files=$$(gofmt -l $$(find . -name '*.go' -not -path './local/*')); if [[ -n "$$files" ]]; then printf '%s\n' "$$files"; exit 1; fi
 vet:
 	go vet ./...
 test:
 	go test ./...
-build:
-	mkdir -p bin
-	go build -ldflags '$(LDFLAGS)' -o bin/frankenmux ./cmd/frankenmux
 # imgui adds the buttons (Dear ImGui). Without it the player works by its keys alone.
-WIPE_TAGS := mpvgl imgui
+APP_TAGS := mpvgl imgui
 # On Linux it links GLFW with our patch (scripts/glfw.sh), so that dragging works on Wayland.
 # CGO_LDFLAGS is there for Go's build cache, which does not notice what pkg-config finds.
-wipe:
+app:
 	@mkdir -p bin; \
 	if [[ $$(uname) == Linux ]]; then \
 	  prefix=$$(scripts/glfw.sh) || exit $$?; \
 	  export PKG_CONFIG_PATH="$$prefix/lib/pkgconfig:$$PKG_CONFIG_PATH" CGO_LDFLAGS="-O2 -g -L$$prefix/lib"; \
 	fi; \
-	CGO_ENABLED=1 go build -tags '$(WIPE_TAGS)' -o bin/frankenmux-wipe ./cmd/frankenmux-wipe
+	CGO_ENABLED=1 go build -tags '$(APP_TAGS)' -ldflags '$(LDFLAGS)' -o bin/frankenmux ./cmd/frankenmux
+# The old name of the target.
+wipe: app
 # Offer the program, where it is now, under "Open with" for videos (Linux, this user only).
 # It is never made the default player.
 install-desktop:
-	scripts/open-with.sh install bin/frankenmux-wipe
+	scripts/open-with.sh install bin/frankenmux
 uninstall-desktop:
 	scripts/open-with.sh remove
 # Cross-compile the native Windows renderer (tags mpvgl, cgo) on Linux with mingw-w64
@@ -35,7 +34,7 @@ uninstall-desktop:
 # Needs x86_64-w64-mingw32-gcc and -g++, pkg-config, curl, zstd (see docs/build.md).
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc
 WINDOWS_CXX ?= x86_64-w64-mingw32-g++
-wipe-windows-cross:
+app-windows-cross:
 	@command -v $(WINDOWS_CC) >/dev/null || { echo '$(WINDOWS_CC) not found (install mingw-w64 GCC)' >&2; exit 1; }
 	@command -v $(WINDOWS_CXX) >/dev/null || { echo '$(WINDOWS_CXX) not found (install mingw-w64 G++)' >&2; exit 1; }
 	@prefix=$$(scripts/windows-cross-deps.sh) || exit $$?; \
@@ -43,26 +42,27 @@ wipe-windows-cross:
 	  PKG_CONFIG_PATH="$$prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$$prefix/lib/pkgconfig" \
 	  CGO_LDFLAGS_ALLOW='-l:cimgui\.a'; \
 	mkdir -p bin && \
-	go build -tags '$(WIPE_TAGS)' -o bin/frankenmux-wipe-cross.exe ./cmd/frankenmux-wipe && \
-	go build -tags '$(WIPE_TAGS) optimus' -o bin/frankenmux-wipe-cross-nvidia.exe ./cmd/frankenmux-wipe && \
+	go build -tags '$(APP_TAGS)' -ldflags '$(LDFLAGS)' -o bin/frankenmux-cross.exe ./cmd/frankenmux && \
+	go build -tags '$(APP_TAGS) optimus' -ldflags '$(LDFLAGS)' -o bin/frankenmux-cross-nvidia.exe ./cmd/frankenmux && \
 	go vet -tags mpvgl ./... && \
-	go vet -tags '$(WIPE_TAGS)' ./... && \
-	go test -tags '$(WIPE_TAGS)' -run '^$$' -exec /bin/true ./... && \
+	go vet -tags '$(APP_TAGS)' ./... && \
+	go test -tags '$(APP_TAGS)' -run '^$$' -exec /bin/true ./... && \
 	for src in input_queue refresh_policy defer_policy swap_stats; do \
 	  $(WINDOWS_CC) -std=c99 -Wall -Wextra -Werror -Iinternal/render -c internal/render/testdata/$$src.c -o bin/$$src-cross.o || exit $$?; \
 	done
 # The ImGui spike with its sample panels and detached windows (docs/spikes/imgui.md).
-wipe-imgui-windows-cross:
+app-imgui-windows-cross:
 	@prefix=$$(scripts/windows-cross-deps.sh) || exit $$?; \
 	export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=$(WINDOWS_CC) CXX=$(WINDOWS_CXX) \
 	  PKG_CONFIG_PATH="$$prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$$prefix/lib/pkgconfig" \
 	  CGO_LDFLAGS_ALLOW='-l:cimgui\.a'; \
 	mkdir -p bin && \
-	go build -tags 'mpvgl imgui imguispike' -o bin/frankenmux-wipe-imgui-cross.exe ./cmd/frankenmux-wipe
-build-windows:
-	mkdir -p bin
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o bin/frankenmux.exe ./cmd/frankenmux
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/frankenmux-wipe.exe ./cmd/frankenmux-wipe
+	go build -tags 'mpvgl imgui imguispike' -o bin/frankenmux-imgui-cross.exe ./cmd/frankenmux
+# Everything that compiles without cgo, for both systems. It writes no program: without
+# cgo there is no renderer (`make app` builds the real one).
+cross-build:
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 license:
 	@while IFS= read -r -d '' file; do head -n 1 "$$file" | grep -Fxq '// SPDX-License-Identifier: GPL-3.0-or-later' || { printf 'Missing SPDX header: %s\n' "$$file"; exit 1; }; done < <(find . -name '*.go' -not -path './local/*' -print0)
 # go-licenses cannot classify modernc.org/mathutil v1.7.1: its LICENSE is BSD-3-Clause
@@ -86,4 +86,4 @@ licenses:
 	  fi; \
 	  go run github.com/google/go-licenses@v1.6.0 check --ignore=gitea.nironwolf.com/nironwolf/frankenmux "$${ignore[@]}" --include_tests --allowed_licenses=MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,MPL-2.0,ISC,LGPL-2.1-or-later,LGPL-3.0-only,LGPL-3.0-or-later,GPL-3.0-only,GPL-3.0-or-later ./...; \
 	fi
-check: fmt vet test build build-windows license licenses
+check: fmt vet test cross-build license licenses

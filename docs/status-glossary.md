@@ -1,7 +1,7 @@
 # Status glossary
 
-What the words in the comparison window mean. Each term below is one the wipe
-prototype (`bin/frankenmux-wipe`) actually shows or prints. Press ? in the
+What the words in the comparison window mean. Each term below is one the
+program (`bin/frankenmux`) actually shows or prints. Press ? in the
 window to show the keys.
 
 Film analogy used throughout: a source file is a reel. Each picture is a frame
