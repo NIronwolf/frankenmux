@@ -505,7 +505,7 @@ func run(o Options, startupOnly bool) error {
 		for _, r := range sides {
 			if sizes[r] == [2]int{} {
 				sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
-				sizes[r][0], sizes[r][1] = displaySize(sizeCtx, releases[r])
+				sizes[r][0], sizes[r][1], _ = displaySize(sizeCtx, releases[r])
 				done()
 			}
 			if w, h := sizes[r][0], sizes[r][1]; w*h > best {
@@ -943,6 +943,7 @@ func run(o Options, startupOnly bool) error {
 	type releaseRead struct {
 		at    int
 		facts string
+		title string
 		size  [2]int
 		sound []soundTrack
 	}
@@ -959,7 +960,7 @@ func run(o Options, startupOnly bool) error {
 			if s, err := media.Probe(ctx, path); err == nil {
 				r.facts = releaseFacts(s)
 				r.sound = soundTracks(i, s)
-				r.size[0], r.size[1] = displaySize(ctx, path)
+				r.size[0], r.size[1], r.title = displaySize(ctx, path)
 			}
 			reads <- r
 		})
@@ -977,6 +978,17 @@ func run(o Options, startupOnly bool) error {
 	}
 	listReleases()
 	var help peek
+	infoOn := false
+	// info is what I shows: of the one picture in the sound panel, or of both.
+	info := func() (out [2]releaseInfo) {
+		for i, r := range sides {
+			if i == 0 || !solo {
+				out[i] = newReleaseInfo(r, releases[r], rows[r])
+			}
+		}
+		out[0].sound = soundInfo(board, cs[0].sound.silent)
+		return
+	}
 	dumpOptions := func() {
 		for i := range cs {
 			C.dump_options(cs[i].p.mpv, C.int(i))
@@ -1003,6 +1015,10 @@ func run(o Options, startupOnly bool) error {
 			}
 		case keyDumpOptions:
 			dumpOptions()
+		case keyInfo:
+			if infoOn = !infoOn; !barBuilt || o.Measure {
+				fmt.Print(infoText(info()))
+			}
 		case keyFullscreen:
 			onMainTop(func() { C.fullscreen() })
 		case keyMute:
@@ -2008,7 +2024,7 @@ func run(o Options, startupOnly bool) error {
 		for drained := false; !drained; {
 			select {
 			case r := <-reads:
-				rows[r.at].facts = r.facts
+				rows[r.at].facts, rows[r.at].title = r.facts, r.title
 				board.add(r.sound)
 				if r.size != [2]int{} {
 					sizes[r.at] = r.size
@@ -2841,6 +2857,9 @@ func run(o Options, startupOnly bool) error {
 				bar.row = !full || help.on || pointerActive()
 				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
 				bar.locked = mode == syncAuto && !aligning && !hand.on
+				if infoOn {
+					bar.info = info()
+				}
 			}
 			if hand.on {
 				fps, _ := nativeFPS(1)

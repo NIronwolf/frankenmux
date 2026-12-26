@@ -184,6 +184,8 @@ type barState struct {
 
 	help  bool // Every button shows its shortcut.
 	sound bool // The sound panel is the one in use.
+
+	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
 
 // barButton is a button and the key it stands for. Its face is a sign, a word or both,

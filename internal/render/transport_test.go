@@ -101,12 +101,12 @@ func TestKeysWithoutButton(t *testing.T) {
 		panel       bool
 		has, hasNot []string
 	}{
-		{barState{}, true, []string{"Down / Up", "Shift+Y", "1 to 9", "Alt+1 to 3", "- / =", "Q"}, []string{"X", "C", "Tab", "T", "M", "Y", "?"}},
+		{barState{}, true, []string{"Down / Up", "Shift+Y", "1 to 9", "Alt+1 to 3", "- / =", "I", "Q"}, []string{"X", "C", "Tab", "T", "M", "Y", "?"}},
 		{barState{}, false, []string{"X", "C", "Tab", "G / Shift+G"}, []string{"T"}},
 		{barState{sound: true}, true, []string{"Down / Up", "Shift / Alt", "Left / Right", "Shift"}, []string{"T", "- / =", "G", "X"}},
 		{barState{sound: true}, false, []string{"T", "- / =", "G"}, []string{"X"}},
-		{barState{manual: true}, true, []string{"Shift", "1 to 9", "- / =", "Q"}, []string{"Left / Right", "D", "PgUp / PgDn", "Tab"}},
-		{barState{full: true}, false, []string{"X", "Q"}, []string{"C", "Alt+4"}},
+		{barState{manual: true}, true, []string{"Shift", "1 to 9", "- / =", "I", "Q"}, []string{"Left / Right", "D", "PgUp / PgDn", "Tab"}},
+		{barState{full: true}, false, []string{"X", "I", "Q"}, []string{"C", "Alt+4"}},
 	} {
 		got := list(c.b, c.panel)
 		for _, k := range c.has {

@@ -153,21 +153,30 @@ var testPlayer func(player int) [][2]string
 // out. For GUI tests, like testPlayer.
 var soundInTest bool
 
-// displaySize is the size a file is shown at, with square pixels. It reads only
+// displaySize is the size a file is shown at, with square pixels, and its title if it has one. It reads only
 // stream headers; it does not wait for the packet index.
-func displaySize(ctx context.Context, path string) (int, int) {
-	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio", "-of", "json", path).Output()
+func displaySize(ctx context.Context, path string) (int, int, string) {
+	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio:format_tags=title", "-of", "json", path).Output()
 	if err != nil {
-		return 0, 0
+		return 0, 0, ""
 	}
 	var data struct {
+		Format struct {
+			Tags map[string]string // Matroska writes TITLE, others title.
+		}
 		Streams []struct {
 			Width, Height int
 			SAR           string `json:"sample_aspect_ratio"`
 		}
 	}
 	if json.Unmarshal(b, &data) != nil || len(data.Streams) == 0 {
-		return 0, 0
+		return 0, 0, ""
+	}
+	title := ""
+	for k, v := range data.Format.Tags {
+		if strings.EqualFold(k, "title") {
+			title = strings.TrimSpace(v)
+		}
 	}
 	v := data.Streams[0]
 	w := float64(v.Width)
@@ -179,7 +188,7 @@ func displaySize(ctx context.Context, path string) (int, int) {
 			w *= a / b
 		}
 	}
-	return int(math.Round(w)), v.Height
+	return int(math.Round(w)), v.Height, title
 }
 
 // canvasSize limits the comparison canvas to 3840x2160.

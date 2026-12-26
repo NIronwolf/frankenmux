@@ -58,6 +58,7 @@ func putRelease(sides [2]int, i, side int) [2]int {
 type panelRow struct {
 	name  string
 	facts string // Two lines; empty until the file is read.
+	title string // The film's, if the file has it.
 }
 
 // panelState is what the panel shows.

@@ -350,7 +350,7 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
+	for _, key := range []int{keyDumpOptions, keyInfo, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}
@@ -374,11 +374,11 @@ func TestSyncKeys(t *testing.T) {
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"
 	}
-	for k, name := range map[int]string{keySetAnchor: "Enter", keyManualSync: "Y", keySyncMode: "old modes", keyRateChoice: "old rates", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyKeep: "G", keyPanel: "C", keyTab: "Tab", keyEarlier: "F", keyLater: "H", keyFlip: "T", keyMute: "M", keyQuieter: "-", keyLouder: "=", keyFullscreen: "F11", keyEarlierFine: "Alt+F", keyLaterFine: "Alt+H"} {
+	for k, name := range map[int]string{keySetAnchor: "Enter", keyManualSync: "Y", keySyncMode: "old modes", keyRateChoice: "old rates", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyKeep: "G", keyPanel: "C", keyTab: "Tab", keyEarlier: "F", keyLater: "H", keyFlip: "T", keyMute: "M", keyInfo: "I", keyQuieter: "-", keyLouder: "=", keyFullscreen: "F11", keyEarlierFine: "Alt+F", keyLaterFine: "Alt+H"} {
 		if other, clash := taken[k]; clash {
 			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
 		}
-		if isSyncKey(k) != slices.Contains([]int{keySetAnchor, keyManualSync, keySyncMode, keyRateChoice}, k) || isUIKey(k) != (k == keyPanel || k == keyFullscreen || isSoundLevelKey(k)) || isHelpKey(k) {
+		if isSyncKey(k) != slices.Contains([]int{keySetAnchor, keyManualSync, keySyncMode, keyRateChoice}, k) || isUIKey(k) != (k == keyPanel || k == keyInfo || k == keyFullscreen || isSoundLevelKey(k)) || isHelpKey(k) {
 			t.Fatalf("sync key %s misclassified", name)
 		}
 		taken[k] = name

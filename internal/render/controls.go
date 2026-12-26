@@ -211,7 +211,7 @@ func windowSize(natural [2]int, scale float64, room [2]int, strip, panel int) [2
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyDumpOptions || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
+	return size || key == keyDumpOptions || key == keyInfo || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
 }
 
 // keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by
@@ -294,6 +294,7 @@ var (
 		{keys: "Alt+1 to 3", edge: "picture at 50, 100, 200%", manual: true, window: true},
 		{keys: "Alt+4", action: "window for the largest picture that fits the display", edge: "largest that fits", manual: true, window: true},
 		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
+		{keys: "I", action: "show / hide which files these are, over the film", edge: "what is playing", manual: true},
 		{keys: "D", action: "print all mpv options to the console (not in manual sync)", edge: "print the mpv options"},
 		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
 		{keys: "Escape", action: "get out of manual sync or of dragging a release"},

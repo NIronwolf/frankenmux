@@ -81,6 +81,13 @@ the mode it locks the pair (Enter); the three buttons at the left do nothing the
 In full screen the row shows over the lower edge of the film when the mouse moves and goes
 two seconds after it stops, unless the pointer is on it.
 
+**What is playing.** I shows over the film which files these are, the left one at the upper left and the right one at the
+upper right, and hides it again: the film's title if the file has one, the file's name and folder, picture size, codec,
+picture rate, SDR or HDR, bit rate and file size. The left side also names the sound track that is selected and the release it
+comes from, with `(off)` or `(not heard)` while it is silent. The sound panel shows one picture, so it is that one alone. It works in full
+screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small film gets smaller text.
+A build without the `imgui` tag prints it to stdout instead.
+
 `?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
 key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the film
 names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Default` are shown only where the

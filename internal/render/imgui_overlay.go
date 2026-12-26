@@ -264,7 +264,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.full {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -295,6 +295,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
 	}
+	o.buildInfo(x, y, wide, high, scale/unit)
 	tall := float32(row) / unit
 	if o.fade > 0 {
 		o.buildList(x, y, wide, high, scale/unit, panel > 0)

@@ -1419,7 +1419,6 @@ void composite(panel *a, panel *b) {
     }
   }
   if (status_text[0] && !geometry_full(g)) draw_text(status_text, 8, 6 + 18 * (status_lines() - 1), 2, w);
-  if (picture_text[0]) draw_picture_text(r, w);
 #ifdef FRANKENMUX_IMGUI
   {
     double overlay_start = perf_enabled ? glfwGetTime() : 0;
@@ -1432,6 +1431,7 @@ void composite(panel *a, panel *b) {
     if (perf_enabled) { double d = glfwGetTime() - overlay_start; profile_panel_overlay += d; if (d > profile_panel_overlay_max) profile_panel_overlay_max = d; profile_overlays++; }
   }
 #endif
+  if (picture_text[0]) draw_picture_text(r, w); // Over what the layer shows there.
   // Drawn for a size the window no longer has: do not show it, draw again.
   if (geometry != g) { redraw = 1; return; }
   double swap_start = perf_enabled ? glfwGetTime() : 0;
