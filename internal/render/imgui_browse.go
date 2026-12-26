@@ -51,7 +51,8 @@ type titleList struct {
 
 	dropDown bool // One is open in this frame,
 	dropped  bool // and in the last one.
-	covered  bool // The form or a drop-down is open.
+	covered  bool // The form, a dialog or a drop-down is open.
+	stage    int  // What the dialog for deleting showed in the last frame.
 	typing   bool // The keys are for one of these or the search.
 
 	page    atomic.Int64
@@ -122,7 +123,7 @@ func forgetTitle() {
 	o.drop()
 	barSeek.Store(nil)
 	l := &titlesShown
-	l.fresh, l.edit, l.searched, l.typing, l.covered, l.dropped = true, folderForm{}, false, false, false, false
+	l.fresh, l.edit, l.searched, l.typing, l.covered, l.dropped, l.stage = true, folderForm{}, false, false, false, false, 0
 }
 
 // buildBrowse is the whole window, w x h.
@@ -154,9 +155,19 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	l.typing, l.dropDown = false, false
 	gap, line := imgui.CurrentStyle().ItemSpacing().X, imgui.FrameHeight()
 	foot := line + gap
-	if len(l.browseState.folders) == 0 {
+	if l.moving != "" {
+		foot += line + gap
+		here := imgui.CursorPos()
+		imgui.SetCursorPos(imgui.NewVec2(10*k, h-8*k-2*line-gap))
+		o.movingLine(l.moving, w-20*k)
+		imgui.SetCursorPos(here)
+	}
+	switch {
+	case l.cleaning:
+		o.markedPage(foot, k)
+	case len(l.browseState.folders) == 0:
 		o.noFolders(w, h, k)
-	} else {
+	default:
 		o.listTools(k)
 		side := foldersWide * k
 		top := imgui.CursorPosY()
@@ -178,14 +189,19 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 
 	low := h - 8*k - line
 	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files"}
+	marked := barButton{label: markedLabel(len(l.marks), l.size), key: keyMarkedFiles, name: "Marked files"}
 	help, full := barButton{label: "?", shortcut: "?", key: keyHelp}, barButton{glyph: glyphFull, shortcut: "F11", key: keyFullscreen}
 	at := w - 10*k - help.space().X - gap - full.space().X
 	imgui.SetCursorPos(imgui.NewVec2(10*k, low))
 	imgui.AlignTextToFramePadding()
-	imgui.PushClipRect(imgui.NewVec2(0, 0), imgui.NewVec2(at-2*gap-files.space().X, h), true)
+	imgui.PushClipRect(imgui.NewVec2(0, 0), imgui.NewVec2(at-3*gap-files.space().X-marked.space().X, h), true)
 	text(textDim, l.line)
 	imgui.PopClipRect()
-	if len(l.browseState.folders) > 0 {
+	if len(l.browseState.folders) > 0 && !l.cleaning {
+		imgui.SetCursorPos(imgui.NewVec2(at-2*gap-files.space().X-marked.space().X, low))
+		imgui.BeginDisabledV(len(l.marks) == 0)
+		o.button(marked, 0)
+		imgui.EndDisabled()
 		imgui.SetCursorPos(imgui.NewVec2(at-gap-files.space().X, low))
 		imgui.BeginDisabledV(l.choosing)
 		o.button(files, 0)
@@ -197,8 +213,10 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	o.button(help, 0)
 
 	o.form(w, h, k)
+	o.deleteDialog(l.deletion, w, h, k)
+	o.quitDialog(l.asking, l.moving, w, h, k)
 	l.dropped = l.dropDown
-	l.covered = l.dropDown || l.browseState.form.id != 0
+	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking
 	if l.covered { // A press anywhere is for it, or closes it.
 		l.typing = true
 		o.items = append(o.items, barRect{0, 0, float64(w), float64(h)})
@@ -383,17 +401,8 @@ func (o *overlay) form(w, h, k float32) {
 	if f.was != "" {
 		title, ok = "Edit folder###form", "Save"
 	}
-	imgui.SetNextWindowPosV(imgui.NewVec2(w/2, h/2), imgui.CondAlways, imgui.NewVec2(.5, .5))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(min(560*k, w*.95), 0), imgui.CondAlways)
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, max(1, k))
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(16*k, 14*k))
-	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(8*k, 10*k))
-	imgui.PushStyleColorVec4(imgui.ColPopupBg, panelBack)
-	imgui.PushStyleColorVec4(imgui.ColTitleBgActive, imgui.NewVec4(.24, .24, .24, 1))
-	imgui.PushStyleColorVec4(imgui.ColModalWindowDimBg, imgui.NewVec4(0, 0, 0, .55))
-	defer imgui.PopStyleColorV(3)
-	defer imgui.PopStyleVarV(3)
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsNoMove|imgui.WindowFlagsNoResize|imgui.WindowFlagsNoCollapse|imgui.WindowFlagsNoSavedSettings) {
+	defer pushDialog(560, w, h, k)()
+	if !imgui.BeginPopupModalV(title, nil, dialogFlags) {
 		return
 	}
 	defer imgui.EndPopup()
@@ -581,7 +590,7 @@ func (o *overlay) title1(i int, k float32) bool {
 		draw.AddTextFontPtr(font, barFont*k, imgui.NewVec2(x, y), imgui.ColorU32Vec4(dim), fmt.Sprint(f.Year))
 	}
 	x, y = at.X+12*k, y+22*k
-	facts := fmt.Sprintf("%d versions, %s", len(f.Versions), spaceText(f.Size))
+	facts := versionsText(f)
 	draw.AddTextVec2(imgui.NewVec2(x, y), imgui.ColorU32Vec4(dim), facts)
 	if f.Easy != "" {
 		color := amber

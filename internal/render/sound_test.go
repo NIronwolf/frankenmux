@@ -4,6 +4,7 @@ package render
 import (
 	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/quicksync"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
 func soundBoardOf(tracks ...trackID) soundBoard {
@@ -19,6 +21,38 @@ func soundBoardOf(tracks ...trackID) soundBoard {
 		b.add([]soundTrack{{id: id, name: "x"}})
 	}
 	return b
+}
+
+// What is kept comes back as it was, before the tracks are read. What was chosen meanwhile stays.
+func TestKeepAndRestore(t *testing.T) {
+	a0, b0, b1 := trackID{0, 0}, trackID{1, 0}, trackID{1, 1}
+	b := soundBoardOf(a0, b0, b1)
+	b.keep(b1)
+	b.keep(a0)
+	b.nudge[b1], b.nudge[b0] = -30, 5
+	keeps := []titles.Keep{keepOf(0, 1, &b), keepOf(1, 1, &b)}
+	if want := []titles.Keep{
+		{Sounds: []titles.Sound{{Index: 0}}},
+		{Picture: true, Sounds: []titles.Sound{{Index: 1, Nudge: -30, Default: true}}},
+	}; !reflect.DeepEqual(keeps, want) {
+		t.Fatalf("%+v, want %+v", keeps, want)
+	}
+	again := newSoundBoard()
+	for i, k := range keeps {
+		again.restore(i, k)
+	}
+	for i, k := range keeps {
+		if got := keepOf(i, 1, &again); !reflect.DeepEqual(got, k) {
+			t.Errorf("%d: %+v, want %+v", i, got, k)
+		}
+	}
+	own := soundBoardOf(a0, b0, b1)
+	own.makeFirst(b0)
+	own.nudge[b1] = 7
+	own.restore(1, keeps[1])
+	if own.defaultTrack() != b0 || own.nudge[b1] != 7 || !slices.Contains(own.kept, b1) {
+		t.Errorf("%+v", own)
+	}
 }
 
 func TestSoundBoard(t *testing.T) {

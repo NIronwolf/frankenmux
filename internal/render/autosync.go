@@ -131,6 +131,17 @@ type pairSync struct {
 	turned bool
 }
 
+// renamed is that the files of the sides on screen are at these paths now. Not while the
+// automatic sync runs.
+func (p *pairSync) renamed(sides [2]string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.turned {
+		sides[0], sides[1] = sides[1], sides[0]
+	}
+	p.paths = sides
+}
+
 // found stores an automatic sync.
 func (p *pairSync) found(ctx context.Context, m timeline.TimeMap) error {
 	p.mu.Lock()

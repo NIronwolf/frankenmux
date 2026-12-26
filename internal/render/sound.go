@@ -13,6 +13,7 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/quicksync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
 // The sound (issue 119): one track of any of the releases is heard with the left
@@ -166,6 +167,35 @@ func (b *soundBoard) makeFirst(id trackID) {
 		b.kept = append(b.kept, id)
 	}
 	b.first = id
+}
+
+// keepOf is what is kept of release i for the final file, to be saved.
+func keepOf(i, picked int, b *soundBoard) titles.Keep {
+	k := titles.Keep{Picture: i == picked}
+	for _, id := range b.kept {
+		if id.release == i {
+			k.Sounds = append(k.Sounds, titles.Sound{Index: id.n, Nudge: b.nudge[id], Default: id == b.defaultTrack()})
+		}
+	}
+	return k
+}
+
+// restore keeps the tracks of release i that were kept the last time. They may not have
+// been read yet. What was chosen since stays.
+func (b *soundBoard) restore(i int, k titles.Keep) {
+	for _, s := range k.Sounds {
+		id := trackID{i, s.Index}
+		if slices.Contains(b.kept, id) {
+			continue
+		}
+		if s.Default && b.first == noTrack {
+			b.first = id
+		}
+		b.kept = append(b.kept, id)
+		if _, ok := b.nudge[id]; !ok && s.Nudge != 0 {
+			b.nudge[id] = s.Nudge
+		}
+	}
 }
 
 // defaultTrack is the kept track that is the default.

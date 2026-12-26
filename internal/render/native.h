@@ -92,6 +92,8 @@ forward_state forward_read(void);
 void measurement_focus(int focused);
 
 void set_test_input(int);
+void ask_before_quit(int on); // Q and closing the window become ASK_QUIT
+void quit_now(void);
 void set_typing(int on);      // any thread: the keys are the buttons' layer's, for text
 uintptr_t window_handle(void); // window thread: the one of Windows, 0 elsewhere
 int input_held(void); // the key event held down for longer than a tap, 0 for none

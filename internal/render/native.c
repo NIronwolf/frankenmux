@@ -683,6 +683,16 @@ const char *measurement_input_state(void) {
   snprintf(state, sizeof(state), "queue_head=%d tail=%d count=%d next=%d last_callback={key=%d action=%d mods=%d injected=%d} close=%d", key_head, key_tail, (key_tail-key_head+256)%256, key_head == key_tail ? 0 : key_queue[key_head], last_key, last_action, last_mods, last_injected, glfwWindowShouldClose(window));
   return state;
 }
+// While quit_asks is set, quitting is only a key for the playback loop, which asks first.
+static int quit_asks;
+void ask_before_quit(int on) { quit_asks = on; }
+void quit_now(void) { quit_asks = 0; glfwSetWindowShouldClose(window, GLFW_TRUE); }
+static void on_close(GLFWwindow *w) {
+  if (!quit_asks) return;
+  forward_pause(); // The question takes the keys, also the release of this one.
+  glfwSetWindowShouldClose(w, GLFW_FALSE);
+  enqueue_key(ASK_QUIT, 0);
+}
 static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   last_key = key; last_action = action; last_mods = mods; last_injected = injecting_key;
   if (action != GLFW_REPEAT) char_text = typing || action == GLFW_RELEASE;
@@ -720,6 +730,7 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   if (key == GLFW_KEY_Q) {
     forward_pause();
     glfwSetWindowShouldClose(w, GLFW_TRUE);
+    on_close(w);
     return;
   }
   enqueue_key(key, mods);
@@ -1085,6 +1096,8 @@ int window_open(int w, int h, int visible) {
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
   glfwSetDropCallback(window, on_drop);
+  glfwSetWindowCloseCallback(window, on_close);
+  quit_asks = 0;
   mouse_x = mouse_y = -1; film_pressed = 0;
   split_start();
 #ifdef __linux__

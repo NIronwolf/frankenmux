@@ -121,7 +121,7 @@ one of two types: *Movies* goes by the IMDb ID in the name of the file or its fo
 goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
 are one title. The versions of a title can be in different folders of the same type. They are in order of
 bit rate, so the largest opens on the left and the next on the right. Until the media information is read they go by file size.
-One folder can be marked as the main library, which changes nothing here yet.
+One folder can be the main library: see *Cleaning up* below.
 
 The folders are looked through in the background at each start, while the list from the last time is already there. The media information is
 read only for titles with several versions, and only for new or changed files. Nothing is synced ahead of time.
@@ -142,12 +142,33 @@ Everything can be done with the mouse; the keys in the list are for speed:
 | Enter, or a click | open the title |
 | D | mark it as done, or not |
 | F or Ctrl+F | find by title or year; Escape empties the field and then leaves it |
-| Escape | show all again after a search |
+| Escape | show all again after a search; back from the marked files |
 
 B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
-opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at or done in `titles.json` in
+opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at, done or kept in `titles.json` in
 the data directory, and what was read from the files in the cache directory; that one can be deleted. The
 list needs the `imgui` tag.
+
+**Cleaning up.** In a comparison each version in the picture panel says whether it is in the main library, and has these buttons:
+
+- **Mark** marks it for deletion, and **Unmark** takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
+  so the mark is there after a restart and in any file manager. Marked versions are dimmed and come last in the list. **Del** does the same for the version on the
+  right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
+- **Move to main library**, if there is a main library and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
+  it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
+  Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
+  Quitting meanwhile asks first. A file cannot be marked while it is being moved.
+
+A version that something is kept from cannot be marked or deleted until the final file is built: the picked one, and each with a kept sound track.
+Take the pick or the track back to mark it. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
+is saved in `titles.json` for files in your folders, and is there again when the title is opened. If such a file has changed or is gone, it no longer counts as kept.
+
+The last version of a title cannot be marked, nor the one in the main library while no other version is there. The reason is shown over the picture.
+This works for files in your folders. For others the buttons are off until their folder is added to the list.
+
+**Marked files...** in the list of titles shows all of them, with the title each was matched to, its path and what stays. The match goes by names and can be wrong, so look at it.
+**Delete for good...** asks once more and then deletes exactly the files that were listed. Each is checked again just before, and left alone if it has changed or if no other version is left.
+A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
 
 **Several versions.** Give two or more files of one title:
 
@@ -176,7 +197,7 @@ synced automatically unless `--no-auto-sync` is given. Manual sync mode ends wit
 when a side changes. While a file opens the old picture stays and says `RIGHT: LOADING 3`.
 
 G marks the version on the right as your pick, Shift+G the left one, and the button in the list
-any of them; the same again takes the mark away. It is only a mark, for as long as the window is open.
+any of them; the same again takes the mark away. A picked version cannot be marked for deletion: see *Cleaning up*.
 C hides the panel or shows it again. The window keeps its size through all of this; the size
 keys go by the version that is on the left when they are pressed. The panel is 300 units wide, but never
 more than a third of the window. A build without the `imgui` tag has the keys but no panel.

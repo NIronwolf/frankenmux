@@ -3,16 +3,20 @@
 // Package titles finds the titles in the person's folders that there is more than one
 // version of (issue 122): films, or encodes of the person's own video. It walks the
 // folders, matches the files by name, reads what is in the versions, and says which
-// titles are easy ones. It chooses nothing, only ever reads media, and has no UI imports.
+// titles are easy ones. It chooses nothing and has no UI imports. It changes media
+// files only through package cleanup, when the person asks for it.
 package titles
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 )
 
 // Kind is how the files of a folder are matched.
@@ -55,6 +59,7 @@ func isExtra(dir string) bool { return slices.Contains(extras, strings.ToLower(d
 // identify matches a file by its name, and where that says too little by the folders it
 // is in, up to root.
 func identify(kind Kind, root, path string) name {
+	path = cleanup.Original(path)
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if kind != Movies {
 		t := cutQuality(base)
@@ -81,6 +86,11 @@ func identify(kind Kind, root, path string) name {
 	}
 	n.key = normal(n.title) + "|" + strconv.Itoa(n.year)
 	return n
+}
+
+// identify matches a file of a folder.
+func (f File) identify(in Folder) name {
+	return identify(in.Kind, in.Path, cmp.Or(f.As, f.Path))
 }
 
 func isGap(r rune) bool { return strings.ContainsRune(" ._-()[]{}", r) }

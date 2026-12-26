@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package render
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+)
+
+func TestCareOf(t *testing.T) {
+	here := titles.File{Path: "d/a.mkv"}
+	for _, c := range []struct {
+		place titles.Place
+		main  bool
+		want  fileCare
+	}{
+		{titles.Place{}, true, fileCare{shown: true, move: true, off: addFolderFirst}},
+		{titles.Place{Folder: true}, false, fileCare{shown: true, off: "It is not in the list of titles yet"}},
+		{titles.Place{Folder: true, File: here}, false, fileCare{shown: true}},
+		{titles.Place{Folder: true, File: here}, true, fileCare{shown: true, move: true}},
+		{titles.Place{Folder: true, File: here, Main: true}, true, fileCare{shown: true, main: true}},
+		{titles.Place{Folder: true, File: here, Moving: true}, true, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Moving..."}},
+		{titles.Place{Folder: true, File: titles.File{Path: "d/b.mkv"}, Moving: true}, true, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Waiting to be moved"}},
+	} {
+		if got := careOf(c.place, c.main, titles.Moving{File: here}); got != c.want {
+			t.Errorf("%+v: got %+v, want %+v", c.place, got, c.want)
+		}
+	}
+}
+
+func TestCleanupWords(t *testing.T) {
+	file := func(p string, size int64) titles.File { return titles.File{Path: filepath.Join("d", p), Size: size} }
+	a, b, c := file("a.mkv", 2e9), file("b.mkv", 1e9), file("c.mkv", 5e8)
+	moved := func(to, original string, err error) titles.Move {
+		return titles.Move{From: a, Moved: cleanup.Moved{File: cleanup.File{Path: to}, Original: cleanup.File{Path: original}}, Err: err}
+	}
+	all := deletion{files: []titles.Marked{{File: a}, {File: b}}, size: 3e9,
+		out: []titles.Deleted{{Marked: titles.Marked{File: a}}, {Marked: titles.Marked{File: b}, Err: cleanup.ErrLast}}}
+	done, not := all.result()
+	for _, c := range [][2]string{
+		{versionsText(titles.Title{Versions: []titles.File{a}, Size: 2e9}), "1 version, 2.0 GB"},
+		{versionsText(titles.Title{Versions: []titles.File{a, b}, Marked: []titles.File{c, c, c}, Size: 3e9}), "2 versions, 3 marked, 3.0 GB"},
+		{markedLabel(17, 38e9), "Marked files (17, 38.0 GB)..."},
+		{markedLabel(0, 0), "Marked files..."},
+		{staysText(titles.Marked{Stays: []titles.File{a}}), "stays: a.mkv"},
+		{staysText(titles.Marked{Stays: []titles.File{a, b, c}}), "stays: a.mkv, +2 more"},
+		{staysText(titles.Marked{}), "No other version is left, so this one will not be deleted"},
+		{movingText(titles.Moving{}), ""},
+		{movingText(titles.Moving{File: a, Percent: 43, Waiting: 2}), "Moving 43%: a.mkv (2 more waiting)"},
+		{moveEnded(moved("m/a.mkv", "", nil)), "Moved to the main library: a.mkv"},
+		{moveEnded(moved("m/a.mkv", "d/a.mkv.x", nil)), "Copied to the main library, and the original marked for deletion: a.mkv"},
+		{moveEnded(moved("m/a (2).mkv", "d/a.mkv.x", nil)), "Moved to the main library. There was a file with its name already, so it is now a (2).mkv"},
+		{moveEnded(moved("", "", context.Canceled)), "The move was cancelled. The file stays where it was: a.mkv"},
+		{moveEnded(moved("", "", cleanup.ErrChanged)), "Not moved: a.mkv. The file has changed since it was listed."},
+		{all.question(), "Delete 2 files (3.0 GB) for good? This cannot be undone."},
+		{done, "1 file (2.0 GB) deleted. Not deleted: 1 file."},
+		{strings.Join(not, "|"), "b.mkv: This is the last version left."},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("got %q, want %q", c[0], c[1])
+		}
+	}
+	// A reason can be read to its end.
+	var m message
+	now := time.Now()
+	m.post(now, "Short.")
+	if m.active(now.Add(4900*time.Millisecond)) == "" || m.active(now.Add(5100*time.Millisecond)) != "" {
+		t.Error("a short one is not there for five seconds")
+	}
+	m.post(now, strings.Repeat("word ", 40))
+	if m.active(now.Add(12*time.Second)) == "" {
+		t.Error("a long one is gone too early")
+	}
+}
+
+func TestMarkedPage(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"Amber Road (1999) 720p.mkv", "Amber Road (1999) 1080p.mkv", "Cold River (2001) 720p.mkv", "Cold River (2001) 1080p.mkv"}
+	l := testLibrary(t, dir, names...)
+	if err := l.Put("", titles.Folder{Path: dir, Kind: titles.Movies}); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser(l)
+	until := func(what string, cond func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+			if b.refresh(); time.Now().After(end) {
+				t.Fatalf("%s: %+v", what, b.browseState)
+			}
+		}
+	}
+	until("the titles", func() bool {
+		return len(b.titles) == 2 && len(b.titles[0].Versions) == 2 && len(b.titles[1].Versions) == 2
+	})
+	if _, err := l.Mark(b.titles[0].Versions[1]); err != nil {
+		t.Fatal(err)
+	}
+	until("the mark", func() bool { return len(b.marks) == 1 })
+	if b.words(time.Now()); !strings.HasPrefix(b.line, "1 title with more than one version and 1 with marked files, of 2 titles") {
+		t.Errorf("the line: %q", b.line)
+	}
+	if got := versionPaths(&b.titles[0]); len(got) != 2 || cleanup.IsMarked(got[0]) || !cleanup.IsMarked(got[1]) {
+		t.Errorf("opened: %q", got)
+	}
+	if b.key(keyMarkedFiles, 10, ""); !b.cleaning {
+		t.Fatal("no page")
+	}
+	at := b.at
+	if open := b.key(keyEnter, 10, ""); open != nil || !b.cleaning {
+		t.Error("Enter opened a title that is not in sight")
+	}
+	if b.key(keyNextRelease, 10, ""); b.at != at {
+		t.Error("Down went through a list that is not in sight")
+	}
+	b.askDelete(b.marks)
+	drawn := slices.Clone(b.deletion.files)
+	if _, err := l.Mark(b.titles[1].Versions[1]); err != nil {
+		t.Fatal(err)
+	}
+	until("another mark", func() bool { return len(b.marks) == 2 })
+	if !reflect.DeepEqual(b.deletion.files, drawn) || b.key(keyEscape, 10, "") != nil || !b.cleaning || b.deletion.id == 0 {
+		t.Errorf("the question changed: %+v", b.deletion)
+	}
+	b.deletion.running = true
+	b.deleted(titles.Deleted{Marked: drawn[0], Err: errors.New("no")})
+	if b.deletion.running || !b.deletion.ended {
+		t.Errorf("not ended: %+v", b.deletion)
+	}
+	b.deletion = deletion{}
+	if b.key(keyEscape, 10, ""); b.cleaning {
+		t.Error("Escape does not go back")
+	}
+}

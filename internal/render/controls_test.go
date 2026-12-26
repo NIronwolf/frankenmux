@@ -374,7 +374,7 @@ func TestSyncKeys(t *testing.T) {
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"
 	}
-	for k, name := range map[int]string{keySetAnchor: "Enter", keyManualSync: "Y", keySyncMode: "old modes", keyRateChoice: "old rates", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyKeep: "G", keyPanel: "C", keyTab: "Tab", keyEarlier: "F", keyLater: "H", keyFlip: "T", keyMute: "M", keyInfo: "I", keyQuieter: "-", keyLouder: "=", keyFullscreen: "F11", keyEarlierFine: "Alt+F", keyLaterFine: "Alt+H"} {
+	for k, name := range map[int]string{keySetAnchor: "Enter", keyManualSync: "Y", keySyncMode: "old modes", keyRateChoice: "old rates", keyUndo: "Backspace", keyNextRelease: "Down", keyPrevRelease: "Up", keySwapSides: "X", keyKeep: "G", keyPanel: "C", keyTab: "Tab", keyEarlier: "F", keyLater: "H", keyFlip: "T", keyMute: "M", keyInfo: "I", keyQuieter: "-", keyLouder: "=", keyFullscreen: "F11", keyEarlierFine: "Alt+F", keyLaterFine: "Alt+H", keyMark: "Del"} {
 		if other, clash := taken[k]; clash {
 			t.Fatalf("sync key %s (%d) collides with %s", name, k, other)
 		}

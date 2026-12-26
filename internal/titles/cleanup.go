@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package titles
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+)
+
+// Marked is a file that is marked for deletion, from this run or an earlier one, or by
+// hand, with the title it was matched to. The match goes by names and can be wrong.
+type Marked struct {
+	File
+	Key  string
+	Name string
+	Year int
+	// Stays is the versions of the title that are not marked, as last seen.
+	Stays []File
+}
+
+// Deleted is what became of a marked file: it is gone, or Err says why not.
+type Deleted struct {
+	Marked
+	Err error
+}
+
+// The calls below change files (package cleanup has the rules). They wait for the disk, so
+// they are not for the window thread, and the view has the change when they return. Their
+// errors are sentences for the person.
+
+// Mark marks a version for deletion, as it was shown. It returns the file as it is now,
+// which Unmark takes.
+func (l *Library) Mark(f File) (File, error) {
+	if l.movingFile(f.Path) {
+		return File{}, errMoving
+	}
+	t, _, err := l.title(f.Path)
+	if err != nil {
+		return File{}, err
+	}
+	now, err := l.clean.Mark(t, shown(f))
+	if err != nil {
+		return File{}, err
+	}
+	return l.replace(f, now), nil
+}
+
+// Unmark takes the mark off again.
+func (l *Library) Unmark(f File) (File, error) {
+	now, err := l.clean.Unmark(shown(f))
+	if err != nil {
+		return File{}, err
+	}
+	return l.replace(f, now), nil
+}
+
+var errMoving = errors.New("It is being moved to the main library")
+
+// move puts a version into the main library; see cleanup.Cleaner.Move. If Moved.File has a
+// path it is there, also with an error.
+func (l *Library) move(ctx context.Context, f File, progress func(cleanup.Progress)) (cleanup.Moved, error) {
+	t, _, err := l.title(f.Path)
+	if err != nil {
+		return cleanup.Moved{}, err
+	}
+	m, err := l.clean.Move(ctx, t, shown(f), progress)
+	switch {
+	case m.File.Path == "":
+	case m.Original.Path != "":
+		l.replace(f, m.File, m.Original)
+	case err != nil: // The copy is there, and the original has kept its name.
+		l.replace(f, m.File, shown(f))
+	default:
+		l.replace(f, m.File)
+	}
+	if m.File.Path != "" {
+		l.follow(shown(f), m.File)
+	}
+	return m, err
+}
+
+// Delete deletes for good exactly these files, which the person saw and confirmed. It says
+// for each what became of it. When ctx ends the rest is left alone.
+func (l *Library) Delete(ctx context.Context, files []Marked) []Deleted {
+	out := make([]Deleted, len(files))
+	for i, f := range files {
+		out[i].Marked = f
+		if ctx.Err() != nil {
+			out[i].Err = errors.New("Stopped before this one")
+			continue
+		}
+		t, key, err := l.title(f.Path)
+		if err == nil && key != f.Key {
+			err = errors.New("It belongs to another title now")
+		}
+		if err == nil {
+			err = l.clean.Delete(t, shown(f.File))
+		}
+		if err == nil {
+			l.replace(f.File)
+		}
+		out[i].Err = err
+	}
+	return out
+}
+
+func shown(f File) cleanup.File { return cleanup.File{Path: f.Path, Size: f.Size, Time: f.Time} }
+
+// title is what the list knows of the title that a file belongs to.
+func (l *Library) title(path string) (t cleanup.Title, key string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t.Kept = l.needed
+	for _, f := range l.folders {
+		t.Folders = append(t.Folders, f.Path)
+		if f.Main {
+			t.Main, t.MainUsed = f.Path, len(f.files) > 0
+		}
+	}
+	for key, files := range l.groupLocked() {
+		if !slices.ContainsFunc(files, func(f File) bool { return f.Path == path }) {
+			continue
+		}
+		largestFirst(files)
+		for _, f := range files {
+			if cleanup.IsMarked(f.Path) {
+				t.Marked = append(t.Marked, f.Path)
+			} else {
+				t.Versions = append(t.Versions, shown(f))
+			}
+		}
+		return t, key, nil
+	}
+	return t, "", errors.New("The file is not in the list any more")
+}
+
+// replace puts files in the place of one, without another look at the folders. It returns
+// the first of them.
+func (l *Library) replace(old File, with ...cleanup.File) (first File) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// What was read of the content is still true, and the list may know more by now.
+	for _, f := range l.folders {
+		if known, ok := f.files[old.Path]; ok && known.Size == old.Size && known.Time == old.Time {
+			old = known
+		}
+	}
+	as := func(w cleanup.File) File {
+		file := old
+		file.Path, file.Size, file.Time = w.Path, w.Size, w.Time
+		switch was, now := filepath.Base(cleanup.Original(cmp.Or(old.As, old.Path))), filepath.Base(cleanup.Original(w.Path)); {
+		case was == now:
+			file.As = ""
+		case filepath.Dir(w.Path) != filepath.Dir(old.Path): // It arrived as "name (2)".
+			file.As = filepath.Join(filepath.Dir(w.Path), was)
+		}
+		return file
+	}
+	for _, f := range l.folders {
+		if f.changed == nil {
+			f.changed = map[string]bool{}
+		}
+		f.changed[old.Path] = true
+		delete(f.files, old.Path)
+		for _, w := range with {
+			f.changed[w.Path] = true
+			if within(f.Path, w.Path) {
+				file := as(w)
+				file.name = file.identify(f.Folder)
+				f.files[w.Path] = file
+			}
+		}
+	}
+	l.unsaved = true
+	l.buildLocked()
+	if len(with) > 0 {
+		first = as(with[0])
+	}
+	return first
+}
+
+func within(folder, path string) bool {
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(path, strings.TrimSuffix(folder, sep)+sep)
+}
+
+// split takes the marked files out of those of a title.
+func split(files []File) (versions, marked []File) {
+	for _, f := range files {
+		if cleanup.IsMarked(f.Path) {
+			marked = append(marked, f)
+		} else {
+			versions = append(versions, f)
+		}
+	}
+	slices.SortFunc(marked, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	return
+}
+
+func sortMarked(m []Marked) {
+	slices.SortFunc(m, func(a, b Marked) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Year, b.Year), strings.Compare(a.Path, b.Path))
+	})
+}
+
+// Place is what the list knows of a file that is open.
+type Place struct {
+	File   File // As listed; without a path if it is not.
+	Folder bool // It is in one of the person's folders.
+	Main   bool // It is in the main library.
+	Moving bool // To there, or waiting for it.
+}
+
+// Places looks files up in the list, and says whether there is a main library.
+func (l *Library) Places(paths []string) (out []Place, main bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out = make([]Place, len(paths))
+	inner := make([]int, len(paths))
+	for _, f := range l.folders {
+		main = main || f.Main
+		for i, p := range paths {
+			if len(f.Path) < inner[i] || !within(f.Path, p) {
+				continue
+			}
+			inner[i] = len(f.Path)
+			out[i].Folder, out[i].Main = true, f.Main
+			if file, ok := f.files[p]; ok {
+				out[i].File = file
+			}
+		}
+	}
+	for i, p := range paths {
+		out[i].Moving = l.moves.has(p)
+	}
+	return out, main
+}
+
+// Check looks at files that are opened, so that the list has them as they are now. It waits
+// for the disk.
+func (l *Library) Check(paths []string) {
+	for _, p := range paths {
+		if !isVersion(filepath.Base(p)) {
+			continue
+		}
+		s, err := os.Lstat(p)
+		if err != nil || !s.Mode().IsRegular() {
+			continue
+		}
+		l.mu.Lock()
+		for _, f := range l.folders {
+			if within(f.Path, p) && !f.changed[p] {
+				l.foundLocked(f, []File{{Path: p, Size: s.Size(), Time: s.ModTime().UnixNano()}}, map[string]bool{})
+			}
+		}
+		l.mu.Unlock()
+	}
+	l.build()
+}

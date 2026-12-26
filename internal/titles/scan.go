@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/opening"
 )
 
@@ -23,39 +24,54 @@ func (l *Library) look(f *folder) {
 	l.jobs.Go(func() {
 		defer stop()
 		seen := map[string]bool{}
-		whole := l.walk(ctx, f.Path, func(files []File) {
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			for _, file := range files {
-				seen[file.Path] = true
-				if old, ok := f.files[file.Path]; !ok || old.Size != file.Size || old.Time != file.Time {
-					file.name = identify(f.Kind, f.Path, file.Path)
-					f.files[file.Path] = file
-					l.unsaved = true
-				}
-			}
-			l.changed()
-		})
-		if ctx.Err() != nil {
-			return
+		whole := l.walk(ctx, f.Path, func(files []File) { l.found(f, files, seen) })
+		if ctx.Err() == nil {
+			l.walked(f, seen, whole)
 		}
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		// A share that is not there looks like an empty folder.
-		if len(seen) == 0 && len(f.files) > 0 {
-			whole = false
-		}
-		if whole {
-			for p := range f.files {
-				if !seen[p] {
-					delete(f.files, p)
-					l.unsaved = true
-				}
-			}
-		}
-		f.looking, f.problem = false, !whole
-		l.changed()
 	})
+}
+
+// found takes over files that a walk came by, and notes them in seen.
+func (l *Library) found(f *folder, files []File, seen map[string]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.foundLocked(f, files, seen)
+}
+
+func (l *Library) foundLocked(f *folder, files []File, seen map[string]bool) {
+	for _, file := range files {
+		seen[file.Path] = true
+		if f.changed[file.Path] {
+			continue // The list is newer than this walk.
+		}
+		if old, ok := f.files[file.Path]; !ok || old.Size != file.Size || old.Time != file.Time {
+			file.As = old.As
+			file.name = file.identify(f.Folder)
+			f.files[file.Path] = file
+			l.unsaved = true
+		}
+	}
+	l.changed()
+}
+
+// walked ends a walk, which saw all there is if it is whole: other files are gone.
+func (l *Library) walked(f *folder, seen map[string]bool, whole bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// A share that is not there looks like an empty folder.
+	if len(seen) == 0 && len(f.files) > 0 {
+		whole = false
+	}
+	if whole {
+		for p := range f.files {
+			if !seen[p] && !f.changed[p] {
+				delete(f.files, p)
+				l.unsaved = true
+			}
+		}
+	}
+	f.looking, f.problem = false, !whole
+	l.changed()
 }
 
 // walk calls found with the videos of each directory, one call at a time. It reports
@@ -89,8 +105,7 @@ func (l *Library) walk(ctx context.Context, root string, found func([]File)) boo
 				}
 				continue
 			}
-			ext := filepath.Ext(name)
-			if !slices.Contains(opening.Extensions, strings.ToLower(ext)) || extraFile.MatchString(strings.TrimSuffix(name, ext)) {
+			if !isVersion(name) {
 				continue
 			}
 			info, err := e.Info()
@@ -198,4 +213,12 @@ func (l *Library) read() {
 		wg.Wait()
 		l.build() // What is read now must not be asked for again.
 	}
+}
+
+// isVersion reports whether a name is that of a video that counts, marked or not. A marked
+// one has its video extension before the mark.
+func isVersion(name string) bool {
+	name = cleanup.Original(name)
+	ext := filepath.Ext(name)
+	return !strings.HasPrefix(name, ".") && slices.Contains(opening.Extensions, strings.ToLower(ext)) && !extraFile.MatchString(strings.TrimSuffix(name, ext))
 }

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
@@ -37,17 +38,22 @@ type File struct {
 	// Facts is nil and Look empty until they are read, which is only done where needed.
 	Facts *Facts `json:"f,omitempty"`
 	Look  string `json:"h,omitempty"` // A hash of a few pieces of the content.
+	// As is the path that its name is matched by, if not its own: it got " (2)" on its way
+	// into the main library.
+	As string `json:"a,omitempty"`
 
 	name   name
 	failed bool // Not to be read again in this run.
 }
 
-// Title is a film or anything else that there is more than one version of.
+// Title is a film or anything else that there is more than one version of, or was before
+// the others were marked for deletion. Only Marked has the marked ones.
 type Title struct {
 	Key      string
 	Name     string
 	Year     int // 0 if the names do not say.
 	Versions []File
+	Marked   []File
 	Size     int64
 	Easy     string // Why it is an easy one, or "".
 	Seen     bool   // It was opened.
@@ -66,10 +72,12 @@ type FolderState struct {
 
 // View is what there is to show. It never changes; a new one takes its place.
 type View struct {
-	Titles  []Title // By name.
-	Folders []FolderState
-	Total   int // Those with one version included.
-	Reading int // Files that are still to be read.
+	Titles     []Title // By name.
+	Folders    []FolderState
+	Marked     []Marked // All files marked for deletion, by title, and their size.
+	MarkedSize int64
+	Total      int // Those with one version included.
+	Reading    int // Files that are still to be read.
 }
 
 // Options say where a library keeps its files and how it reads media.
@@ -81,6 +89,8 @@ type Options struct {
 	Probe func(ctx context.Context, path string) (media.Source, error)
 	Look  func(ctx context.Context, path string) (string, error)
 	Warn  func(string)
+	// Rename is in place of the system's, for tests.
+	Rename func(from, to string) error
 }
 
 const (
@@ -92,9 +102,10 @@ const (
 )
 
 type mark struct {
-	Seen bool `json:"seen,omitempty"`
-	Done bool `json:"done,omitempty"`
-	Of   int  `json:"of,omitempty"` // How many versions there were when it was done.
+	Seen bool   `json:"seen,omitempty"`
+	Done bool   `json:"done,omitempty"`
+	Of   int    `json:"of,omitempty"` // How many versions there were when it was done.
+	Kept []kept `json:"kept,omitempty"`
 }
 
 // done reports whether a title with n versions still is: a new one opens it again.
@@ -103,6 +114,7 @@ func (m mark) done(n int) bool { return m.Done && n <= m.Of }
 type folder struct {
 	Folder
 	files   map[string]File
+	changed map[string]bool // Renamed or deleted by this program: a walk may have seen them before.
 	looking bool
 	problem bool
 	stop    context.CancelFunc
@@ -110,8 +122,9 @@ type folder struct {
 
 // Library is the titles in the person's folders.
 type Library struct {
-	o    Options
-	view atomic.Pointer[View]
+	o     Options
+	clean cleanup.Cleaner
+	view  atomic.Pointer[View]
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -122,6 +135,7 @@ type Library struct {
 
 	mu      sync.Mutex // Guards what follows.
 	folders []*folder
+	moves   moves
 	marks   map[string]mark
 	unsaved bool
 }
@@ -131,7 +145,7 @@ func Open(o Options) *Library {
 	if o.Warn == nil {
 		o.Warn = func(string) {}
 	}
-	l := &Library{o: o, wake: make(chan struct{}, 1), marks: map[string]mark{}}
+	l := &Library{o: o, clean: cleanup.Cleaner{Dir: o.Data, Warn: o.Warn, Rename: o.Rename}, wake: make(chan struct{}, 1), marks: map[string]mark{}}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
 	var list []Folder
 	l.load(l.foldersPath(), &list)
@@ -144,7 +158,7 @@ func Open(o Options) *Library {
 	for _, f := range list {
 		k := &folder{Folder: f, files: map[string]File{}}
 		for _, file := range c.Folders[f.Path] {
-			file.name = identify(f.Kind, f.Path, file.Path)
+			file.name = file.identify(f)
 			k.files[file.Path] = file
 		}
 		l.folders = append(l.folders, k)
@@ -212,6 +226,9 @@ func (l *Library) Pause(on bool) { l.paused.Store(on) }
 
 // Close ends the background work and keeps what was read.
 func (l *Library) Close() {
+	l.mu.Lock()
+	l.moves.closed = true // No new one begins after this.
+	l.mu.Unlock()
 	l.cancel()
 	l.jobs.Wait()
 	l.saveFiles()
@@ -272,7 +289,7 @@ func (l *Library) Put(was string, to Folder) error {
 	case old != nil && to.Path == was:
 		if old.Kind != to.Kind {
 			for p, file := range old.files {
-				file.name = identify(to.Kind, to.Path, p)
+				file.name = file.identify(to)
 				old.files[p] = file
 			}
 		}
@@ -345,9 +362,9 @@ func (l *Library) mark(key string, change func(*mark)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// Another window may have marked titles since.
-	now := map[string]mark{}
-	l.load(l.marksPath(), &now)
-	maps.Copy(l.marks, now)
+	if err := l.readMarksLocked(); err != nil {
+		l.o.Warn(fmt.Sprintf("%s: %v", l.marksPath(), err))
+	}
 	m := l.marks[key]
 	change(&m)
 	l.marks[key] = m
@@ -405,9 +422,9 @@ func (l *Library) build() {
 	l.buildLocked()
 }
 
-// buildLocked puts the files together into titles.
-func (l *Library) buildLocked() {
-	v := &View{}
+// groupLocked puts the files together that belong to one title, by its key. Marked ones
+// are among them.
+func (l *Library) groupLocked() map[string][]File {
 	// A file that is in two of the folders counts once, for the inner one.
 	inner := slices.Clone(l.folders)
 	slices.SortStableFunc(inner, func(a, b *folder) int { return cmp.Compare(len(b.Path), len(a.Path)) })
@@ -446,18 +463,34 @@ func (l *Library) buildLocked() {
 		key := cmp.Or(file.name.id, ids[file.name.key], file.name.key)
 		groups[key] = append(groups[key], file)
 	})
-	v.Total = len(groups)
-	for key, files := range groups {
-		if len(files) < 2 {
-			continue
-		}
-		largestFirst(files)
-		title := Title{Key: key, Versions: files, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(files))}
-		for i, file := range files {
-			title.Size += file.Size
+	return groups
+}
+
+// buildLocked makes the view.
+func (l *Library) buildLocked() {
+	v := &View{}
+	for key, files := range l.groupLocked() {
+		versions, marked := split(files)
+		largestFirst(versions)
+		title := Title{Key: key, Versions: versions, Marked: marked, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(versions))}
+		for _, file := range slices.Concat(versions, marked) {
 			if n := file.name; title.Name == "" || title.Year == 0 && n.year != 0 {
 				title.Name, title.Year = n.title, n.year
 			}
+		}
+		for _, file := range marked {
+			v.Marked = append(v.Marked, Marked{file, key, title.Name, title.Year, versions})
+			v.MarkedSize += file.Size
+		}
+		if len(versions) == 0 {
+			continue
+		}
+		v.Total++
+		if len(files) < 2 {
+			continue
+		}
+		for i, file := range versions {
+			title.Size += file.Size
 			facts, look := title.needs(i)
 			if facts || look {
 				v.Reading++
@@ -473,8 +506,15 @@ func (l *Library) buildLocked() {
 	slices.SortFunc(v.Titles, func(a, b Title) int {
 		return cmp.Or(strings.Compare(a.match, b.match), strings.Compare(a.Key, b.Key))
 	})
+	sortMarked(v.Marked)
 	for _, f := range l.folders {
-		v.Folders = append(v.Folders, FolderState{f.Folder, len(f.files), f.looking, f.problem})
+		n := 0
+		for p := range f.files {
+			if !cleanup.IsMarked(p) {
+				n++
+			}
+		}
+		v.Folders = append(v.Folders, FolderState{f.Folder, n, f.looking, f.problem})
 	}
 	l.view.Store(v)
 }

@@ -189,6 +189,10 @@ type barState struct {
 	browse bool // The list of titles is shown.
 	titles bool // There is a list to go back to.
 
+	moving  string // movingText.
+	asking  bool   // The question before quitting is open.
+	message string // A sentence over the picture.
+
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
 

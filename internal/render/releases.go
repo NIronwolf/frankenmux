@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
@@ -36,17 +37,22 @@ const dropAnother = "DROP ANOTHER FILE TO COMPARE WITH"
 
 // isReleaseKey reports whether a key or click is about the list of releases.
 func isReleaseKey(key int) bool {
-	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyKeep || key >= keyPutRelease && key < keyPutTrack
+	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyKeep || key == keyMark || key >= keyPutRelease && key < keyPutTrack
 }
 
-// nextRelease is the place step away from from in a list of n, going round at the
-// ends and passing over skip, which is on the other side.
-func nextRelease(from, step, skip, n int) int {
-	for {
-		if from = (from + step + n) % n; from != skip {
-			return from
+// nextRelease is the release step places from release from in the list, going round at the
+// ends. It passes over the marked ones and over skip, which is on the other side; if there
+// is no other it is from itself.
+func nextRelease(rows []panelRow, from, step, skip int) int {
+	order := inOrder(rows)
+	at := slices.Index(order, from)
+	for range order {
+		at = (at + step + len(order)) % len(order)
+		if i := order[at]; i != skip && !rows[i].marked {
+			return i
 		}
 	}
+	return from
 }
 
 // putRelease is the pair after release i goes to side. One that is on the other side
@@ -66,6 +72,10 @@ type panelRow struct {
 	name  string
 	facts string // Two lines; empty until the file is read.
 	title string // The film's, if the file has it.
+
+	marked bool // For deletion.
+	care   fileCare
+	kept   string // Why it cannot be marked: something is kept of it. "" if nothing is.
 }
 
 // weight is what the list is in order of: the bit rate, and the size where that is the same.
@@ -81,11 +91,19 @@ func largestFirst(a, b weight) int {
 	return cmp.Or(cmp.Compare(b.rate, a.rate), cmp.Compare(b.size, a.size))
 }
 
-// numberRows gives the rows their places, largest first. The rows stay where they are, so
+// numberRows gives the rows their places, largest first and the marked ones last. The rows stay where they are, so
 // nothing that goes by their index notices.
 func numberRows(rows []panelRow) {
 	order := inOrder(rows)
-	slices.SortStableFunc(order, func(a, b int) int { return largestFirst(rows[a].weight, rows[b].weight) })
+	slices.SortStableFunc(order, func(a, b int) int {
+		if rows[a].marked != rows[b].marked {
+			if rows[b].marked {
+				return -1
+			}
+			return 1
+		}
+		return largestFirst(rows[a].weight, rows[b].weight)
+	})
 	for n, i := range order {
 		rows[i].number = n + 1
 	}
@@ -124,6 +142,10 @@ const (
 // start, which is mostly the film's title. Files with the same name go by their folder.
 func shortNames(paths []string) []string {
 	names := make([]string, len(paths))
+	paths = slices.Clone(paths)
+	for i, p := range paths {
+		paths[i] = cleanup.Original(p)
+	}
 	count := map[string]int{}
 	for i, p := range paths {
 		names[i] = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))

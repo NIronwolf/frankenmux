@@ -250,6 +250,7 @@ var (
 		{keys: "Down / Up", action: "next / previous version on the right (Shift: on the left)", edge: "other version (Shift: left)"},
 		{keys: "X", action: "swap left and right", edge: "swap left and right", panel: true},
 		{keys: "G / Shift+G", action: "pick the right / left version, or take the mark away", edge: "pick the right / left", panel: true},
+		{keys: "Del", action: "mark the right version for deletion, or take the mark away; nothing is deleted yet", edge: "mark for deletion, or not"},
 		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the picture"},
 		{keys: "Files dropped", action: "added to the list, a folder's videos too; one file dropped on a half of the picture also goes to that side", edge: "added to the list"},
 		{keys: "Mouse on the picture", action: "a click lets the split follow it, another holds the split; a drag moves the window; a double click maximizes or restores it"},
@@ -285,7 +286,7 @@ var (
 		{keys: "Enter", action: "open the title's versions (or click it)", edge: "open the title"},
 		{keys: "D", action: "mark the title as done, or take the mark away", edge: "done, or not"},
 		{keys: "F / Ctrl+F", action: "find: type a part of the title or the year; Enter opens, Escape empties it", edge: "find by title or year"},
-		{keys: "Escape", action: "show all again after a search", edge: "show all again"},
+		{keys: "Escape", action: "show all again after a search, or go back from the marked files", edge: "show all again"},
 		{keys: "Files dropped", action: "opened right away; for a folder the form to add it opens", edge: "opened; a folder is added"},
 		{keys: "Q", edge: "quit"},
 	}}

@@ -30,10 +30,23 @@ func TestShortNames(t *testing.T) {
 }
 
 func TestReleaseSides(t *testing.T) {
-	for _, c := range []struct{ from, step, skip, n, want int }{
-		{1, 1, 0, 3, 2}, {2, 1, 0, 3, 1}, {1, -1, 0, 3, 2}, {2, 1, 3, 4, 0}, {1, 1, 0, 2, 1},
+	for _, c := range []struct {
+		from, step, skip, n int
+		marked              []int
+		want                int
+	}{
+		{1, 1, 0, 3, nil, 2}, {2, 1, 0, 3, nil, 1}, {1, -1, 0, 3, nil, 2}, {2, 1, 3, 4, nil, 0}, {1, 1, 0, 2, nil, 1},
+		{1, 1, 0, 5, []int{2, 3}, 4}, {4, 1, 0, 5, []int{1, 2}, 3}, {1, -1, 0, 5, []int{4}, 3},
+		{1, 1, 0, 3, []int{1}, 2},       // Just marked: on to the next.
+		{1, 1, 0, 3, []int{1, 2}, 1},    // The other one is all that is left: it stays.
+		{0, 1, 0, 1, nil, 0},            // Alone.
+		{2, 1, 1, 3, []int{0, 1, 2}, 2}, // None is left.
 	} {
-		if got := nextRelease(c.from, c.step, c.skip, c.n); got != c.want {
+		rows := make([]panelRow, c.n)
+		for i := range rows {
+			rows[i].number, rows[i].marked = i+1, slices.Contains(c.marked, i)
+		}
+		if got := nextRelease(rows, c.from, c.step, c.skip); got != c.want {
 			t.Errorf("%+v: got %d", c, got)
 		}
 	}
@@ -138,5 +151,9 @@ func TestNumberRows(t *testing.T) {
 	}
 	if numberRows(rows); rows[5].number != 1 || rows[2].number != 2 {
 		t.Fatalf("numbered again: %+v", rows)
+	}
+	rows[5].marked, rows[4].marked = true, true
+	if numberRows(rows); !slices.Equal(inOrder(rows), []int{2, 3, 0, 1, 5, 4}) {
+		t.Fatalf("the marked ones are not last: %v", inOrder(rows))
 	}
 }

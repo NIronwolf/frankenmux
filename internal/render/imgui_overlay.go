@@ -85,7 +85,8 @@ type overlay struct {
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
 	typing   atomic.Bool // A text, a form or an open drop-down has the keys.
-	browsing atomic.Bool // The list of titles is shown.
+	browsing atomic.Bool // The list of titles is shown, or a dialog: keys go there.
+	asked    bool        // The question before quitting was drawn in the last frame.
 
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
 	taken   atomic.Pointer[[]barRect] // What takes a press in them; the rest is open, and moves the window.
@@ -276,7 +277,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.full {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.bar.asking && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -304,8 +305,8 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32)
 	}
 	flags := imgui.ConfigFlagsNoKeyboard
-	if o.bar.browse {
-		if flags = 0; titlesShown.covered { // Tab and the arrows go through a form and an open drop-down.
+	if o.bar.browse || o.bar.asking {
+		if flags = 0; titlesShown.covered || o.bar.asking { // Tab and the arrows go through a form and an open drop-down.
 			flags = imgui.ConfigFlagsNavEnableKeyboard
 		}
 	} else {
@@ -351,7 +352,13 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	default:
 		o.pos.held = false
 	}
-	o.keys(o.bar.browse && titlesShown.typing)
+	if o.bar.message != "" && !o.bar.browse {
+		o.say(x, y, wide, scale/unit)
+	}
+	if !o.bar.browse {
+		o.ask(float32(w)/unit, float32(h)/unit, scale/unit)
+	}
+	o.keys(o.bar.browse && titlesShown.typing || o.bar.asking)
 	if o.typing.Load() && len(platform.keyOwners) > 0 {
 		o.settle = max(o.settle, 2) // A key that is held repeats.
 	}
@@ -369,9 +376,32 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	C.overlay_want(C.int(min(1, o.settle)))
 }
 
+// ask is the question before quitting, over the comparison in a window of w x h.
+func (o *overlay) ask(w, h, k float32) {
+	if !o.bar.asking && !o.asked {
+		return
+	}
+	o.asked = o.bar.asking
+	if k <= 0 {
+		k = 1
+	}
+	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 4*k))
+	defer imgui.PopStyleVar()
+	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
+	imgui.SetNextWindowSizeV(imgui.NewVec2(1, 1), imgui.CondAlways)
+	imgui.BeginV("ask", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoBackground|imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoSavedSettings)
+	o.quitDialog(o.bar.asking, o.bar.moving, w, h, k)
+	imgui.End()
+	if o.bar.asking { // A press anywhere is for it.
+		all := barRect{0, 0, float64(w), float64(h)}
+		o.placed, o.items = append(o.placed, all), append(o.items, all)
+	}
+}
+
 // keys says whether the layer has the keyboard from now on.
 func (o *overlay) keys(typing bool) {
-	o.browsing.Store(o.bar.browse)
+	o.browsing.Store(o.bar.browse || o.bar.asking)
 	o.typing.Store(typing)
 	C.set_typing(glfwBool(typing))
 }
@@ -487,6 +517,11 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	defer imgui.PopStyleVarV(4)
 	imgui.PushStyleColorVec4(imgui.ColWindowBg, panelBack)
 	defer imgui.PopStyleColor()
+	if o.bar.moving != "" {
+		high := imgui.FrameHeight() + 2*pad.Y
+		h -= high
+		o.movingBox(left, h, w, high)
+	}
 	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
 	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
@@ -553,6 +588,14 @@ func (o *overlay) row(i int, k float32) {
 	line, gap := imgui.FrameHeight(), 3*k
 	name := imgui.CalcTextSizeV(r.name, false, inner).Y
 	high := line + name + imgui.CalcTextSizeV(facts, false, inner).Y + 2*gap + 2*pad
+	below := at.Y + high - pad + gap // Where the line about the file is, if there is one.
+	if r.care.shown {
+		high += line + gap
+	}
+	bright, dim := textBright, textDim
+	if r.marked {
+		bright, dim = imgui.NewVec4(.55, .55, .55, 1), imgui.NewVec4(.45, .45, .45, 1)
+	}
 
 	if rowHook != nil {
 		rowHook(i, barRect{float64(at.X), float64(at.Y), float64(at.X + wide), float64(at.Y + high)}, float64(imgui.WindowPos().Y+imgui.WindowHeight()))
@@ -616,10 +659,14 @@ func (o *overlay) row(i int, k float32) {
 	o.button(pick, size)
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+line+gap))
-	text(textBright, r.name)
+	text(bright, r.name)
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+line+name+2*gap))
-	text(textDim, facts)
+	text(dim, facts)
 	imgui.PopTextWrapPos()
+	if r.care.shown {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x, below))
+		o.careLine(i, inner)
+	}
 	imgui.SetCursorScreenPos(end)
 	imgui.Dummy(imgui.NewVec2(0, 0))
 }

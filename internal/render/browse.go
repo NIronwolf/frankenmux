@@ -75,6 +75,13 @@ type browseState struct {
 	show     titles.Show
 	line     string // The line at the lower edge.
 	middle   string // What there is instead of titles, in lines.
+
+	marks    []titles.Marked // The files marked for deletion, and their size.
+	size     int64
+	cleaning bool // They are shown instead of the titles.
+	deletion deletion
+	moving   string // movingText.
+	asking   bool   // The question before quitting is open.
 }
 
 // browser is the list as the person left it. It outlives the titles that are opened.
@@ -110,6 +117,7 @@ func (b *browser) refresh() bool {
 		return false
 	}
 	b.view, b.folders = v, v.Folders
+	b.marks, b.size = v.Marked, v.MarkedSize
 	b.pick()
 	return true
 }
@@ -153,6 +161,15 @@ func (b *browser) move(by int) {
 // key does what a key or click asks for. It returns the title to open. page is how many
 // titles are in sight. What needs the disk or the system's chooser is for the caller.
 func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
+	if b.asking || b.deletion.id != 0 {
+		return nil // The dialog comes first.
+	}
+	if b.cleaning {
+		if key == keyMarkedBack || key == keyBack || key == keyEscape {
+			b.cleaning = false
+		}
+		return nil
+	}
 	if key == keyOpenTitle || key == keyDoneTitle {
 		if i := slices.IndexFunc(b.titles, func(f titles.Title) bool { return f.Key == clicked }); i >= 0 {
 			b.at, b.chosen = i, true
@@ -193,6 +210,8 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 		b.openForm("", titles.Folder{Kind: titles.Movies})
 	case keyFormCancel:
 		b.closeForm()
+	case keyMarkedFiles:
+		b.cleaning = true
 	case keyEscape:
 		b.find("")
 	}
@@ -317,7 +336,19 @@ func (b *browser) words(now time.Time) bool {
 	}
 	b.line = ""
 	if len(b.folders) > 0 {
-		b.line = fmt.Sprintf("%s with more than one version, of %s", counted(len(b.view.Titles), "title"), counted(b.view.Total, "title"))
+		several, marked := 0, 0
+		for i := range b.view.Titles {
+			if len(b.view.Titles[i].Versions) > 1 {
+				several++
+			} else {
+				marked++
+			}
+		}
+		b.line = counted(several, "title") + " with more than one version"
+		if marked > 0 {
+			b.line += fmt.Sprintf(" and %d with marked files", marked)
+		}
+		b.line += ", of " + counted(b.view.Total, "title")
 		if n := len(b.titles); n != len(b.view.Titles) {
 			b.line = fmt.Sprintf("%d shown of %s", n, b.line)
 		}
@@ -385,10 +416,10 @@ func kindMeans(k titles.Kind) string {
 	return "Matched by IMDb ID, or title and year"
 }
 
-func versionPaths(t *titles.Title) []string {
-	paths := make([]string, len(t.Versions))
-	for i := range t.Versions {
-		paths[i] = t.Versions[i].Path
+// versionPaths are the files of a title, the marked ones last.
+func versionPaths(t *titles.Title) (paths []string) {
+	for _, f := range slices.Concat(t.Versions, t.Marked) {
+		paths = append(paths, f.Path)
 	}
 	return paths
 }

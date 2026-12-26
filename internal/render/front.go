@@ -13,6 +13,7 @@ import "C"
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	gosync "sync"
 	"time"
@@ -34,7 +35,11 @@ type session struct {
 	sized    bool        // It has the size for all titles, and keeps it.
 
 	list bool // There is a list to go back to,
+	lib  *titles.Library
 	back bool // and the last title ended with that.
+
+	moved   int  // How many of the moves that have ended were told.
+	guarded bool // Quitting asks first.
 
 	// As the person set them.
 	volume               int
@@ -225,6 +230,40 @@ func (s *session) browse(o *Options, b *browser) error {
 	defer b.lib.Pause(true)
 	defer onMain(func() { C.set_typing(0) })
 	setTitle("frankenmux")
+	// What is said about the marked files, and the deleting of them.
+	unmarks := make(chan error)
+	gone := make(chan titles.Deleted)
+	stopDeleting := func() {}
+	unmark := func(path string) {
+		i := slices.IndexFunc(b.marks, func(m titles.Marked) bool { return m.Path == path })
+		if i < 0 {
+			return
+		}
+		file := b.marks[i].File
+		jobs.Go(func() {
+			_, err := changeMark(b.lib, file, false)
+			select {
+			case unmarks <- err:
+			case <-ctx.Done():
+			}
+		})
+	}
+	remove := func(files []titles.Marked) {
+		until, stop := context.WithCancel(ctx)
+		stopDeleting = stop
+		jobs.Go(func() {
+			defer stop()
+			for i := range files { // One by one, so that the progress can be seen.
+				d := b.lib.Delete(until, files[i:i+1])[0]
+				select {
+				case gone <- d:
+				case <-ctx.Done():
+					return // It ended with the window, after a whole file.
+				}
+			}
+		})
+	}
+	defer func() { b.cleaning, b.deletion, b.asking = false, deletion{}, false }()
 	var help peek
 	bar := barState{browse: true}
 	fresh := true
@@ -236,6 +275,10 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		}
 		key, _ := decodeInput(event)
+		modal := b.asking || b.deletion.id != 0
+		if modal && (key == keySearched || key == keyOpenFiles || key == keyBrowseFolder || key == keyFormAdd) {
+			key = 0 // It came before the dialog.
+		}
 		switch key {
 		case keyQuit:
 			return nil
@@ -259,14 +302,51 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		case keyFormCancel:
 			closeChooser()
+		case keyUnmarkFile:
+			if !modal {
+				unmark(pointedMark())
+			}
+		case keyDeleteAsk:
+			if !modal {
+				b.askDelete(drawnMarks())
+			}
+		case keyDeleteYes:
+			if d := &b.deletion; d.id != 0 && !d.running && !d.ended {
+				d.running = true
+				remove(d.files)
+			}
+		case keyDeleteStop:
+			b.deletion.stopping = true
+			stopDeleting()
+		case keyDeleteNo:
+			if !b.deletion.running {
+				b.deletion = deletion{}
+			}
+		case keyAskQuit, keyCancelMove, keyGoOn, keyStopQuit:
+			s.askQuit(key, &b.asking)
 		}
 		if o.Duration > 0 && time.Since(s.startup).Seconds() > o.Duration {
 			return nil
 		}
 		title := b.key(key, titlesInPage(), clickedTitle())
+		opened := arrivals
+		if b.deletion.running {
+			opened = nil // After it.
+		}
 		select {
+		case err := <-unmarks:
+			key = -1
+			if err != nil {
+				b.say(time.Now(), "The mark stays. "+sentence(err))
+			}
+		case d := <-gone:
+			key = -1
+			b.deleted(d)
 		case d := <-drops:
 			key = -1
+			if b.asking || b.deletion.id != 0 {
+				break // The dialog comes first.
+			}
 			if onlyFolders(d.paths) {
 				b.dropFolders(d.paths...)
 			} else {
@@ -290,7 +370,7 @@ func (s *session) browse(o *Options, b *browser) error {
 		case c := <-checks:
 			key = -1
 			b.checked(c.form, c.path, c.err)
-		case a := <-arrivals:
+		case a := <-opened:
 			key = -1
 			b.until = time.Time{}
 			if len(a.files) == 0 {
@@ -303,6 +383,16 @@ func (s *session) browse(o *Options, b *browser) error {
 		if title != nil {
 			s.releases = versionPaths(title)
 			b.say(time.Now(), "Opening "+title.Name+"...")
+		}
+		now := b.lib.Moving()
+		running := now.File.Path != ""
+		s.guard(running)
+		b.asking = b.asking && running
+		if text := movingText(now); text != b.moving {
+			b.moving, key = text, -1
+		}
+		for _, m := range s.ended(now) {
+			b.message, b.until = moveEnded(m), time.Now().Add(3*noticeDuration)
 		}
 		changed := b.refresh()
 		changed = b.words(time.Now()) || changed || key != 0 || fresh

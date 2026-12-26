@@ -16,7 +16,10 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+	"maps"
 	"math"
 	"os/exec"
 	"path/filepath"
@@ -480,7 +483,7 @@ func run(o Options, startupOnly bool) error {
 	var list *browser
 	if o.Titles != nil && barBuilt && !o.Measure {
 		list = newBrowser(o.Titles)
-		s.list = true
+		s.list, s.lib = true, o.Titles
 	}
 	for {
 		listed := false
@@ -548,6 +551,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	var autoDone chan struct{} // Closed when the automatic sync no longer reads the files; nil without one.
 	var scanned gosync.Map
 	autoWanted, autoRunning := false, false // An automatic sync may still be applied; is still being found.
+	autoFailed := time.Time{}               // When it last found nothing.
 	autoApplied := false                    // Its first answer is in force.
 	autoAgain := false                      // It was asked for again: Backspace goes back to what is in force now.
 	var autoNext *autoFound
@@ -1018,17 +1022,20 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// Its number in the list, which is what is shown, is rows[i].number.
 	rows := make([]panelRow, len(releases))
 	unread := 0 // Of those that were there at the start.
-	for i, name := range shortNames(releases) {
-		rows[i].name, rows[i].number = name, i+1
-		if o.Measure && !soundInTest {
-			continue
-		}
+	readAgain := func(i int) {
 		path := releases[i]
-		unread++
 		jobs.Go(func() {
 			r, _ := readFile(ctx, path)
 			reads <- releaseRead{i, r}
 		})
+	}
+	for i, name := range shortNames(releases) {
+		rows[i].name, rows[i].number, rows[i].marked = name, i+1, cleanup.IsMarked(releases[i])
+		if o.Measure && !soundInTest {
+			continue
+		}
+		unread++
+		readAgain(i)
 	}
 	board := newSoundBoard()
 	board.volume, board.muted = s.volume, s.muted
@@ -1036,11 +1043,35 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	var listed []trackRow            // As the panel has them.
 	listReleases := func() {
 		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo, volume: board.volume, muted: board.muted}
+		for i := range p.rows {
+			p.rows[i].kept = keepOf(i, picked, &board).Reason()
+		}
 		if solo {
 			listed = trackLines()
 			p.tracks = listed
 		}
 		renderer.call(func() { showPanel(p) })
+	}
+	// What the list of titles says about the files, for the panel.
+	watch := libraryWatch{wake: make(chan struct{}, 1)}
+	keptBefore := make(chan []titles.Keep) // What was kept of the releases, from the last time.
+	watchFiles := func() {
+		if s.lib == nil {
+			return
+		}
+		paths, lib := slices.Clone(releases), s.lib
+		watch.open(paths)
+		go func() { // Not waited for at the end: a share that is away can take its time.
+			lib.Check(paths)
+			watch.look()
+			select {
+			case keptBefore <- lib.Kept(paths):
+			case <-ctx.Done():
+			}
+		}()
+	}
+	if watchFiles(); s.lib != nil {
+		jobs.Go(func() { watch.run(ctx, s.lib) })
 	}
 	listReleases()
 	// takeIn puts what was read about a file into the list.
@@ -2051,6 +2082,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			return
 		case f.err != nil:
+			autoFailed = time.Now()
 			if autoApplied { // The first answer did not hold up.
 				e = undoAuto()
 			}
@@ -2108,6 +2140,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for drained := false; !drained; {
 			select {
 			case r := <-reads:
+				if r.path != releases[r.at] && len(r.media.Video) == 0 {
+					readAgain(r.at) // It was renamed before it could be read.
+					break
+				}
 				takeIn(r.at, r.readRelease)
 				unread--
 				arrange()
@@ -2860,6 +2896,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	shown := false                        // The last step's picture is on screen.
 	lastStatus, lastPicture := "", "\x00" // Something from before may still be there.
 	lastPercent, percentUntil := 0, time.Time{}
+	var word message // About marking and moving,
+	moving := ""     // the line about a move,
+	asking := false  // and the question whether to quit during one.
 	present := func() {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
@@ -2937,6 +2976,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			full := C.window_full() != 0
 			bar := barState{manual: hand.on, sound: solo, titles: s.list}
 			if !o.Measure {
+				bar.moving, bar.asking, bar.message = moving, asking, word.active(time.Now())
 				bar.full, bar.help = full, help.on
 				bar.row = !full || help.on || pointerActive()
 				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
@@ -3071,7 +3111,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		}
 		controlling = true
-		defer func() { controlling = false }()
+		defer func() {
+			controlling = false
+			// Del was pressed while another version was in sight than now.
+			backlog.events = slices.DeleteFunc(backlog.events, func(event int) bool { k, _ := decodeInput(event); return k == keyMark })
+		}()
 		onMain(func() { C.forward_detach() })
 		if e := holdService(); e != nil {
 			return e
@@ -3237,7 +3281,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				continue
 			}
 			at = len(releases)
-			releases, sizes, rows = append(releases, f.path), append(sizes, [2]int{}), append(rows, panelRow{number: at + 1})
+			releases, sizes, rows = append(releases, f.path), append(sizes, [2]int{}), append(rows, panelRow{number: at + 1, marked: cleanup.IsMarked(f.path)})
 			takeIn(at, f)
 			added++
 		}
@@ -3254,6 +3298,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			rows[i].name = name
 		}
 		arrange()
+		watchFiles()
 		onSide.post(time.Now(), fmt.Sprintf("%d ADDED - %d IN THE LIST", added, len(releases)))
 		want := sides
 		if solo {
@@ -3282,11 +3327,250 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		listReleases()
 		return showSides(want)
 	}
+	// Marking a version for deletion and moving it to the main library. The files change in
+	// the background, and pollCleanup takes over what came of it.
+	type markDone struct {
+		at   int
+		file titles.File
+		err  error
+	}
+	marks, marking := make(chan markDone, 1), false
+	markingAt := -1 // The release, while marking is set.
+	choices := choiceSaver{lib: s.lib}
+	keptKnown := 0 // Of so many releases it is known what was kept before.
+	saveChoices := func() {
+		if s.lib == nil {
+			return
+		}
+		now := map[string]titles.Keep{}
+		for i, p := range releases[:keptKnown] {
+			now[p] = keepOf(i, picked, &board)
+		}
+		if choices.set(now) {
+			jobs.Go(choices.flush)
+		}
+	}
+	// takeChoices shows what was kept the last time. What the person chose since goes first.
+	takeChoices := func(before []titles.Keep) {
+		for i := keptKnown; i < len(before); i++ {
+			choices.known(releases[i], before[i])
+			if before[i].Picture && picked < 0 {
+				picked = i
+			}
+			board.restore(i, before[i])
+			keptKnown = i + 1
+		}
+		saveChoices()
+		listReleases()
+	}
+	// mayKeep refuses to keep something of a release that is marked for deletion.
+	mayKeep := func(i int) bool {
+		if i < 0 || !rows[i].marked && !(marking && markingAt == i) {
+			return true
+		}
+		word.post(time.Now(), "It is marked for deletion. Unmark it first.")
+		return false
+	}
+	var known, heard *libraryState // What the list says, and that as it came from there.
+	endSearchOf := func(i int) {
+		if slices.Contains(searching[:], i) {
+			endSearch()
+			searching, searchCh = [2]int{-1, -1}, nil
+		}
+	}
+	// letGo ends what reads a file, which is about to get another name: it could not go on by
+	// the old one, and on Windows would keep it from being renamed. readOn begins it again,
+	// with the name that the file has now.
+	letGo := func(i int) {
+		endSearchOf(i)
+		if slices.Contains(sides[:], i) {
+			endTiming()
+			endAuto()
+			index, sampledCh, autoCh = nil, nil, nil
+		}
+	}
+	readOn := func(i int) {
+		endSearchOf(i) // pollSound begins it anew.
+		if !slices.Contains(sides[:], i) {
+			return
+		}
+		// One that has just failed may have missed the file, whose name had changed.
+		if autoRunning || time.Since(autoFailed) < 2*time.Second {
+			wanted, applied := autoWanted, autoApplied
+			startAuto(true, stored.again)
+			autoWanted, autoApplied = wanted, applied
+		} else {
+			stored.renamed(o.Paths)
+		}
+		if !indexInstalled && !(timing.fullPhase == fullOff && timing.samplingDone()) {
+			indexReceived, pendingIndex, statusNote = false, nil, ""
+			startTiming()
+		}
+	}
+	setCare := func() {
+		changed := false
+		for i, p := range releases {
+			c := fileCare{}
+			if place, ok := known.places[p]; ok {
+				c = careOf(place, known.main, known.moving)
+			}
+			changed = changed || c != rows[i].care
+			rows[i].care = c
+		}
+		if changed {
+			listReleases()
+		}
+	}
+	// fileRenamed gives a release its new path. The players go on with what they have open.
+	fileRenamed := func(i int, f titles.File, main bool) {
+		from := releases[i]
+		releases[i] = f.Path
+		rows[i].marked = cleanup.IsMarked(f.Path)
+		for i, name := range shortNames(releases) {
+			rows[i].name = name
+		}
+		for i := range cs {
+			cs[i].renamed(from, f.Path)
+		}
+		if v, ok := scanned.LoadAndDelete(from); ok {
+			scanned.Store(f.Path, v)
+		}
+		o.Paths = [2]string{releases[sides[0]], releases[sides[1]]}
+		// The list knows this already, and says so in a moment.
+		now := *known
+		now.places = maps.Clone(now.places)
+		delete(now.places, from)
+		now.places[f.Path] = titles.Place{File: f, Folder: true, Main: main}
+		known = &now
+		watch.open(slices.Clone(releases))
+		arrange()
+		setCare()
+		saveChoices()
+		listReleases()
+	}
+	markFile := func(i int) {
+		if known == nil || marking || i >= len(rows) || !rows[i].care.shown {
+			return
+		}
+		if off := rows[i].care.off; off != "" {
+			word.post(time.Now(), off+".")
+			return
+		}
+		if why := keepOf(i, picked, &board).Reason(); why != "" && !rows[i].marked {
+			word.post(time.Now(), why+".")
+			return
+		}
+		marking, markingAt = true, i
+		letGo(i)
+		file, on := known.places[releases[i]].File, !rows[i].marked
+		jobs.Go(func() {
+			choices.flush() // One that was just taken back is not to be in the way.
+			now, err := changeMark(s.lib, file, on)
+			marks <- markDone{i, now, err}
+		})
+	}
+	moveFile := func(i int) {
+		if known == nil || marking || i >= len(rows) || rows[i].marked || !rows[i].care.move || rows[i].care.off != "" {
+			return
+		}
+		if readersBlock { // Elsewhere they go on: it can become a copy that takes an hour.
+			letGo(i)
+		}
+		s.guard(true)
+		s.lib.Move(known.places[releases[i]].File)
+		watch.look()
+	}
+	markEnded := func(m markDone) error {
+		marking = false
+		if m.err != nil {
+			word.post(time.Now(), sentence(m.err))
+			readOn(m.at)
+			return nil
+		}
+		want := sides
+		if solo {
+			want = home
+		}
+		// The next one is that by the places of until now, before this one goes to the end.
+		if rows[m.at].marked = cleanup.IsMarked(m.file.Path); rows[m.at].marked {
+			if want[1] == m.at {
+				want[1] = nextRelease(rows, m.at, 1, want[0])
+			}
+		}
+		fileRenamed(m.at, m.file, known.places[releases[m.at]].Main)
+		if solo {
+			home = want
+		}
+		if solo || want == sides {
+			readOn(m.at)
+		} else if e := showSides(want); e != nil {
+			return e
+		}
+		text := "NOT MARKED ANY MORE"
+		if rows[m.at].marked {
+			text = "MARKED FOR DELETION"
+		}
+		if !solo {
+			text += fmt.Sprintf(" - RIGHT: %d OF %d", rows[sides[1]].number, len(releases))
+		}
+		onSide.post(time.Now(), text)
+		return nil
+	}
+	// pollCleanup takes over what the marking and moving of files came to. For the main loop.
+	pollCleanup := func() error {
+		if s.lib == nil {
+			return nil
+		}
+		select {
+		case m := <-marks:
+			return markEnded(m)
+		case before := <-keptBefore:
+			takeChoices(before)
+		default:
+		}
+		now := watch.now.Load()
+		if now == nil || now == heard {
+			return nil
+		}
+		for _, p := range releases {
+			if _, ok := now.places[p]; !ok {
+				return nil // It is about the names before.
+			}
+		}
+		heard, known = now, now
+		running := now.moving.File.Path != ""
+		s.guard(running)
+		asking = asking && running
+		moving = movingText(now.moving)
+		setCare()
+		for _, m := range s.ended(now.moving) {
+			if i := slices.Index(releases, m.From.Path); i >= 0 {
+				if f := m.From; m.File.Path != "" {
+					f.Path, f.Size, f.Time = m.File.Path, m.File.Size, m.File.Time
+					fileRenamed(i, f, true)
+				}
+				if m.File.Path != "" || readersBlock {
+					readOn(i)
+				}
+			}
+			word.post(time.Now(), moveEnded(m))
+		}
+		return nil
+	}
 	// releaseControl is what a key or click of the panel does.
 	releaseControl := func(key, side int) error {
 		switch {
 		case key == keySwapSides:
 			return showSides([2]int{sides[1], sides[0]})
+		case key == keyMark:
+			markFile(sides[1])
+			return nil
+		case key >= keyMoveFile:
+			moveFile(key - keyMoveFile)
+			return nil
+		case key >= keyMarkFile:
+			markFile(key - keyMarkFile)
+			return nil
 		case key == keyKeep || key >= keyMarkRelease:
 			mark := key - keyMarkRelease
 			if key == keyKeep {
@@ -3294,8 +3578,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if mark == picked {
 				mark = -1
+			} else if !mayKeep(mark) {
+				return nil
 			}
 			picked = mark
+			saveChoices()
 			listReleases()
 			if key == keyKeep {
 				text := "PICK REMOVED"
@@ -3311,14 +3598,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		// Presses that came while a file was loading are taken together, so that only
 		// the last release is loaded.
 		at := 1 - side
-		order := inOrder(rows)
-		target := rows[sides[at]].number - 1
+		target := sides[at]
 		for {
 			step := 1
 			if key == keyPrevRelease {
 				step = -1
 			}
-			target = nextRelease(target, step, rows[sides[side]].number-1, len(releases))
+			target = nextRelease(rows, target, step, sides[side])
 			event := backlog.next(nextInput)
 			k, s := decodeInput(event)
 			if (k == keyNextRelease || k == keyPrevRelease) && s == side {
@@ -3328,7 +3614,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if event != 0 {
 				backlog.events = slices.Insert(backlog.events, 0, event)
 			}
-			return showSides(putRelease(sides, order[target], at))
+			if target == sides[side] { // There is no other.
+				return nil
+			}
+			return showSides(putRelease(sides, target, at))
 		}
 	}
 	// findAgain finds the automatic sync anew. What is in force stays until there is an
@@ -3410,6 +3699,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// soundControl is what a key or click does in the sound panel. It reports false for
 	// those that mean the same in both panels.
 	soundControl := func(key, side int) bool {
+		keep := func(id trackID, do func(trackID)) {
+			if slices.Contains(board.kept, id) || mayKeep(id.release) {
+				do(id)
+			}
+		}
 		if ms, ok := nudgeStep(key, side); ok {
 			if board.now != noTrack {
 				board.nudge[board.now] += ms
@@ -3425,9 +3719,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			case key == keyUndo:
 				delete(board.nudge, board.now)
 			case key == keyKeep && side == 0:
-				board.keep(board.now)
+				keep(board.now, board.keep)
 			case key == keyKeep:
-				board.makeFirst(board.now)
+				keep(board.now, board.makeFirst)
 			case key >= keyPutTrack:
 				if i := key % 1000; i < len(board.tracks) {
 					id := board.tracks[i].id
@@ -3435,9 +3729,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					case keyPutTrack:
 						board.choose(id)
 					case keyMarkTrack:
-						board.keep(id)
+						keep(id, board.keep)
 					case keyDefaultTrack:
-						board.makeFirst(id)
+						keep(id, board.makeFirst)
 					}
 				}
 			case isReleaseKey(key), isSyncKey(key):
@@ -3457,6 +3751,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			onSide.post(time.Now(), fitNotice(text, noticeMax))
 		}
+		saveChoices()
 		listReleases()
 		return true
 	}
@@ -3853,6 +4148,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			s.back = true
 			break
 		}
+		if s.lib != nil && key >= keyAskQuit && key <= keyStopQuit {
+			s.askQuit(key, &asking)
+			key = 0
+		}
 		if key != 0 {
 			shown = false
 		}
@@ -3866,6 +4165,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		if e := pollTiming(); e != nil {
 			return e
+		}
+		if e := pollCleanup(); e != nil {
+			fmt.Printf("control warning: %v\n", e)
+			notices.post(time.Now(), controlNotice(e))
 		}
 		takeDrops(&onPicture)
 		select {

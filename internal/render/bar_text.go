@@ -34,4 +34,8 @@ func titlesInPage() int { return 1 }
 
 func searchText() string { return "" }
 
+func pointedMark() string { return "" }
+
+func drawnMarks() []titles.Marked { return nil }
+
 func enteredForm() titles.Folder { return titles.Folder{} }

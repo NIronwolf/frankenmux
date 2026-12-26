@@ -24,7 +24,14 @@ parts, and no longer needs the rest.
 6. A file in a main library folder can only be marked once its replacement is built,
    checked and in place. Files in other folders, such as a recycling folder, can be
    marked during review.
+   *Added 2026-12-25, the owner's decision (issue 123):* a version that wins as it is goes to
+   the main library by a move, by copy and compare only when a move is not possible, and
+   never over an existing file. It then counts as the replacement.
 7. A file that an unfinished build still needs cannot be marked.
+   *Added 2026-12-25, the owner's decision (issue 123):* that is every version something is
+   kept from (its picture, a sound track, subtitles, commentary), from the moment it is chosen
+   until the final file is built. Taking the choice back makes it markable again. It can be
+   moved to the main library, and the choice goes with it.
 
 ## Consequences
 
