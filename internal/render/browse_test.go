@@ -133,6 +133,11 @@ func TestBrowserKeys(t *testing.T) {
 	expect("done stays for now", a+"*, "+bunny)
 	press(keyShowOnly + int(titles.Done))
 	expect("done", a+"*")
+	press(keySortBy + int(titles.MostSpace))
+	if again := newBrowser(l); again.order != titles.MostSpace || again.show != titles.Done || len(again.titles) != 1 {
+		t.Errorf("the next time: sorted by %v, %v, %d titles", again.order, again.show, len(again.titles))
+	}
+	press(keySortBy)
 	press(keyDone, keyShowOnly)
 	expect("all", a+"*, "+bunny+", "+c)
 	if open := b.key(keyOpenTitle, 10, b.titles[1].Key); open == nil || open.Name != bunny || b.at != 1 {

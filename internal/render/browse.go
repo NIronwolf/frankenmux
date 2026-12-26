@@ -101,6 +101,7 @@ type browser struct {
 
 func newBrowser(lib *titles.Library) *browser {
 	b := &browser{lib: lib, keep: map[string]bool{}}
+	b.order, b.show = lib.Listed()
 	b.refresh()
 	return b
 }
@@ -218,9 +219,11 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 	switch {
 	case key >= keySortBy && key < keySortBy+int(titles.Orders):
 		b.order = titles.Order(key - keySortBy)
+		b.lib.KeepListed(b.order, b.show)
 		b.anew()
 	case key >= keyShowOnly && key < keyShowOnly+int(titles.Shows):
 		b.show = titles.Show(key - keyShowOnly)
+		b.lib.KeepListed(b.order, b.show)
 		b.anew()
 	case key >= keyFolderEdit && key < keyFolderEdit+mostFolders:
 		if i := key - keyFolderEdit; i < len(b.folders) {

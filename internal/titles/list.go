@@ -4,6 +4,7 @@ package titles
 
 import (
 	"cmp"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -31,6 +32,31 @@ const (
 func (o Order) String() string {
 	return [...]string{"Easy ones first", "Most versions first", "Most space first"}[o]
 }
+
+// listed is how the person had the list the last time. New orders and shows go at the end,
+// as these are kept as numbers.
+type listed struct {
+	Order Order `json:"sort"`
+	Show  Show  `json:"show"`
+}
+
+func (l *Library) listedPath() string { return filepath.Join(l.o.Data, "list.json") }
+
+// Listed is the sorting and choice of titles that KeepListed has kept, also from an
+// earlier run.
+func (l *Library) Listed() (Order, Show) {
+	var v listed
+	l.load(l.listedPath(), &v)
+	if v.Order < 0 || v.Order >= Orders {
+		v.Order = EasyFirst
+	}
+	if v.Show < 0 || v.Show >= Shows {
+		v.Show = All
+	}
+	return v.Order, v.Show
+}
+
+func (l *Library) KeepListed(o Order, s Show) { l.save(l.listedPath(), listed{o, s}) }
 
 func (s Show) String() string { return [...]string{"All titles", "Not looked at yet", "Done"}[s] }
 

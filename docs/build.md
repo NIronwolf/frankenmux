@@ -139,7 +139,7 @@ A title is called easy, with the reason in its row, if
   channels) that the other lacks. A track without a language never counts as covered. Subtitles in files of their own are not looked at.
 
 The program chooses nothing by itself. **Sort** and **Show** over the list sort it (easy ones, most versions or most space first) and
-choose which titles are in it (all, those not looked at yet, or those done). In the form Tab goes to the next field, Enter adds and Escape cancels.
+choose which titles are in it (all, those not looked at yet, or those done). Both choices are remembered. In the form Tab goes to the next field, Enter adds and Escape cancels.
 Everything can be done with the mouse; the keys in the list are for speed:
 
 | Key | |
