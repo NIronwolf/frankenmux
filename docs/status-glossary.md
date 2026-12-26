@@ -10,6 +10,10 @@ projector, except these counters are estimates until proven otherwise.
 
 ## Status strip (four lines in the window: A, B, the sync mode, and messages)
 
+Only a build without the `imgui` tag and `--measure` runs show this strip. The ordinary window has
+no strip: I shows the useful part of it in plain words in the lower corners of the picture, and
+messages about a key appear over the picture. The terms below also explain those messages.
+
 The first two lines read like
 `A PTS 12.500 INDEX 300 PACKET SERIAL EST 23.976 FPS PLAYING 1.000x (= 23.976)`
 and `B PTS 12.500 INDEX 300 PACKET SERIAL EST 25.000 FPS PLAYING 0.959x (= 23.976)`.

@@ -308,7 +308,7 @@ var (
 		{keys: "Alt+1 to 3", edge: "picture at 50, 100, 200%", manual: true, window: true},
 		{keys: "Alt+4", action: "window for the largest picture that fits the display", edge: "largest that fits", manual: true, window: true},
 		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
-		{keys: "I", action: "show / hide which files these are, over the picture", edge: "what is playing", manual: true},
+		{keys: "I", action: "show / hide which files these are and where they are, over the picture", edge: "what is playing", manual: true},
 		{keys: "D", action: "print all mpv options to the console (not in manual sync)", edge: "print the mpv options"},
 		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
 		{keys: "Escape", action: "get out of manual sync or of dragging a version"},

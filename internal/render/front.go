@@ -108,6 +108,15 @@ func (s *session) draw(picture string) {
 	})
 }
 
+// stripLines is the number of lines of the status strip in an ordinary run: none where the
+// layer over the picture has that (I), so that the picture gets the room.
+func stripLines() int {
+	if barBuilt {
+		return 0
+	}
+	return 4
+}
+
 func setTitle(s string) {
 	text := C.CString(s)
 	defer C.free(unsafe.Pointer(text))
@@ -207,7 +216,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			if o.Width == 0 {
 				var w, h C.int
 				C.window_room(&w, &h)
-				size := windowSize([2]int{1920, 1080}, 1, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)+C.row_pixels()), int(C.panel_pixels()))
+				size := windowSize([2]int{1920, 1080}, 1, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))+C.row_pixels()), int(C.panel_pixels()))
 				center := C.int(1)
 				if s.shown {
 					center = 0

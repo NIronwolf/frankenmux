@@ -610,7 +610,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	sizeWindow := func(scale float64, center C.int) {
 		var w, h C.int
 		C.window_room(&w, &h)
-		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)+C.row_pixels()), int(C.panel_pixels()))
+		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))+C.row_pixels()), int(C.panel_pixels()))
 		C.size_window(C.int(s[0]), C.int(s[1]), center)
 	}
 	// dress gives the window what belongs to a film, and the film's size. In the window
@@ -618,9 +618,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	dress := func(center C.int) {
 		C.set_natural_size(C.int(natural[0]), C.int(natural[1]))
 		if !o.Measure { // The strip's height counts from the first picture on.
-			lines := C.CString(strings.Repeat("\n", stripLines-1))
-			C.status_readout(lines)
-			C.free(unsafe.Pointer(lines))
+			if n := stripLines(); n > 0 {
+				lines := C.CString(strings.Repeat("\n", n-1))
+				C.status_readout(lines)
+				C.free(unsafe.Pointer(lines))
+			}
 			if barBuilt {
 				C.show_row()
 			}
@@ -1259,6 +1261,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// force does not hold; the main loop then returns to timestamp mode.
 	fallbackReason := ""
 	statusNote := ""
+	var progress noticeBoard // What the program did by itself. Only for the status text.
 	var truth [2]source
 	var pendingIndex *indexed
 	// anchoredReady: anchored modes are available once both files' rates are
@@ -1327,9 +1330,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if o.AutoSync {
 			// Its result is what matters, and must not be replaced on screen.
 		} else if wasSampled {
-			notices.post(time.Now(), "FULL SCAN DONE")
+			progress.post(time.Now(), "FULL SCAN DONE")
 		} else {
-			notices.post(time.Now(), "PACKET INDEX READY")
+			progress.post(time.Now(), "PACKET INDEX READY")
 		}
 	}
 	indexPhaseNow := func() indexPhase {
@@ -1375,7 +1378,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			timing.phaseStart = time.Now()
 		}
 		if timing.sampledBoth() && !indexInstalled {
-			notices.post(time.Now(), "RATES MEASURED")
+			progress.post(time.Now(), "RATES MEASURED")
 		}
 	}
 	consumeIndex := func(r indexed) {
@@ -2892,6 +2895,35 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return s + " - NOT HEARD"
 	}
+	// places adds where both sides are and how they are synced, for the lower corners.
+	places := func(info *[2]releaseInfo, aligning, valid bool) {
+		for i := range info {
+			if info[i].file == "" {
+				continue
+			}
+			native, mean, speed, known := rateOf(i)
+			lines := []string{placeText(cs[i].mapping(), frontPTS[i], cs[i].duration)}
+			if s := speedText(native, mean, speed, known); s != "" {
+				lines = append(lines, s)
+			}
+			for _, f := range timing.findings(i) {
+				if f.Warn {
+					lines = append(lines, strings.ToUpper(f.Text[:1])+f.Text[1:])
+				}
+			}
+			switch {
+			case i == 0:
+				lines = append(lines, fmt.Sprintf("Shown at %d%%", int(math.Round(float64(C.picture_percent())))))
+			case aligning:
+				lines = append(lines, "Moved apart from the left one")
+			case !valid:
+				lines = append(lines, "It has no picture for this moment")
+			default:
+				lines = append(lines, syncText(mode, o.FrameAlignment, cs[1].offset, frontPTS))
+			}
+			info[i].place = strings.Join(lines, "\n")
+		}
+	}
 	pairWaiting := false
 	shown := false                        // The last step's picture is on screen.
 	lastStatus, lastPicture := "", "\x00" // Something from before may still be there.
@@ -2983,6 +3015,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				bar.locked = mode == syncAuto && !aligning && !hand.on
 				if infoOn {
 					bar.info = info()
+					if !hand.on { // Its buttons are down there.
+						places(&bar.info, aligning, valid)
+					}
 				}
 			}
 			if hand.on {
@@ -3007,7 +3042,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					}
 					lastPercent = percent
 				}
-				status += "\n" + strings.TrimRight(fmt.Sprintf("%d%% %s", lastPercent, noticeLine(notices.active(now), line)), " ")
+				status += "\n" + strings.TrimRight(fmt.Sprintf("%d%% %s", lastPercent, noticeLine(notices.active(now), noticeLine(progress.active(now), line))), " ")
 				picture := onPicture.active(now)
 				switch {
 				case picture != "":
@@ -3015,10 +3050,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					picture = bar.textLine()
 				case !solo && autoRunning && autoWanted && autoPercent.Load() >= 0:
 					picture = fmt.Sprintf("SYNCING %d%%", autoPercent.Load())
-				case full:
-					picture = notices.active(now) // The strip is not there to show it.
-				case now.Before(percentUntil):
+				case !full && now.Before(percentUntil):
 					picture = fmt.Sprintf("%d%%", lastPercent)
+				case full || stripLines() == 0:
+					picture = notices.active(now)
+				}
+				if picture == "" && alone && barBuilt && !panelOn {
+					picture = dropAnother // The panel says it otherwise.
 				}
 				if side := onSide.active(now); side != "" && (full || !panelOn) {
 					picture = strings.TrimSuffix(side+" - "+picture, " - ")
@@ -3034,9 +3072,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				}
 			}
 			if status != lastStatus {
-				text := C.CString(status)
-				C.status_readout(text)
-				C.free(unsafe.Pointer(text))
+				if o.Measure || stripLines() > 0 {
+					text := C.CString(status)
+					C.status_readout(text)
+					C.free(unsafe.Pointer(text))
+				}
 				lastStatus = status
 				if statusHook != nil {
 					statusHook(status)
@@ -3363,13 +3403,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		saveChoices()
 		listReleases()
 	}
-	// mayKeep refuses to keep something of a release that is marked for deletion.
-	mayKeep := func(i int) bool {
-		if i < 0 || !rows[i].marked && !(marking && markingAt == i) {
-			return true
+	// letLive takes the mark for deletion from a release that something was just kept of.
+	// pollCleanup does it, as the file may be about to get that mark, or not be known yet.
+	var toUnmark []int
+	letLive := func(i int) {
+		if i >= 0 && (rows[i].marked || marking && markingAt == i) {
+			toUnmark = append(toUnmark, i)
 		}
-		word.post(time.Now(), "It is marked for deletion. Unmark it first.")
-		return false
 	}
 	var known, heard *libraryState // What the list says, and that as it came from there.
 	endSearchOf := func(i int) {
@@ -3509,6 +3549,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		text := "NOT MARKED ANY MORE"
 		if rows[m.at].marked {
 			text = "MARKED FOR DELETION"
+		} else if keepOf(m.at, picked, &board).Reason() != "" {
+			text = "KEPT - NOT MARKED ANY MORE"
 		}
 		if !solo {
 			text += fmt.Sprintf(" - RIGHT: %d OF %d", rows[sides[1]].number, len(releases))
@@ -3527,6 +3569,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		case before := <-keptBefore:
 			takeChoices(before)
 		default:
+		}
+		if known != nil && !marking && len(toUnmark) > 0 {
+			i := toUnmark[0]
+			toUnmark = toUnmark[1:]
+			if rows[i].marked && keepOf(i, picked, &board).Reason() != "" {
+				markFile(i)
+			}
 		}
 		now := watch.now.Load()
 		if now == nil || now == heard {
@@ -3578,10 +3627,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if mark == picked {
 				mark = -1
-			} else if !mayKeep(mark) {
-				return nil
 			}
 			picked = mark
+			letLive(picked)
 			saveChoices()
 			listReleases()
 			if key == keyKeep {
@@ -3700,8 +3748,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// those that mean the same in both panels.
 	soundControl := func(key, side int) bool {
 		keep := func(id trackID, do func(trackID)) {
-			if slices.Contains(board.kept, id) || mayKeep(id.release) {
-				do(id)
+			do(id)
+			if slices.Contains(board.kept, id) {
+				letLive(id.release)
 			}
 		}
 		if ms, ok := nudgeStep(key, side); ok {

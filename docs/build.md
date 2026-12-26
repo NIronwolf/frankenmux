@@ -52,21 +52,20 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
 picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
-row of controls, the status strip and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
+row of controls and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
 display gets the largest size that does. After resizing by hand the picture fits the
-window and is never stretched. The strip's last line always starts with the real
-percentage, and a new one shows over the picture for a moment. When A and B have
+window and is never stretched. A new percentage shows over the picture for a moment, and I
+shows it all the time. When A and B have
 different shapes, both lie in one frame with the shape of the larger file, and the
 window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
 
-F11, or its button, turns full screen on and off. It shows the picture without the strip and the panel, on
-the display the window is on, and the window gets its size back afterwards. Messages that
-would be in the strip appear over the picture for their few seconds. All keys work there
+F11, or its button, turns full screen on and off. It shows the picture without the row and the panel, on
+the display the window is on, and the window gets its size back afterwards. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
 which is manual sync mode or the drag of a version; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
 
 **No border.** The window has no border and no title bar. Drag the picture to move it, from the sound panel too;
-the black around the picture, the status strip and the open areas of the panel and the row work as well (beside and between the cards and buttons).
+the black around the picture and the open areas of the panel and the row work as well (beside and between the cards and buttons).
 A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
 On Wayland both need the GLFW that `make app` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
 the desktop's own way remains: Meta + drag to move, and Meta + drag with the middle or the right button to resize, whichever the desktop is set to.
@@ -83,7 +82,8 @@ two seconds after it stops, unless the pointer is on it.
 
 **What is playing.** I shows over the picture which files these are, the left one at the upper left and the right one at the
 upper right, and hides it again: the title inside the file if it has one, the file's name and folder, picture size, codec,
-picture rate, SDR or HDR, bit rate and file size. The left side also names the sound track that is selected and the version it
+picture rate, SDR or HDR, bit rate and file size. The lower corners say where each side is (time and picture number), its speed if that is not its own, the size on screen, how the right side is
+synced to the left one, and warnings about a file's picture timing; not in manual sync mode, whose buttons are there. The left side also names the sound track that is selected and the version it
 comes from, with `(off)` or `(not heard)` while it is silent. The sound panel shows one picture, so it is that one alone. It works in full
 screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
 A build without the `imgui` tag prints it to stdout instead.
@@ -160,7 +160,7 @@ list needs the `imgui` tag.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.
 
 A version that something is kept from cannot be marked or deleted until the final file is built: the picked one, and each with a kept sound track.
-Take the pick or the track back to mark it. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
+Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a sound track of it takes its mark away. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
 is saved in `titles.json` for files in your folders, and is there again when the title is opened. If such a file has changed or is gone, it no longer counts as kept.
 
 The last version of a title cannot be marked, nor the one in the main library while no other version is there. The reason is shown over the picture.
@@ -176,7 +176,7 @@ A log of all this is in the data directory. The rules are in [ADR 0005](decision
 bin/frankenmux 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 ```
 
-The first two are shown left and right (A and B in the status strip). A panel beside the picture
+The first two are shown left and right (A and B in the sync messages). A panel beside the picture
 lists all of them with the part of the name that differs, the size, codec, picture rate, SDR or
 HDR, bit rate and file size, and which one is on the left and right. The bit rate is that of the video;
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
@@ -233,8 +233,8 @@ up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both
 files in the background and compares the pictures. `SYNCING 40%` over the picture counts the
-places compared. After the first two B moves into place, and the strip's third line says
-so, for example `SYNCED B 21.563 S LATER`. The rest of the video is then checked at eleven
+places compared. After the first two B moves into place, and what I shows says
+so, for example `Synced: 21.563 s later than the left one`. The rest of the video is then checked at eleven
 places, and the result shows over the picture for five seconds, for example
 `SYNCED - B 21.6 S LATER`. If the offset changes along the way, the change
 is searched for and followed too, in playback and in every seek. Until that check is
@@ -318,8 +318,12 @@ skips it) and verifies; anchored modes read `(UNVERIFIED)` until it agrees.
 A relation that cannot be
 validated leaves the current relation unchanged and prints the reason
 (`control warning: sync unchanged ...`). The same reasons also show in the
-window: the status strip has a fourth line, always reserved so the picture does
-not resize. It starts with the picture's size in percent. While the rates are being measured it reads `CHECKING RATES 3 S`,
+window over the picture for 5 seconds, for example `ANCHOR NEEDS PAUSE ...` or `NO CHAPTERS
+IN REFERENCE`.
+
+**Status strip.** Only a build without the `imgui` tag and `--measure` runs have it, below the picture; otherwise the
+picture gets that room, and I shows what is of use from it. Its fourth line
+starts with the picture's size in percent. While the rates are being measured it reads `CHECKING RATES 3 S`,
 then `FULL SCAN (B) 42 S` (the file being read and the seconds spent; ffprobe reports no progress) and
 rotates any timing warnings (`A LABEL 23.81 IS 23.976`, `B DROPPED PICTURES: 20`; see
 [picture timing](timing-check.md)). If the rates could not be measured it falls back

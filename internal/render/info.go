@@ -19,6 +19,8 @@ type releaseInfo struct {
 	file, folder string
 	facts        string // releaseFacts.
 	sound        string // The track that is heard, on the left side only.
+
+	place string // Where it is and how it is synced, for the lower corner. Not in lines.
 }
 
 func newReleaseInfo(path string, r panelRow) releaseInfo {

@@ -20,9 +20,6 @@ const noticeDuration = 5 * time.Second
 // percentDuration is how long the picture shows its new size in percent.
 const percentDuration = 1500 * time.Millisecond
 
-// stripLines is the number of lines of the status strip in an ordinary run.
-const stripLines = 4
-
 // noticeMax is the longest notice, in glyphs. At 12 pixels per glyph this fits a
 // 960-pixel window with its margin.
 const noticeMax = 70

@@ -332,17 +332,16 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if o.bar.empty {
 		buildEmpty(x, y, wide, high, scale/unit)
 	}
-	o.buildInfo(x, y, wide, high, scale/unit)
-	tall := float32(row) / unit
+	tall, low := float32(row)/unit, float32(0)
+	if o.bar.full {
+		low = tall // Clear of the row, there or not.
+	}
+	o.buildInfo(x, y, wide, high, low, scale/unit)
 	if o.fade > 0 {
 		o.buildList(x, y, wide, high, scale/unit, panel > 0)
 	}
 	if o.bar.manual {
-		bottom := high
-		if o.bar.full {
-			bottom -= tall // Clear of the row, there or not.
-		}
-		o.build(x, y, wide, bottom, scale/unit)
+		o.build(x, y, wide, high-low, scale/unit)
 	}
 	switch {
 	case o.bar.row && o.bar.full:

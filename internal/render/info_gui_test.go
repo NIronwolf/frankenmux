@@ -95,6 +95,16 @@ func TestInfoOverFilm(t *testing.T) {
 			i[1].file == filepath.Base(plain) && i[1].title == "" && i[1].sound == "" && strings.HasPrefix(i[1].facts, "640x360")
 	})
 	l, r := apart("the window")
+	// Where they are, in the lower corners, and nothing below the row.
+	if i := shown(); !strings.HasSuffix(i[0].place, "Shown at 100%") || !strings.Contains(i[0].place, "picture ") || !strings.Contains(i[1].place, "ynced") {
+		t.Errorf("the places: %q, %q", i[0].place, i[1].place)
+	}
+	mu.Lock()
+	below := [2]barRect{places["place 0"], places["place 1"]}
+	mu.Unlock()
+	if below[0].x0 != l.x0 || math.Abs(below[1].x1-r.x1) > 1 || below[0].y0 < l.y1 || below[1].y0 < r.y1 || math.Abs(below[0].y1-below[1].y1) > 1 {
+		t.Errorf("the lower corners are at %v, under %v and %v", below, l, r)
+	}
 	x, y := (l.x0+l.x1)/2, (l.y0+l.y1)/2
 	injectMouse(x-30, y, true, 0) // Lets the split go.
 	injectMouse(x-30, y, false, 0)

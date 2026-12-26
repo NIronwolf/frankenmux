@@ -25,7 +25,8 @@ func TestWindowSizes(t *testing.T) {
 	// at 100% the shared frame is 427x240. The panel, where there is one, comes on top.
 	a := sampledFFmpeg(t, "window-a", "setsar=4/3")
 	b := sampledFFmpeg(t, "window-b", "hflip,negate,scale=640:360,setsar=1")
-	const w, h, strip = 427, 240, 76
+	const w, h = 427, 240
+	strip := float64(18*stripLines() + min(4, stripLines()))
 
 	var status, picture statusLog
 	statusHook, pictureHook, holdInject = status.add, picture.add, true

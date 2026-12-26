@@ -301,16 +301,14 @@ func TestCleanUp(t *testing.T) {
 		t.Errorf("the marked one is number %d", r.number)
 	}
 	click("Pick 1")
-	until("a marked one is not picked", message("It is marked for deletion. Unmark it first."))
-	if p, _ := open(); p.picked != -1 {
-		t.Errorf("picked %d", p.picked)
-	}
-	click("Mark 1")
-	until("unmarked by its button", marked(1, false))
+	until("picking takes the mark away", func() bool { p, _ := open(); return p.picked == 1 && !p.rows[1].marked })
 	there(other, name(1), true)
+	there(other, name(1)+cleanup.Suffix, false)
 	if !sides(0, 2)() {
 		t.Error("taking a mark away changed the sides")
 	}
+	click("Pick 1")
+	until("the pick taken back again", kept(1, ""))
 	press(keyMark)
 	until("the third marked", marked(2, true))
 	until("back to the second", sides(0, 1))
