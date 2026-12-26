@@ -61,6 +61,8 @@ func careOf(p titles.Place, main bool, now titles.Moving) fileCare {
 		if now.File.Path == p.File.Path {
 			c.moving = "Moving..."
 		}
+	case p.Held:
+		c.off = "It is needed for a final file that is being built"
 	case !p.Folder:
 		c.off = addFolderFirst
 	case p.File.Path == "":

@@ -412,6 +412,36 @@ func TestMoveByRename(t *testing.T) {
 	}
 }
 
+func TestFolder(t *testing.T) {
+	p := newPlace(t)
+	a := p.put(filepath.Join(p.recycle, "Blue (2002) 1080p", "a.mkv"), "one")
+	for _, c := range []struct {
+		what   string
+		title  Title
+		path   string
+		create bool
+		want   string
+	}{
+		{"a new one, not made yet", p.title(a), a.Path, false, "Blue (2002) 1080p"},
+		{"and made", p.title(a), a.Path, true, "Blue (2002) 1080p"},
+		{"that of the version there", p.title(a, p.put(filepath.Join(p.main, "Blue", "b.mkv"), "two")), a.Path, true, "Blue"},
+		{"of a version there itself", p.title(p.now(filepath.Join(p.main, "Blue", "b.mkv"))), filepath.Join(p.main, "Blue", "b.mkv"), true, "Blue"},
+	} {
+		want := filepath.Join(p.main, c.want)
+		_, before := os.Stat(want)
+		dir, made, err := Folder(c.title, c.path, c.create)
+		_, after := os.Stat(want)
+		if dir != want || err != nil || made != (before != nil && c.create) || (after == nil) != (before == nil || c.create) {
+			t.Errorf("%s: %s, %v, %v", c.what, dir, made, err)
+		}
+	}
+	none := p.title(a)
+	none.Main = ""
+	if _, _, err := Folder(none, a.Path, false); err == nil {
+		t.Error("no main library")
+	}
+}
+
 func TestMoveRefused(t *testing.T) {
 	p := newPlace(t)
 	a := p.put(filepath.Join(p.recycle, "Film", "a.mkv"), "one")

@@ -16,6 +16,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/subfiles"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
@@ -500,8 +501,10 @@ func run(o Options, startupOnly bool) error {
 		list = newBrowser(o.Titles)
 		s.list, s.lib = true, o.Titles
 	}
+	defer s.startBuilds(o)()
 	for {
-		listed := false
+		listed := s.next != nil
+		s.releases, s.next = append(s.releases, s.next...), nil
 		if len(s.releases) == 0 {
 			var e error
 			if list != nil {
@@ -526,7 +529,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		s.releases = nil
 		// What the command line said was for the first title.
-		o.Fullscreen, o.FrameAlignment, o.ContentOffsets, o.AutoSync = false, nil, [2]float64{}, o.AutoSyncOthers
+		o.Fullscreen, o.FrameAlignment, o.ContentOffsets, o.OffsetsGiven, o.AutoSync = false, nil, [2]float64{}, false, o.AutoSyncOthers
 	}
 }
 
@@ -1107,12 +1110,24 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
 	var known, heard *libraryState   // What the list of titles says, and that as it came from there.
+	// offer is the button that opens the form for the final file.
+	offer := func() buildOffer {
+		b := buildOffer{shown: s.queue != nil}
+		switch {
+		case picked < 0:
+			b.off = "Pick a picture first"
+		case known != nil && known.places[releases[picked]].Held:
+			b.off = "Its final file is being built"
+		}
+		return b
+	}
 	listReleases := func() {
 		tellApart(rows)
 		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo && !subbing, subtitles: solo && subbing, volume: board.volume, muted: board.muted}
 		for i := range p.rows {
 			p.rows[i].kept = kept(i).Reason()
 		}
+		p.build = offer()
 		p.pair = sides
 		if solo {
 			p.pair = home // What is on the left and right in the other panel.
@@ -1301,7 +1316,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	var override [2]float64 // Declared cadences (flags or the rate key); zero means "from the packet index".
 	var native [2]float64   // Picture rates read from the installed packet index.
 	var nativeConstant [2]bool
-	rateOfB := false       // See syncRelation.
+	rateOfB := false // See syncRelation.
+
+	// See syncRelation.set.
+	offsetSet := o.OffsetsGiven || o.ContentOffsets[0] != o.ContentOffsets[1]
 	var undo *syncRelation // The relation before the automatic or locked sync, until sync is changed otherwise.
 	// leftIsNew is set while the pair shown came about by changing the left side: an
 	// automatic sync then moves the left picture to the right one, not the other way round.
@@ -1567,7 +1585,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				return e
 			}
 		} else {
-			cs[1].offset = cs[0].offset + actual[0] - actual[1]
+			cs[1].offset, offsetSet = cs[0].offset+actual[0]-actual[1], true
 		}
 		aligning = false
 		undo = nil
@@ -1805,7 +1823,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		return seek(target)
 	}
 	currentRelation := func() syncRelation {
-		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}, rateOfB: rateOfB}
+		r := syncRelation{mode: mode, override: override, offsetB: cs[1].offset, set: offsetSet, fps: [2]float64{cs[0].alignedFPS, cs[1].alignedFPS}, rateOfB: rateOfB}
 		if o.FrameAlignment != nil {
 			a := *o.FrameAlignment // adoptPair changes it in place.
 			r.alignment = &a
@@ -1826,7 +1844,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		rateOfB = r.rateOfB
 		o.FrameAlignment, mode, override = r.alignment, r.mode, r.override
-		cs[1].offset = r.offsetB
+		cs[1].offset, offsetSet = r.offsetB, r.set
 		for i := range cs {
 			cs[i].alignedFPS = r.fps[i]
 		}
@@ -1900,7 +1918,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		notices.post(time.Now(), syncChangedNotice(chosen.mode, skips, indexPhaseNow() == indexFailed))
 		relation := syncRelation{mode: plan.mode, alignment: plan.alignment, override: chosen.override, offsetB: cs[1].offset, fps: plan.rates}
 		if plan.alignment == nil {
-			relation.offsetB = cs[0].offset + pair[0] - pair[1]
+			relation.offsetB, relation.set = cs[0].offset+pair[0]-pair[1], true
 		}
 		if e := commitRelation(relation); e != nil {
 			return e
@@ -2282,13 +2300,17 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		l    lineup
 	}
 	lookups, lookingUp := make(chan lookedUp, 64), map[[2]int]bool{}
-	lineupOf := func(release int) lineup {
-		pair := [2]int{sides[0], release}
-		if release < 0 || releases[release] == releases[sides[0]] {
+	lineupBetween := func(picture, release int) lineup {
+		pair := [2]int{picture, release}
+		if release < 0 || releases[release] == releases[picture] {
 			return sameFile
 		}
-		if release == sides[1] && (o.FrameAlignment != nil || cs[0].offset != cs[1].offset) {
+		if synced := currentRelation().synced(); synced && pair == sides {
 			return lineup{known: true, m: currentRelation().timeMap(cs[0].offset)}
+		} else if synced && pair == [2]int{sides[1], sides[0]} {
+			if back := (pairRecord{Schema: pairSchema, Map: currentRelation().timeMap(cs[0].offset)}).swapped(); back.Schema != 0 {
+				return lineup{known: true, m: back.Map}
+			}
 		}
 		l, ok := lineups[pair]
 		if !ok && !lookingUp[pair] {
@@ -2304,6 +2326,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return l
 	}
+	lineupOf := func(release int) lineup { return lineupBetween(sides[0], release) }
 	// The search for the release of the selected track, where no sync is stored.
 	var searchCh chan autoFound
 	var searchPercent *atomic.Int32
@@ -2405,6 +2428,65 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return nil
 	}
+	var word message // The line of the panel about marking, moving and building.
+	// The form for the final file wants every version that it takes something from lined up with
+	// the picked one, and has the search for itself until then.
+	desk := newBuildDesk(ctx, &jobs, s.lib, s.queue, o.Settings)
+	defer desk.close()
+	desking := false // There is something to line up for it.
+	choice := func() buildChoice {
+		return chosenParts(releases, rows, picked, &board, &subs, desk.out, func(release int) (lineup, int) {
+			pair := [2]int{picked, release}
+			back := [2]int{release, picked}
+			if autoRunning && (pair == sides || back == sides) { // What is in force may be its first guess.
+				return lineup{}, max(0, int(autoPercent.Load()))
+			}
+			if pair == searching || back == searching {
+				return lineup{}, int(searchPercent.Load())
+			}
+			return lineupBetween(picked, release), -1
+		})
+	}
+	folderPicks := folderChannel() // From the system's chooser; form is negative for the staging folder.
+	closeChooser := func() {}
+	defer func() { closeChooser() }()
+	pollDesk := func() {
+		select {
+		case p := <-folderPicks:
+			if id := max(p.form, -p.form); id == desk.form.id {
+				desk.form.choosing = false
+				switch {
+				case p.err != nil:
+					word.post(time.Now(), "Cannot browse: "+sentence(p.err))
+				case len(p.paths) > 0:
+					desk.giveFolder(p.paths[0], p.form < 0)
+				}
+				form := desk.form
+				renderer.call(func() { showBuildForm(form) })
+			}
+		default:
+		}
+		if desking = false; !desk.isOpen() {
+			return
+		}
+		if picked < 0 {
+			desk.close()
+			renderer.call(func() { showBuildForm(buildForm{}) })
+			return
+		}
+		c := choice()
+		if c.need >= 0 {
+			desking = true
+			pair, back := [2]int{picked, c.need}, [2]int{c.need, picked}
+			if l, asked := lineups[pair]; asked && !l.known && l.failed == "" && pair != searching && back != searching && !(autoRunning && (pair == sides || back == sides)) {
+				search(pair)
+			}
+		}
+		if desk.update(c) {
+			form := desk.form
+			renderer.call(func() { showBuildForm(form) })
+		}
+	}
 	var soundListed, soundChecked time.Time
 	var pollSubs func() error
 	// lineUp has the release of a track lined up with the picture, where that is not known.
@@ -2472,7 +2554,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		board.start(sides[0])
 		// The panel in use comes first: there is one search at a time.
-		if !(solo && subbing && lineUp(&subs)) {
+		if !desking && !(solo && subbing && lineUp(&subs)) {
 			lineUp(&board)
 		}
 		c := &cs[0]
@@ -3143,9 +3225,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	shown := false                        // The last step's picture is on screen.
 	lastStatus, lastPicture := "", "\x00" // Something from before may still be there.
 	lastPercent, percentUntil := 0, time.Time{}
-	var word message // About marking and moving,
-	moving := ""     // the line about a move,
-	asking := false  // and the question whether to quit during one.
+	moving := ""                  // the line about a move,
+	asking := false               // and the question whether to quit during one.
+	moves, builds := false, false // Files are being moved; a final file is being built.
+	wordBefore := ""              // What word said when the list of builds was opened.
 	present := func() {
 		renderer.present(&cs, func() {
 			a, b := cs[0].framePTS(), cs[1].framePTS()
@@ -3223,6 +3306,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			full := C.window_full() != 0
 			bar := barState{manual: hand.on, sound: solo && !subbing, subtitles: solo && subbing, titles: s.list}
 			if !o.Measure {
+				bar.builds = builds
 				bar.moving, bar.asking, bar.message = moving, asking, word.active(time.Now())
 				bar.full, bar.help = full, help.on
 				bar.over = C.row_over() != 0
@@ -3472,7 +3556,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		// As for a pair just opened. What was set on the command line, or by hand, was
 		// for the pair before.
-		o.ContentOffsets, cs[0].offset = [2]float64{}, 0
+		o.ContentOffsets, o.OffsetsGiven, cs[0].offset = [2]float64{}, false, 0
 		o.AutoSync = o.AutoSync || o.AutoSyncOthers
 		if e := commitRelation(turned); e != nil {
 			return e
@@ -3736,6 +3820,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if readersBlock { // Elsewhere they go on: it can become a copy that takes an hour.
 			letGo(i)
 		}
+		moves = true
 		s.guard(true)
 		s.lib.Move(known.places[releases[i]].File)
 		watch.look()
@@ -3807,9 +3892,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		}
 		heard, known = now, now
-		running := now.moving.File.Path != ""
-		s.guard(running)
-		asking = asking && running
+		moves = now.moving.File.Path != ""
 		moving = movingText(now.moving)
 		setCare()
 		for _, m := range s.ended(now.moving) {
@@ -3824,6 +3907,134 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			word.post(time.Now(), moveEnded(m))
 		}
+		return nil
+	}
+	// pollBuilds takes over what became of the builds. For the main loop.
+	pollBuilds := func() {
+		if s.lib == nil {
+			return
+		}
+		builds = s.building()
+		s.guard(moves || builds)
+		asking = asking && (moves || builds)
+		if s.queue == nil {
+			return
+		}
+		note := ""
+		if s.builds.open {
+			if note = word.active(time.Now()); note == wordBefore {
+				note = "" // It is not about a click in the list.
+			}
+		}
+		s.pollBuilds(note)
+		pollDesk()
+		if keptKnown < first { // What was kept is still to come.
+			return
+		}
+		for _, b := range s.endedBuilds() {
+			word.post(time.Now(), buildEnded(b))
+			if b.State != building.Done {
+				continue
+			}
+			ours := false
+			var free []int // Found first: letting one go can change the default of the others.
+			for p, was := range s.queue.Kept(b.ID) {
+				if i := slices.Index(releases, p); i >= 0 {
+					ours = true
+					if kept(i).Same(was) {
+						free = append(free, i)
+					}
+				}
+			}
+			for _, i := range free {
+				board.release(i)
+				subs.release(i)
+				if picked == i {
+					picked = -1
+				}
+			}
+			if !ours {
+				continue
+			}
+			saveChoices()
+			listReleases()
+			if path := b.Path(); !slices.Contains(releases, path) {
+				jobs.Go(func() { sendDrop(ctx, dropped{[]string{path}, -1}, arrivals) })
+			}
+		}
+	}
+	// buildControl is what a click in the form for the final file or in the list of builds does.
+	buildControl := func(key int) error {
+		show := func() {
+			form := desk.form
+			renderer.call(func() { showBuildForm(form) })
+		}
+		browse := func(form int, from string) {
+			if desk.form.choosing {
+				return
+			}
+			desk.form.choosing = true
+			closeChooser = s.choose(ctx, from, folderPicks, form)
+		}
+		if key == keyBuild {
+			switch off := offer().off; {
+			case desk.isOpen() || s.builds.open || known == nil:
+			case hand.on:
+				word.post(time.Now(), "Finish the manual sync first.")
+			case off != "":
+				word.post(time.Now(), off+".")
+			default:
+				if aligning { // The two moved by hand are what counts, as in playback.
+					if e := adoptPair(); e != nil {
+						return e
+					}
+				}
+				desk.open(heading(releases, known))
+				pollDesk()
+				show()
+			}
+			return nil
+		}
+		if key == keyBuilds {
+			wordBefore = word.text
+		}
+		if key >= keyBuilds && key < keyLeaveOut || key >= keyStopBuild {
+			s.next = s.buildKey(key, func(path string) bool {
+				i := slices.Index(releases, path)
+				if i >= 0 {
+					markFile(i)
+				}
+				return i >= 0
+			})
+			return nil
+		}
+		if !desk.isOpen() {
+			return nil
+		}
+		if name, folder := enteredBuild(); key != keyBuildCancel {
+			desk.editName(name)
+			desk.editFolder(folder)
+		}
+		switch {
+		case key == keyBuildGo:
+			if title := desk.form.title; desk.build(choice()) {
+				word.post(time.Now(), "Building the final file of "+title+". You can go on with the next title meanwhile.")
+				watch.look()
+				listReleases()
+			}
+		case key == keyBuildCancel:
+			closeChooser()
+			desk.close()
+		case key == keyBuildProposed:
+			desk.proposed()
+		case key == keyBuildBrowse:
+			browse(desk.form.id, desk.form.folder)
+		case key == keyBuildStaging:
+			browse(-desk.form.id, "")
+		case key >= keyLeaveOut:
+			desk.leaveOut(key)
+		}
+		show()
 		return nil
 	}
 	// releaseControl is what a key or click of the panel does.
@@ -4447,8 +4658,21 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			break
 		}
 		if s.lib != nil && key >= keyAskQuit && key <= keyStopQuit {
+			if key == keyAskQuit && desk.isOpen() {
+				_ = buildControl(keyBuildCancel)
+			}
 			s.askQuit(key, &asking)
 			key = 0
+		}
+		if isBuildKey(key) {
+			if e := buildControl(key); e != nil {
+				fmt.Printf("control warning: %v\n", e)
+				notices.post(time.Now(), controlNotice(e))
+			}
+			if key = 0; s.next != nil {
+				s.back = true
+				break
+			}
 		}
 		if key != 0 {
 			shown = false
@@ -4468,6 +4692,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			fmt.Printf("control warning: %v\n", e)
 			notices.post(time.Now(), controlNotice(e))
 		}
+		pollBuilds()
 		takeDrops(&onPicture)
 		select {
 		case a := <-arrivals:

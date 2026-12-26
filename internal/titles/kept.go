@@ -3,6 +3,7 @@
 package titles
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -47,6 +48,25 @@ type Subtitle struct {
 func (k Keep) clone() Keep {
 	k.Sounds, k.Subtitles, k.Commentary = slices.Clone(k.Sounds), slices.Clone(k.Subtitles), maps.Clone(k.Commentary)
 	return k
+}
+
+// Same reports whether the same is kept, in whatever order, and the kept sound tracks are
+// commentaries or not as before.
+func (k Keep) Same(o Keep) bool {
+	k, o = k.clone(), o.clone()
+	for _, x := range []Keep{k, o} {
+		slices.SortFunc(x.Sounds, func(a, b Sound) int { return cmp.Compare(a.Index, b.Index) })
+		slices.SortFunc(x.Subtitles, func(a, b Subtitle) int {
+			return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Index, b.Index))
+		})
+	}
+	for _, s := range k.Sounds {
+		is, said := k.Commentary[s.Index]
+		if was, before := o.Commentary[s.Index]; is != was || said != before {
+			return false
+		}
+	}
+	return k.Picture == o.Picture && slices.Equal(k.Sounds, o.Sounds) && slices.Equal(k.Subtitles, o.Subtitles)
 }
 
 // empty is that there is nothing to save.
@@ -168,6 +188,37 @@ func (l *Library) SetKept(files map[string]Keep) {
 	if err := l.readMarksLocked(); err != nil {
 		l.o.Warn(l.marksPath() + ": " + err.Error())
 	}
+	l.setKeptLocked(files)
+}
+
+// LetGo lets the files go that still have the same kept of them as was. What was changed since
+// stays, and changed reports that.
+func (l *Library) LetGo(was map[string]Keep) (changed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.readMarksLocked(); err != nil {
+		l.o.Warn(l.marksPath() + ": " + err.Error())
+	}
+	free := map[string]Keep{}
+	for _, f := range l.folders {
+		for p, k := range was {
+			file, ok := f.files[p]
+			if !ok {
+				continue
+			}
+			now := l.keepLocked(shown(file))
+			if now.Same(k) {
+				free[p] = Keep{Commentary: now.Commentary}
+			} else if now.Reason() != "" {
+				changed = true
+			}
+		}
+	}
+	l.setKeptLocked(free)
+	return changed
+}
+
+func (l *Library) setKeptLocked(files map[string]Keep) {
 	named := map[string]bool{}
 	var listed []cleanup.File
 	for p := range files {

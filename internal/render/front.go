@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/chooser"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
@@ -37,6 +38,14 @@ type session struct {
 	list bool // There is a list to go back to,
 	lib  *titles.Library
 	back bool // and the last title ended with that.
+
+	queue       *building.Queue // The final files; nil if none can be built.
+	watch       *buildWatch
+	builds      buildList
+	buildsShown buildList
+	built       int // How many of the builds that have ended were told.
+	originals   chan markedOriginal
+	next        []string // Files to open instead of going back to the list.
 
 	moved   int  // How many of the moves that have ended were told.
 	guarded bool // Quitting asks first.
@@ -269,7 +278,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		})
 	}
-	defer func() { b.cleaning, b.deletion, b.asking = false, deletion{}, false }()
+	defer func() { b.cleaning, b.deletion, b.asking, b.building = false, deletion{}, false, false }()
 	var help peek
 	bar := barState{browse: true}
 	fresh := true
@@ -281,7 +290,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		}
 		key, _ := decodeInput(event)
-		modal := b.asking || b.deletion.id != 0
+		modal := b.asking || b.building || b.deletion.id != 0
 		if modal && (key == keySearched || key == keyOpenFiles || key == keyBrowseFolder || key == keyFormAdd) {
 			key = 0 // It came before the dialog.
 		}
@@ -331,6 +340,12 @@ func (s *session) browse(o *Options, b *browser) error {
 		case keyAskQuit, keyCancelMove, keyGoOn, keyStopQuit:
 			s.askQuit(key, &b.asking)
 		}
+		if isBuildKey(key) && (!modal || b.building) {
+			if play := s.buildKey(key, nil); play != nil {
+				s.next = play
+			}
+			key = -1
+		}
 		if o.Duration > 0 && time.Since(s.startup).Seconds() > o.Duration {
 			return nil
 		}
@@ -350,7 +365,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			b.deleted(d)
 		case d := <-drops:
 			key = -1
-			if b.asking || b.deletion.id != 0 {
+			if b.asking || b.building || b.deletion.id != 0 {
 				break // The dialog comes first.
 			}
 			if onlyFolders(d.paths) {
@@ -386,19 +401,29 @@ func (s *session) browse(o *Options, b *browser) error {
 			s.arrived(a)
 		default:
 		}
+		if s.next != nil {
+			s.releases, s.next = s.next, nil
+		}
 		if title != nil {
 			s.releases = versionPaths(title)
 			b.say(time.Now(), "Opening "+title.Name+"...")
 		}
 		now := b.lib.Moving()
-		running := now.File.Path != ""
+		builds := s.building()
+		running := now.File.Path != "" || builds
 		s.guard(running)
-		b.asking = b.asking && running
+		if asking := b.asking && running; asking != b.asking || builds != b.builds || s.builds.open != b.building {
+			b.asking, b.builds, b.building, key = asking, builds, s.builds.open, -1
+		}
+		s.pollBuilds("")
 		if text := movingText(now); text != b.moving {
 			b.moving, key = text, -1
 		}
 		for _, m := range s.ended(now) {
 			b.message, b.until = moveEnded(m), time.Now().Add(3*noticeDuration)
+		}
+		for _, e := range s.endedBuilds() {
+			b.message, b.until = buildEnded(e), time.Now().Add(3*noticeDuration)
 		}
 		changed := b.refresh()
 		changed = b.words(time.Now()) || changed || key != 0 || fresh

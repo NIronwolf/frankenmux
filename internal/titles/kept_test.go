@@ -177,3 +177,20 @@ func TestKept(t *testing.T) {
 	}
 	refused(c, "It cannot be read which versions are kept")
 }
+
+func TestSame(t *testing.T) {
+	k := Keep{Sounds: []Sound{{Index: 1, Default: true}, {Index: 0}}, Subtitles: []Subtitle{{File: "x"}, {Index: 2}}, Commentary: map[int]bool{0: false}}
+	o := Keep{Sounds: []Sound{{Index: 0}, {Index: 1, Default: true}}, Subtitles: []Subtitle{{Index: 2}, {File: "x"}}, Commentary: map[int]bool{0: false, 5: true}}
+	if !k.Same(o) || !o.Same(k) || !(Keep{}).Same(Keep{Sounds: []Sound{}}) {
+		t.Error("the order or a track that is not kept counts")
+	}
+	for i, change := range []func(*Keep){
+		func(k *Keep) { k.Picture = true }, func(k *Keep) { k.Sounds[0].Nudge = 1 }, func(k *Keep) { k.Subtitles = nil },
+		func(k *Keep) { k.Commentary[0] = true }, func(k *Keep) { k.Commentary[1] = true },
+	} {
+		c := o.clone()
+		if change(&c); k.Same(c) || c.Same(k) {
+			t.Errorf("change %d was not seen", i)
+		}
+	}
+}

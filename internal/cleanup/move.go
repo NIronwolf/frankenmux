@@ -210,7 +210,7 @@ func (c *Cleaner) arrive(f File, self fs.FileInfo, dir, name string) (File, erro
 // made for that.
 func target(t Title, path string) (dir string, made bool, err error) {
 	if t.Main == "" {
-		return "", false, errors.New("Choose a main library folder first")
+		return "", false, errNoMain
 	}
 	p, err := newPlaces(t)
 	if err != nil {
@@ -219,6 +219,30 @@ func target(t Title, path string) (dir string, made bool, err error) {
 	if p.inMain(path) {
 		return "", false, ErrInMain
 	}
+	return p.folder(t, path, true)
+}
+
+var errNoMain = errors.New("Choose a main library folder first")
+
+// Folder is where the final file of a title goes in the main library: the folder that the title
+// has there, else the one that Move would make for the version at path. It is only made if
+// create is set, and made reports that.
+func Folder(t Title, path string, create bool) (dir string, made bool, err error) {
+	if t.Main == "" {
+		return "", false, errNoMain
+	}
+	p, err := newPlaces(t)
+	if err != nil {
+		return "", false, err
+	}
+	if p.inMain(path) {
+		return filepath.Dir(path), false, nil
+	}
+	return p.folder(t, path, create)
+}
+
+// folder is the title's in the main library, for a version that is not there.
+func (p places) folder(t Title, path string, create bool) (dir string, made bool, err error) {
 	entries, err := os.ReadDir(t.Main)
 	if err != nil {
 		return "", false, fmt.Errorf("The main library folder cannot be read: %w", bare(err))
@@ -258,6 +282,9 @@ func target(t Title, path string) (dir string, made bool, err error) {
 		return "", false, errors.New("There is no name for its folder in the main library")
 	}
 	dir = filepath.Join(t.Main, name)
+	if !create {
+		return dir, false, nil
+	}
 	err = os.Mkdir(dir, 0o777)
 	made = err == nil
 	if errors.Is(err, fs.ErrExist) {

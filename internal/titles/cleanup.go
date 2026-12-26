@@ -38,8 +38,8 @@ type Deleted struct {
 // Mark marks a version for deletion, as it was shown. It returns the file as it is now,
 // which Unmark takes.
 func (l *Library) Mark(f File) (File, error) {
-	if l.movingFile(f.Path) {
-		return File{}, errMoving
+	if err := l.busy(f.Path); err != nil {
+		return File{}, err
 	}
 	t, _, err := l.title(f.Path)
 	if err != nil {
@@ -61,7 +61,10 @@ func (l *Library) Unmark(f File) (File, error) {
 	return l.replace(f, now), nil
 }
 
-var errMoving = errors.New("It is being moved to the main library")
+var (
+	errMoving   = errors.New("It is being moved to the main library")
+	errBuilding = errors.New("It is needed for a final file that is being built")
+)
 
 // move puts a version into the main library; see cleanup.Cleaner.Move. If Moved.File has a
 // path it is there, also with an error.
@@ -216,6 +219,7 @@ type Place struct {
 	Folder bool // It is in one of the person's folders.
 	Main   bool // It is in the main library.
 	Moving bool // To there, or waiting for it.
+	Held   bool // A final file is being built from it.
 }
 
 // Places looks files up in the list, and says whether there is a main library.
@@ -238,7 +242,7 @@ func (l *Library) Places(paths []string) (out []Place, main bool) {
 		}
 	}
 	for i, p := range paths {
-		out[i].Moving = l.moves.has(p)
+		out[i].Moving, out[i].Held = l.moves.has(p), l.held[p] > 0
 	}
 	return out, main
 }

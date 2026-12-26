@@ -432,7 +432,7 @@ func buildKeys() []*Key {
 			func(s *Settings) *string { return &s.Comparison.VSync }),
 
 		pathKey("storage", "staging_dir",
-			"Where combined files are staged. Default: empty, the OS per-user data directory (see 'settings show'). Must be an absolute path outside every media root and the cache. Nothing reads it before staging (M5).",
+			"Where the final files are built before they go to their folder. Default: empty, the OS per-user data directory (see 'settings show'). Must be an absolute path outside every media root and the cache. The form for the final file asks for another one if it cannot be used.",
 			func(s *Settings) *string { return &s.Storage.StagingDir }),
 		pathKey("storage", "cache_dir",
 			"Where the probe cache lives. Default: empty, the OS per-user cache directory. Must be an absolute path outside every media root. Not read yet: commands still take --cache-dir or FRANKENMUX_CACHE_DIR.",

@@ -119,6 +119,7 @@ func forgetTitle() {
 	o := &ov
 	o.bar, o.panel = barState{}, panelState{}
 	o.pos = position{aim: -1}
+	buildShown.form = buildForm{}
 	o.show, o.shownTrack = 0, 0
 	o.drop()
 	barSeek.Store(nil)
@@ -160,6 +161,13 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 		here := imgui.CursorPos()
 		imgui.SetCursorPos(imgui.NewVec2(10*k, h-8*k-2*line-gap))
 		o.movingLine(l.moving, w-20*k)
+		imgui.SetCursorPos(here)
+	}
+	if buildShown.list.sign.text != "" {
+		here := imgui.CursorPos()
+		imgui.SetCursorPos(imgui.NewVec2(10*k, h-8*k-line-foot))
+		foot += line + gap
+		o.signLine(w - 20*k)
 		imgui.SetCursorPos(here)
 	}
 	switch {
@@ -214,9 +222,10 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 
 	o.form(w, h, k)
 	o.deleteDialog(l.deletion, w, h, k)
-	o.quitDialog(l.asking, l.moving, w, h, k)
+	o.buildsDialog(w, h, k)
+	o.quitDialog(l.asking, l.moving, l.builds, w, h, k)
 	l.dropped = l.dropDown
-	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking
+	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking || buildShown.list.open
 	if l.covered { // A press anywhere is for it, or closes it.
 		l.typing = true
 		o.items = append(o.items, barRect{0, 0, float64(w), float64(h)})

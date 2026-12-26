@@ -89,7 +89,7 @@ type overlay struct {
 
 	typing   atomic.Bool // A text, a form or an open drop-down has the keys.
 	browsing atomic.Bool // The list of titles is shown, or a dialog: keys go there.
-	asked    bool        // The question before quitting was drawn in the last frame.
+	asked    bool        // A dialog over the comparison was drawn in the last frame.
 
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
 	taken   atomic.Pointer[[]barRect] // What takes a press in them; the rest is open, and moves the window.
@@ -284,7 +284,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.over {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.asking && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.dialogOpen() && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -313,8 +313,8 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32)
 	}
 	flags := imgui.ConfigFlagsNoKeyboard
-	if o.bar.browse || o.bar.asking {
-		if flags = 0; titlesShown.covered || o.bar.asking { // Tab and the arrows go through a form and an open drop-down.
+	if o.bar.browse || o.dialogOpen() {
+		if flags = 0; titlesShown.covered || o.dialogOpen() { // Tab and the arrows go through a form and an open drop-down.
 			flags = imgui.ConfigFlagsNavEnableKeyboard
 		}
 	} else {
@@ -371,7 +371,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.bar.browse {
 		o.ask(float32(w)/unit, float32(h)/unit, scale/unit)
 	}
-	o.keys(o.bar.browse && titlesShown.typing || o.bar.asking)
+	o.keys(o.bar.browse && titlesShown.typing || o.dialogOpen())
 	if o.typing.Load() && len(platform.keyOwners) > 0 {
 		o.settle = max(o.settle, 2) // A key that is held repeats.
 	}
@@ -389,12 +389,13 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	C.overlay_want(C.int(min(1, o.settle)))
 }
 
-// ask is the question before quitting, over the comparison in a window of w x h.
+// ask is the question before quitting, the form for the final file and the list of builds, over
+// the comparison in a window of w x h.
 func (o *overlay) ask(w, h, k float32) {
-	if !o.bar.asking && !o.asked {
+	if !o.dialogOpen() && !o.asked {
 		return
 	}
-	o.asked = o.bar.asking
+	o.asked = o.dialogOpen()
 	if k <= 0 {
 		k = 1
 	}
@@ -404,9 +405,11 @@ func (o *overlay) ask(w, h, k float32) {
 	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(1, 1), imgui.CondAlways)
 	imgui.BeginV("ask", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoBackground|imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoSavedSettings)
-	o.quitDialog(o.bar.asking, o.bar.moving, w, h, k)
+	o.buildDialog(w, h, k)
+	o.buildsDialog(w, h, k)
+	o.quitDialog(o.bar.asking, o.bar.moving, o.bar.builds, w, h, k)
 	imgui.End()
-	if o.bar.asking { // A press anywhere is for it.
+	if o.asked { // A press anywhere is for it.
 		all := barRect{0, 0, float64(w), float64(h)}
 		o.placed, o.items = append(o.placed, all), append(o.items, all)
 	}
@@ -414,7 +417,7 @@ func (o *overlay) ask(w, h, k float32) {
 
 // keys says whether the layer has the keyboard from now on.
 func (o *overlay) keys(typing bool) {
-	o.browsing.Store(o.bar.browse || o.bar.asking)
+	o.browsing.Store(o.bar.browse || o.dialogOpen())
 	o.typing.Store(typing)
 	C.set_typing(glfwBool(typing))
 }
@@ -537,6 +540,16 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		high := imgui.FrameHeight() + 2*pad.Y
 		h -= high
 		o.movingBox(left, h, w, high)
+	}
+	if buildShown.list.sign.text != "" {
+		high := imgui.FrameHeight() + pad.Y
+		h -= high
+		o.lowBox("sign", left, h, w, high+pad.Y, o.signLine)
+	}
+	if o.panel.build.shown {
+		high := imgui.FrameHeight() + 2*pad.Y
+		h -= high
+		o.lowBox("build", left, h, w, high, o.buildButton)
 	}
 	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
@@ -821,6 +834,7 @@ func injectWheel(lines float64) {
 //export frankenmuxOverlayShutdown
 func frankenmuxOverlayShutdown() {
 	platform.ready.Store(false)
+	buildShown.form, buildShown.list = buildForm{}, buildList{}
 	if !ov.glReady {
 		return
 	}

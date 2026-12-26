@@ -128,13 +128,15 @@ func (s *session) askQuit(key int, asking *bool) {
 	case keyCancelMove:
 		s.lib.StopMove(false)
 	case keyAskQuit:
-		if *asking = s.lib.Moving().File.Path != ""; !*asking {
+		if *asking = s.workGoes(); !*asking {
 			s.quit()
+			return
 		}
+		s.buildKey(keyBuildsClose, nil)
 	case keyGoOn:
 		*asking = false
 	case keyStopQuit:
-		s.lib.StopMove(true)
+		s.lib.StopMove(true) // The builds are ended with the window.
 		s.quit()
 	}
 }

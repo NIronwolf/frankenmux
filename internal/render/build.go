@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package render
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/merge"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+)
+
+// The form that builds the final file from what was kept (issue 150), and the list of the
+// builds of this session. internal/merge plans and builds, and internal/building has it done
+// in the background. This file has the words and decisions, build_window.go what the window
+// does with them, and imgui_build.go the drawing.
+
+// What the mouse asks for. To those of the second group the number of what was
+// clicked is added. It is never used for something else, as a place in a list would be.
+const (
+	keyBuild         = 1430 // Open the form. Its buttons:
+	keyBuildGo       = 1431
+	keyBuildCancel   = 1432
+	keyBuildName     = 1433 // buildName has changed,
+	keyBuildProposed = 1434
+	keyBuildFolder   = 1435 // and buildFolder.
+	keyBuildBrowse   = 1436
+	keyBuildStaging  = 1437 // Browse for the staging folder.
+
+	keyBuilds      = 1440 // Open the list of builds,
+	keyBuildsClose = 1441
+
+	keyLeaveOut     = 12000 // buildPart.key
+	keyStopBuild    = 13000 // Build.ID
+	keyPlayBuild    = 14000 // Build.ID
+	keyMarkOriginal = 15000 // original.id
+	buildKeyEnd     = 60000
+)
+
+// isBuildKey reports whether a click is about the form or the list of builds.
+func isBuildKey(key int) bool {
+	return key >= keyBuild && key <= keyBuildsClose || key >= keyLeaveOut && key < buildKeyEnd
+}
+
+// partID names a kept track. The picture has the zero one with noTrack.
+type partID struct {
+	subtitles bool
+	trackID
+}
+
+// buildPart is a part of the final file as the form lists it.
+type buildPart struct {
+	id     partID
+	key    int    // Of its button: keyLeaveOut and what the desk has numbered it.
+	kind   string // Such as Sound.
+	name   string // Language and title, or what the picture is like.
+	number int    // Of the version.
+	format string
+	group  string
+	first  bool // The default track of its kind.
+	nudge  string
+	note   string // It waits for the sync.
+	no     string // Why it cannot be used.
+	out    bool   // Left out of this file.
+}
+
+// buildChoice is what is kept now, and what it needs.
+type buildChoice struct {
+	job   merge.Job
+	parts []buildPart
+	need  int                    // The version that is to be lined up next, -1 for none.
+	wait  string                 // What has to end first.
+	kept  map[string]titles.Keep // Every version that something is kept of, and what.
+}
+
+// chosenParts reads that from the choices. line is how a version lies to the picked one, and
+// how far the search for it is, or -1.
+func chosenParts(releases []string, rows []panelRow, picked int, board, subs *soundBoard, out map[partID]bool, line func(release int) (lineup, int)) buildChoice {
+	c := buildChoice{need: -1, kept: map[string]titles.Keep{}}
+	facts, _, _ := strings.Cut(rows[picked].facts, "\n")
+	c.job.Picture = releases[picked]
+	c.parts = []buildPart{{id: partID{trackID: noTrack}, kind: "Picture", name: facts, number: rows[picked].number}}
+	used := []int{picked}
+	wait := map[string]bool{}
+	add := func(b *soundBoard, id trackID, kind string, first bool) (t merge.Track, ok bool) {
+		p := buildPart{id: partID{b.subtitles, id}, kind: kind, number: rows[id.release].number, first: first, nudge: nudgeText(b.nudge[id])}
+		p.name = "Track " + fmt.Sprint(id.n+1)
+		t = merge.Track{File: releases[id.release], Index: id.n, Nudge: b.nudge[id], Default: first}
+		if b.subtitles {
+			s := b.saved(id)
+			t.Separate, t.Index = s.File, s.Index
+		}
+		if i := b.at(id); i >= 0 {
+			p.name = b.tracks[i].name
+		}
+		if !slices.Contains(used, id.release) {
+			used = append(used, id.release)
+		}
+		ok = true
+		if p.out = out[p.id]; p.out {
+			ok = false
+		} else if id.release != picked {
+			l, percent := line(id.release)
+			switch {
+			case l.known:
+				t.Sync = l.m
+			case l.failed != "":
+				p.no, ok = l.failed, false
+			default:
+				ok = false
+				p.note = "Being lined up with the picture"
+				if percent >= 0 {
+					p.note += fmt.Sprintf(": %d%%", percent)
+				}
+				wait[fmt.Sprintf("Version %d is being lined up with the picture.", p.number)] = true
+				if c.need < 0 {
+					c.need = id.release
+				}
+			}
+		}
+		c.parts = append(c.parts, p)
+		return t, ok
+	}
+	order := func(b *soundBoard, commentary bool, first trackID) []trackID {
+		ids := slices.DeleteFunc(slices.Clone(b.kept), func(id trackID) bool {
+			i := b.at(id)
+			return (i >= 0 && b.isCommentary(b.tracks[i])) != commentary
+		})
+		slices.SortStableFunc(ids, func(x, y trackID) int {
+			if (x == first) != (y == first) {
+				if x == first {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(b.at(x), b.at(y))
+		})
+		return ids
+	}
+	// The default comes first. If it is left out, the next sound track is it.
+	first := board.defaultTrack()
+	sounds := order(board, false, first)
+	if out[partID{false, first}] {
+		first = noTrack
+		if i := slices.IndexFunc(sounds, func(id trackID) bool { return !out[partID{false, id}] }); i >= 0 {
+			first = sounds[i]
+		}
+	}
+	for _, id := range sounds {
+		if t, ok := add(board, id, "Sound", id == first); ok {
+			c.job.Sound = append(c.job.Sound, t)
+		}
+	}
+	for _, id := range order(board, true, noTrack) {
+		if t, ok := add(board, id, "Commentary", false); ok {
+			c.job.Commentary = append(c.job.Commentary, t)
+		}
+	}
+	first = subs.defaultTrack()
+	for _, id := range order(subs, false, first) {
+		if t, ok := add(subs, id, "Subtitles", id == first); ok {
+			c.job.Subtitles = append(c.job.Subtitles, t)
+		}
+	}
+	for _, i := range used {
+		c.kept[releases[i]] = keepOf(i, picked, board, subs)
+		switch r := rows[i]; {
+		case r.facts == "":
+			c.wait = "The files are still being read."
+		case r.marked:
+			c.wait = fmt.Sprintf("Version %d is marked for deletion.", r.number)
+		case r.care.off != "" && r.care.off != addFolderFirst && r.care.shown:
+			c.wait = fmt.Sprintf("Version %d: %s.", r.number, r.care.off)
+		}
+	}
+	if c.wait == "" {
+		for s := range wait {
+			c.wait = max(c.wait, s) // One of them is enough, and always the same.
+		}
+	}
+	return c
+}
+
+// buildOffer is the button in the panel.
+type buildOffer struct {
+	shown bool
+	off   string // Why it does nothing, "" if it does.
+}
+
+// buildForm is what the form shows.
+type buildForm struct {
+	id       int // 0 while there is none. Each time it opens it is another.
+	title    string
+	parts    []buildPart
+	warnings []string
+
+	name   string
+	named  int    // The field takes over name whenever this has changed.
+	nameNo string // What is wrong with it.
+
+	folder     string
+	foldered   int // As named.
+	folderNo   string
+	folderNote string // Why it is not the title's in the main library.
+	stagingNo  string // The staging folder cannot be used: the form asks for one.
+
+	size     string
+	space    []string // What is short of room.
+	free     string
+	state    string // What it waits for.
+	problem  string // Why there is no plan.
+	ready    bool   // It can be built.
+	choosing bool   // The system's chooser is open.
+}
+
+// buildDesk is the open form with what it finds out in the background. It belongs to the
+// playback loop of a title.
+type buildDesk struct {
+	ctx   context.Context
+	jobs  *sync.WaitGroup
+	lib   *titles.Library
+	queue *building.Queue
+	store *settings.Store
+
+	form  buildForm
+	forms int
+	out   map[partID]bool
+	keys  []partID // The place of each is its number.
+
+	job      merge.Job // That the plan is or will be for.
+	planned  bool      // One was asked for.
+	plan     *merge.Plan
+	planErr  error
+	plans    chan planAnswer
+	endPlan  func()
+	planning bool
+
+	nameEdited, folderEdited bool
+	staging                  string // The one that the person has just chosen, to be saved.
+	serial                   int    // Raised to have everything looked at again.
+	asked, answered          placeAsk
+	places                   placeAnswer
+	looking                  bool
+	looks                    chan placeAnswer
+}
+
+type planAnswer struct {
+	form int
+	job  merge.Job
+	plan *merge.Plan
+	err  error
+}
+
+func newBuildDesk(ctx context.Context, jobs *sync.WaitGroup, lib *titles.Library, queue *building.Queue, store *settings.Store) *buildDesk {
+	return &buildDesk{ctx: ctx, jobs: jobs, lib: lib, queue: queue, store: store, endPlan: func() {}}
+}
+
+func (d *buildDesk) open(title string) {
+	d.close()
+	d.forms++
+	*d = buildDesk{ctx: d.ctx, jobs: d.jobs, lib: d.lib, queue: d.queue, store: d.store, forms: d.forms, keys: d.keys, endPlan: func() {},
+		form: buildForm{id: d.forms, title: title}, out: map[partID]bool{},
+		plans: make(chan planAnswer, 1), looks: make(chan placeAnswer, 1), serial: 1}
+}
+
+// close takes the form away. The choices stay as they are.
+func (d *buildDesk) close() {
+	d.endPlan()
+	d.form = buildForm{}
+}
+
+func (d *buildDesk) isOpen() bool { return d.form.id != 0 }
+
+// placeAsk is what the form wants to know about the folders, and placeAnswer what they are
+// like. The disk can take its time, so that is asked in the background.
+type placeAsk struct {
+	picture string
+	folder  string // "" for the one to propose.
+	name    string
+	staging string // To be saved in the settings first; "" for the one there.
+	serial  int
+}
+
+type placeAnswer struct {
+	placeAsk
+	saved                 bool
+	staging               string
+	stagingNo             string
+	stagingFree           int64
+	folder                string
+	folderNo, folderNote  string
+	folderFree            int64
+	taken                 bool
+	knowStaging, knowFree bool
+}
+
+// lookAt runs in the background while the desk goes on, so it has nothing of it.
+func lookAt(ctx context.Context, lib *titles.Library, store *settings.Store, a placeAsk) placeAnswer {
+	out := placeAnswer{placeAsk: a, folder: a.folder}
+	if a.staging != "" {
+		_, err := store.Modify(ctx, func(s *settings.Settings) error { return s.SetValue("storage.staging_dir", a.staging) })
+		if err != nil {
+			out.stagingNo = "This folder cannot be used: " + sentence(err)
+		}
+		out.saved = err == nil
+	}
+	if out.stagingNo == "" {
+		dir, err := merge.StagingDir(store.Load().Settings)
+		if err == nil {
+			err = canWrite(dir)
+		}
+		if err != nil {
+			out.stagingNo = "The staging folder, where the file is built, cannot be used: " + sentence(err)
+		} else {
+			out.staging = dir
+			out.stagingFree, err = merge.FreeSpace(dir)
+			out.knowStaging = err == nil
+		}
+	}
+	there := false
+	if a.folder == "" {
+		dir, _, err := lib.Folder(a.picture, false)
+		if err != nil {
+			dir = filepath.Dir(a.picture)
+			out.folderNote = sentence(err) + " So this is the folder of the version with the picture."
+		}
+		out.folder = dir
+		s, err := os.Stat(dir)
+		there = err == nil && s.IsDir()
+	} else if s, err := os.Stat(a.folder); !filepath.IsAbs(a.folder) || errors.Is(err, fs.ErrNotExist) {
+		out.folderNo = "There is no folder with this path."
+	} else if err != nil {
+		out.folderNo = "This folder cannot be used: " + sentence(err)
+	} else if !s.IsDir() {
+		out.folderNo = "This is not a folder."
+	} else {
+		there = true
+	}
+	on := out.folder
+	if !there { // The proposed one is made when the file goes there.
+		on = filepath.Dir(on)
+	}
+	if out.folderNo == "" {
+		free, err := merge.FreeSpace(on)
+		out.folderFree, out.knowFree = free, err == nil
+		if a.name != "" && merge.CheckName(a.name) == nil {
+			_, err := os.Lstat(filepath.Join(out.folder, a.name))
+			out.taken = err == nil
+		}
+	}
+	return out
+}
+
+// canWrite tries it, with a file of the kind that is swept away should it stay.
+func canWrite(dir string) error {
+	s, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s is not there. Its disk may not be connected", dir)
+	}
+	if err != nil {
+		return err
+	}
+	if !s.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	f, err := os.CreateTemp(dir, fmt.Sprintf(".frankenmux-%d-*.part", os.Getpid()))
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
+
+// update takes in what is kept now, and what was found out since. It reports whether the
+// form shows something else than before.
+func (d *buildDesk) update(c buildChoice) bool {
+	if !d.isOpen() {
+		return false
+	}
+	before := d.form
+	select {
+	case a := <-d.plans:
+		d.planning = false
+		if reflect.DeepEqual(a.job, d.job) {
+			d.plan, d.planErr = a.plan, a.err
+			if a.plan != nil && !d.nameEdited && d.form.name != a.plan.Name {
+				d.form.name = a.plan.Name
+				d.form.named++
+			}
+		} else {
+			d.planned = false
+		}
+	default:
+	}
+	select {
+	case a := <-d.looks:
+		d.looking, d.answered, d.places = false, a.placeAsk, a
+		if a.saved {
+			d.staging = ""
+			d.answered.staging = ""
+		}
+		if !d.folderEdited && d.form.folder != a.folder {
+			d.form.folder = a.folder
+			d.form.foldered++
+		}
+	default:
+	}
+	if !reflect.DeepEqual(c.job, d.job) || !d.planned {
+		if d.job = c.job; d.planning {
+			d.endPlan() // The next one begins when it has ended.
+		}
+		d.plan, d.planErr, d.planned = nil, nil, false
+		if c.wait == "" && !d.planning {
+			d.planned, d.planning = true, true
+			ctx, cancel := context.WithCancel(d.ctx)
+			d.endPlan = cancel
+			job, id, out := c.job, d.form.id, d.plans
+			d.jobs.Go(func() {
+				defer cancel()
+				p, err := merge.Make(ctx, job)
+				out <- planAnswer{id, job, p, err}
+			})
+		}
+	}
+	ask := placeAsk{picture: c.job.Picture, name: strings.TrimSpace(d.form.name), staging: d.staging, serial: d.serial}
+	if d.folderEdited {
+		ask.folder = d.form.folder
+		if ask.folder == "" {
+			ask.folder = "?" // Not the proposed one.
+		}
+	}
+	if d.asked = ask; ask != d.answered && !d.looking {
+		d.looking = true
+		ctx, lib, store, out := d.ctx, d.lib, d.store, d.looks
+		d.jobs.Go(func() { out <- lookAt(ctx, lib, store, ask) })
+	}
+	d.show(c)
+	return !reflect.DeepEqual(before, d.form)
+}
+
+// show sets what the form says.
+func (d *buildDesk) show(c buildChoice) {
+	f, was := &d.form, d.form.parts
+	f.parts, f.warnings, f.problem, f.state = c.parts, nil, "", c.wait
+	f.size, f.free, f.space = "", "", nil
+	for i := range f.parts {
+		n := slices.Index(d.keys, f.parts[i].id)
+		if n < 0 {
+			n = len(d.keys)
+			d.keys = append(d.keys, f.parts[i].id)
+		}
+		f.parts[i].key = keyLeaveOut + n
+		// So that nothing flickers while it is planned anew.
+		for _, p := range was {
+			if p.id == f.parts[i].id {
+				f.parts[i].format, f.parts[i].group = p.format, p.group
+			}
+		}
+	}
+	blocked := slices.ContainsFunc(c.parts, func(p buildPart) bool { return p.no != "" })
+	switch {
+	case c.wait != "":
+	case d.planErr != nil:
+		f.problem = sentence(d.planErr)
+	case d.plan == nil:
+		f.state = "Reading the files..."
+	default:
+		f.warnings = d.plan.Warnings
+		at := 0 // The tracks of the plan are those parts that are in the job, in the same order.
+		for i := range f.parts {
+			p := &f.parts[i]
+			if p.out || p.no != "" || p.note != "" || at >= len(d.plan.Tracks) {
+				continue
+			}
+			t := d.plan.Tracks[at]
+			p.format, p.group, p.no = t.Format, t.Group, t.Refused
+			blocked = blocked || p.no != ""
+			at++
+		}
+		f.size = "About " + spaceText(d.plan.Size)
+	}
+	name := strings.TrimSpace(f.name)
+	f.nameNo = ""
+	if d.plan != nil || d.nameEdited {
+		if err := merge.CheckName(name); err != nil {
+			f.nameNo = sentence(err)
+		}
+	}
+	a := d.places
+	known := d.answered == d.asked
+	f.folderNo, f.folderNote, f.stagingNo = a.folderNo, a.folderNote, a.stagingNo
+	if a.taken && a.name == name && f.nameNo == "" {
+		f.nameNo = "There is already a file with this name in the folder."
+	}
+	if a.knowStaging && a.knowFree {
+		f.free = fmt.Sprintf("Free: %s where it is built, %s where it goes", spaceText(a.stagingFree), spaceText(a.folderFree))
+	}
+	if d.plan != nil {
+		if a.knowStaging && a.stagingFree < d.plan.Size {
+			f.space = append(f.space, "There may not be enough room in the staging folder, where the file is built.")
+		}
+		if a.knowFree && a.folderFree < d.plan.Size {
+			f.space = append(f.space, "There may not be enough room in the folder where it goes.")
+		}
+	}
+	if blocked && f.state == "" && f.problem == "" {
+		f.problem = "What is red cannot be used. Leave it out to go on."
+	}
+	f.ready = known && d.plan != nil && !blocked && f.state == "" && f.problem == "" && f.nameNo == "" && f.folderNo == "" && f.stagingNo == ""
+}
+
+func (d *buildDesk) editName(s string) {
+	if s != d.form.name {
+		d.form.name, d.nameEdited = s, true
+	}
+}
+
+// proposed has the proposed name again.
+func (d *buildDesk) proposed() {
+	if d.plan != nil {
+		d.nameEdited, d.form.name = false, d.plan.Name
+		d.form.named++
+	}
+}
+
+func (d *buildDesk) editFolder(s string) {
+	if s = strings.Trim(strings.TrimSpace(s), `"'`); s != d.form.folder {
+		d.form.folder, d.folderEdited = s, true
+	}
+}
+
+// giveFolder is what the person chose in the system's chooser.
+func (d *buildDesk) giveFolder(path string, staging bool) {
+	if staging {
+		d.staging = path
+		d.serial++
+		return
+	}
+	d.form.folder, d.folderEdited = path, true
+	d.form.foldered++
+}
+
+// leaveOut is a click on the button of a part, which it has the key of.
+func (d *buildDesk) leaveOut(key int) {
+	if n := key - keyLeaveOut; n >= 0 && n < len(d.keys) && d.keys[n].trackID != noTrack {
+		d.out[d.keys[n]] = !d.out[d.keys[n]]
+	}
+}
+
+// build has the file built. It reports whether the form is done with.
+func (d *buildDesk) build(c buildChoice) bool {
+	if !d.form.ready || !reflect.DeepEqual(c.job, d.job) || c.wait != "" {
+		return false
+	}
+	err := d.queue.Add(building.Job{Title: d.form.title, Plan: d.plan, Staging: d.places.staging, Folder: d.places.folder,
+		Proposed: !d.folderEdited, Name: strings.TrimSpace(d.form.name), Kept: c.kept})
+	if err != nil {
+		d.planErr = err // Until something changes.
+		return false
+	}
+	d.close()
+	return true
+}
+
+// original is a version that the final file of its title was not needed for before.
+type original struct {
+	titles.File
+	id     int // The same for this path as long as the program runs.
+	marked bool
+	main   bool
+}
+
+// buildRow is a build in the list.
+type buildRow struct {
+	building.Build
+	originals []original // Once it is done,
+	listed    bool       // if the new file is in one of the person's folders.
+}
+
+// buildList is the sign about the builds and the list that it opens.
+type buildList struct {
+	open bool
+	sign buildSign
+	rows []buildRow
+	note string // What became of the last click.
+}
+
+func baseName(path string) string { return filepath.Base(cleanup.Original(path)) }
+
+// buildSign is the line about the builds.
+type buildSign struct {
+	text    string // "" for no builds.
+	percent int    // -1 if nothing runs.
+	bad     bool
+}
+
+func stateText(b building.Build) string {
+	switch b.State {
+	case building.Waiting:
+		return "Waiting"
+	case building.Building:
+		return fmt.Sprintf("Building %d%%", b.Percent)
+	case building.Checking:
+		return fmt.Sprintf("Checking %d%%", b.Percent)
+	case building.Placing:
+		return fmt.Sprintf("Moving to its folder %d%%", b.Percent)
+	case building.Done:
+		return "Built"
+	case building.Failed:
+		return "Not built"
+	}
+	return "Cancelled"
+}
+
+func signOf(builds []building.Build) buildSign {
+	var now *building.Build
+	waiting := 0
+	for i := range builds {
+		if b := &builds[i]; b.State.Ended() {
+			continue
+		} else if now == nil {
+			now = b
+		} else {
+			waiting++
+		}
+	}
+	switch {
+	case len(builds) == 0:
+		return buildSign{percent: -1}
+	case now == nil:
+		last := builds[len(builds)-1]
+		return buildSign{text: stateText(last) + ": " + last.Title, percent: -1, bad: last.State == building.Failed}
+	}
+	word := stateText(*now)
+	if now.State == building.Placing { // The panel is narrow, and the title is to be seen.
+		word = fmt.Sprintf("Moving %d%%", now.Percent)
+	}
+	s := buildSign{text: word + ": " + now.Title, percent: now.Percent}
+	if waiting > 0 {
+		s.text += fmt.Sprintf(" (%d more waiting)", waiting)
+	}
+	return s
+}
+
+// buildEnded says what became of a build.
+func buildEnded(b building.Build) string {
+	switch b.State {
+	case building.Done:
+		return "Built and checked: " + b.Name + ". " + whatNow(b)
+	case building.Failed:
+		return "Not built: " + b.Title + ". " + strings.TrimSuffix(b.Why, ".") + ". What you chose is still there."
+	}
+	return "Cancelled: " + b.Title + ". What you chose is still there."
+}
+
+func whatNow(b building.Build) string {
+	if b.Changed {
+		return "What you changed about its versions meanwhile is still kept."
+	}
+	return "The originals can be marked now."
+}
+
+// originalsOf is the versions to mark now that a build is done.
+func originalsOf(lib *titles.Library, b building.Build, id func(path string) int) (out []original, listed bool) {
+	versions, marked, listed := lib.Beside(b.Path())
+	add := func(files []titles.File, isMarked bool) {
+		paths := make([]string, len(files))
+		for i, f := range files {
+			paths[i] = f.Path
+		}
+		places, _ := lib.Places(paths)
+		for i, f := range files {
+			out = append(out, original{f, id(f.Path), isMarked, places[i].Main})
+		}
+	}
+	add(versions, false)
+	add(marked, true)
+	return out, listed
+}
+
+// release forgets what was kept of version i, which the final file has now.
+func (b *soundBoard) release(i int) {
+	b.kept = slices.DeleteFunc(b.kept, func(id trackID) bool { return id.release == i })
+	if b.first.release == i {
+		b.first = noTrack
+	}
+}

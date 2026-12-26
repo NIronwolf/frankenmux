@@ -3,6 +3,8 @@
 `internal/merge` makes one MKV file of the kept parts: `Make` plans, `Plan.Build` writes into the
 staging folder and checks, `Built.Place` moves the file to its folder. ffmpeg copies the streams,
 nothing is encoded, and the originals are only read. Issue 150 has the requirements.
+`internal/building` does this in the background, one file after another, and lets go of the versions
+afterwards. The form is in `internal/render/build.go`; what it does is in [build.md](build.md).
 
 ## Sync
 
@@ -137,7 +139,9 @@ renames the file drops the groups from its name.
 
 ## Limits
 
-- If the program is killed while it builds, a `.frankenmux-*.part` file stays in the staging folder.
+- If the program is killed while it builds, a `.frankenmux-*.part` file stays in the staging folder until the program
+  is started again. It is not deleted while another window builds. Only windows of the same user on the same computer
+  know of each other, so two computers must not share a staging folder.
 - A PGS subtitle that is on the screen at a moment where the version has less than the picture stays for
   the length of that gap.
 - A VobSub picture knows its own duration, which a speed change does not touch.

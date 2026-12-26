@@ -39,3 +39,10 @@ func pointedMark() string { return "" }
 func drawnMarks() []titles.Marked { return nil }
 
 func enteredForm() titles.Folder { return titles.Folder{} }
+
+// Nor is there a form for the final file.
+func showBuildForm(buildForm) {}
+
+func showBuilds(buildList) {}
+
+func enteredBuild() (name, folder string) { return "", "" }

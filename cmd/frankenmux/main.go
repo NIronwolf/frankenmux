@@ -115,6 +115,7 @@ func run() error {
 			alignmentRequested = true
 		}
 	})
+	o.OffsetsGiven = offsetRequested
 	if alignmentRequested {
 		if err := alignment.Validate([2]timeline.Source{}); err != nil {
 			return err
@@ -298,6 +299,8 @@ func run() error {
 			if err := errors.Join(err, configErr, dataErr); err == nil {
 				o.Titles = titles.Open(titles.WithCache(c, titles.Options{Config: config, Data: data, Cache: dir, Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux: titles:", m) }}))
 				defer o.Titles.Close()
+				st := settings.NewStore(config)
+				o.Settings = &st
 			} else {
 				fmt.Fprintln(os.Stderr, "frankenmux: no list of titles:", err)
 			}

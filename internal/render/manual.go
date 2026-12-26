@@ -193,7 +193,8 @@ type barState struct {
 	titles bool // There is a list to go back to.
 
 	moving  string // movingText.
-	asking  bool   // The question before quitting is open.
+	asking  bool   // The question before quitting is open,
+	builds  bool   // and a final file is being built.
 	message string // A sentence over the picture.
 
 	areas [2]area // What the left and right file cover of the film; empty for no outline.

@@ -129,13 +129,7 @@ func (o *overlay) movingLine(s string, wide float32) {
 
 // movingBox is that below the panel: x, y, w, h.
 func (o *overlay) movingBox(x, y, w, h float32) {
-	imgui.SetNextWindowPosV(imgui.NewVec2(x, y), imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
-	imgui.BeginV("moving", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	defer imgui.End()
-	o.placed = append(o.placed, barRect{float64(x), float64(y), float64(x + w), float64(y + h)})
-	o.movingLine(o.bar.moving, imgui.ContentRegionAvail().X)
+	o.lowBox("moving", x, y, w, h, func(wide float32) { o.movingLine(o.bar.moving, wide) })
 }
 
 // say writes a sentence over the top of the picture, in as many lines as it needs. The
@@ -218,12 +212,22 @@ func (o *overlay) answers(fresh bool, buttons ...barButton) {
 	}
 }
 
-// quitDialog is the question before quitting while a file is being moved.
-func (o *overlay) quitDialog(open bool, moving string, w, h, k float32) {
-	o.dialog("A file is still being moved###quit", open, 520, w, h, k, func(fresh bool) {
+// quitDialog is the question before quitting while a file is being moved or built.
+func (o *overlay) quitDialog(open bool, moving string, building bool, w, h, k float32) {
+	title := "A file is still being moved###quit"
+	if building {
+		title = "A final file is still being built###quit"
+	}
+	o.dialog(title, open, 520, w, h, k, func(fresh bool) {
 		imgui.PushTextWrapPosV(0)
-		text(textBright, moving)
-		text(textDim, "If you stop it, the file stays where it was, and what was copied so far is removed.")
+		if building {
+			text(textBright, buildShown.list.sign.text)
+			text(textDim, "If you stop it, nothing is left of the new file, and what you chose is still there.")
+		}
+		if moving != "" {
+			text(textBright, moving)
+			text(textDim, "If you stop it, the file stays where it was, and what was copied so far is removed.")
+		}
 		imgui.PopTextWrapPos()
 		o.answers(fresh, barButton{label: "Stop and quit", key: keyStopQuit, name: "Stop and quit"}, barButton{label: "Keep going", key: keyGoOn, name: "Keep going"})
 	})

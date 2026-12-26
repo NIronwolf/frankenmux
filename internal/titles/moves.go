@@ -48,7 +48,7 @@ func (l *Library) Move(f File) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	m := &l.moves
-	if m.closed || f.Path == "" || m.has(f.Path) {
+	if m.closed || f.Path == "" || m.has(f.Path) || l.held[f.Path] > 0 {
 		return
 	}
 	m.waiting = append(m.waiting, f)
@@ -123,8 +123,15 @@ func (l *Library) StopMove(all bool) {
 	}
 }
 
-func (l *Library) movingFile(path string) bool {
+// busy is why a file cannot be renamed now, or nil.
+func (l *Library) busy(path string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.moves.has(path)
+	switch {
+	case l.moves.has(path):
+		return errMoving
+	case l.held[path] > 0:
+		return errBuilding
+	}
+	return nil
 }

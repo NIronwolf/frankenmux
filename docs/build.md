@@ -167,7 +167,7 @@ list needs the `imgui` tag.
   Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.
 
-A version that something is kept from cannot be marked or deleted until the final file is built: the picked one, and each with a kept sound or subtitle track, a separate subtitle file included.
+A version that something is kept from cannot be marked or deleted until the final file is built (see *Building the final file*): the picked one, and each with a kept sound or subtitle track, a separate subtitle file included.
 Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a track of it takes its mark away. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
 is saved in `titles.json` for files in your folders, and is there again when the title is opened. If such a file has changed or is gone, it no longer counts as kept.
 
@@ -177,6 +177,25 @@ This works for files in your folders. For others the buttons are off until their
 **Marked files...** in the list of titles shows all of them, with the title each was matched to, its path and what stays. The match goes by names and can be wrong, so look at it.
 **Delete for good...** asks once more and then deletes exactly the files that were listed. Each is checked again just before, and left alone if it has changed or if no other version is left.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
+
+**Building the final file.** **Build final file...** at the bottom of the panel, in all three tabs, is on as soon as a picture is picked. It opens a form with
+
+- the parts in the order they get in the file: the picture, the sound with the default track first, commentaries, subtitles. Each has its version, format and group.
+  What cannot be used has a red border and the reason, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
+- the name, which you can change. **Proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
+- the folder. The proposed one is the title's folder in the main library, as with **Move to main library**. Without a main library it is that of the version with the picture;
+- about how large the file gets, how much room there is, and what the program warns of.
+
+The file is first built in the staging folder (`storage.staging_dir` in the settings, see [settings](settings.md)). If that cannot be used the form asks for another one and saves it.
+A version that is not lined up with the picked one yet is lined up while the form is open, and **Build** stays off until then.
+
+**Build** works in the background, one file after another, also those of a second window. You can go on with other titles. A line under the panel and under the list of titles shows how far it is. Click it for all
+builds since the program was started, each with **Cancel** or what became of it. Until it has ended the versions it needs cannot be marked or moved. Quitting asks first. A build that fails or is cancelled
+leaves nothing behind, and what you kept is still kept.
+
+Each file is checked against the originals before it goes to its folder; see [merge](merge.md). Then nothing of the versions is kept any more, except of those where you changed what is kept since you pressed Build, and the list of builds
+has a **Mark** button for each of the other versions of the title, and **Play**, which opens the new file beside the version that its picture is from.
+Nothing is marked or deleted by itself. If the file went to a folder that is not in the list of titles, there are no such buttons.
 
 **Several versions.** Give two or more files of one title:
 

@@ -231,7 +231,7 @@ func (f autoFound) swapped() autoFound {
 // offset; the result needs none on either side.
 func (r syncRelation) swapped(offsetA float64) syncRelation {
 	if r.alignment == nil && r.offsetB == offsetA {
-		return syncRelation{}
+		return syncRelation{set: r.set}
 	}
 	p := pairRecord{pairSchema, r.timeMap(offsetA), r.rateOfB}.swapped()
 	if p.Schema == 0 {

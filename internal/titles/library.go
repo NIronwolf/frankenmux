@@ -136,6 +136,7 @@ type Library struct {
 	mu      sync.Mutex // Guards what follows.
 	folders []*folder
 	moves   moves
+	held    map[string]int // By how many builds.
 	marks   map[string]mark
 	unsaved bool
 }
@@ -145,7 +146,7 @@ func Open(o Options) *Library {
 	if o.Warn == nil {
 		o.Warn = func(string) {}
 	}
-	l := &Library{o: o, clean: cleanup.Cleaner{Dir: o.Data, Warn: o.Warn, Rename: o.Rename}, wake: make(chan struct{}, 1), marks: map[string]mark{}}
+	l := &Library{o: o, clean: cleanup.Cleaner{Dir: o.Data, Warn: o.Warn, Rename: o.Rename}, wake: make(chan struct{}, 1), held: map[string]int{}, marks: map[string]mark{}}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
 	var list []Folder
 	l.load(l.foldersPath(), &list)

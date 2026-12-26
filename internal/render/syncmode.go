@@ -175,9 +175,13 @@ type syncRelation struct {
 	alignment *timeline.FrameAlignment
 	override  [2]float64
 	offsetB   float64
+	set       bool       // offsetB is a sync that was asked for, and zero is one like any other.
 	fps       [2]float64 // Declared cadences; zero in timestamp mode.
 	rateOfB   bool       // B plays at speed one and A follows its rate, not the other way round.
 }
+
+// synced is whether it says how the two lie to each other, or is only what they start with.
+func (r syncRelation) synced() bool { return r.alignment != nil || r.set }
 
 // Keys for the sync controls, as GLFW key codes.
 const (

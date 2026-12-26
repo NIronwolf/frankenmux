@@ -130,6 +130,7 @@ type panelState struct {
 	pair   [2]int // Those in the picture panel, also while the sound panel shows one picture.
 	picked int    // -1 for none.
 	alone  bool   // There is one release, and nothing to compare it with yet.
+	build  buildOffer
 
 	// The panel of the sound or the subtitles is there instead of the list of releases.
 	sound, subtitles bool
