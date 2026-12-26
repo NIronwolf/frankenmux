@@ -49,8 +49,8 @@ func soundInfo(b soundBoard, rows []panelRow, silent bool) string {
 		state = " (not heard)"
 	}
 	s := fmt.Sprintf("Sound%s: %s", state, t.name)
-	if t.facts != "" {
-		s += ", " + t.facts
+	if facts := t.format.facts(); facts != "" {
+		s += ", " + facts
 	}
 	return fmt.Sprintf("%s, from version %d", s, rows[t.id.release].number)
 }

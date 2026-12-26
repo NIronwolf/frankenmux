@@ -51,9 +51,11 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 **Window size and full screen.** The window opens with the picture at 100%: one screen
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
-picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
+picture at 50%, 100% and 200%; Alt+Enter or Alt+4 for the largest picture that fits the display. The
 row of controls and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
-display gets the largest size that does. After resizing by hand the picture fits the
+display gets the largest size that does. Where the row's height is what is missing, such as for a 2160 lines high picture on a display
+of 2160 lines, the row lies over the picture and comes and goes with the mouse as in full screen, and the panel stays beside it.
+That is so for as long as the window keeps that height; in one of any other height the row is below the picture. After resizing by hand the picture fits the
 window and is never stretched. A new percentage shows over the picture for a moment, and I
 shows it all the time. When A and B have
 different shapes, both lie in one frame with the shape of the larger file, and the
@@ -77,8 +79,8 @@ A click on the bar jumps; a drag takes the video along as fast as both players c
 to the newest place. The padlock on the sync button is closed while a sync of the whole video is in force,
 found automatically or locked by hand, and open otherwise. The button starts manual sync mode (Y), and in
 the mode it locks the pair (Enter); the three buttons at the left do nothing there, like their keys.
-In full screen the row shows over the lower edge of the picture when the mouse moves and goes
-two seconds after it stops, unless the pointer is on it.
+In full screen, and in a window that the picture needs all of (see *Window size*), the row shows over the lower edge of the picture when the mouse moves and goes
+two seconds after it stops, unless the pointer is on it. The mouse in the panel does not bring it up.
 
 **What is playing.** I shows over the picture which files these are, the left one at the upper left and the right one at the
 upper right, and hides it again: the title inside the file if it has one, the file's name and folder, picture size, codec,
@@ -155,10 +157,10 @@ opened counts as looked at. The folders are kept in `folders.json` in the config
 the data directory, and what was read from the files in the cache directory; that one can be deleted. The
 list needs the `imgui` tag.
 
-**Cleaning up.** In a comparison the card of the version in the main library has a green edge, and each version has these buttons:
+**Cleaning up.** In a comparison the card of the version in the main library has a golden edge, and each version has these buttons:
 
 - **Mark** marks it for deletion, and **Unmark** takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
-  so the mark is there after a restart and in any file manager. Marked versions are dimmed and come last in the list. **Del** does the same for the version on the
+  so the mark is there after a restart and in any file manager. Marked versions are dimmed, say so in red, and keep their place in the list. **Del** does the same for the version on the
   right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
 - **Move to main library**, if there is a main library and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
   it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
@@ -185,16 +187,19 @@ bin/frankenmux 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 The first two are shown left and right (A and B in the sync messages). A panel beside the picture
 lists all of them, with the title and year at the top: as the list of titles has it, else what the file names agree on. Each version has a card with
 
-- its number, whether it is on the left or right, and its running time;
+- its number, whether it is on the left or right, and its running time to the picture, such as `1:57:35:12`. The last number is the pictures after the last full second
+  of real time (not timecode), so at 23.976 a second it goes from 0 to 23. It is that of the picture track: a few seconds at both ends of the file are read for it, in the background and only once.
+  Until then the time is what the file says of itself, and the last number is missing; it stays away where the picture rate varies or the times do not fit one rate;
 - colored tags. Picture size, SDR or the kind of HDR, codec and the first sound track (with how many more there are) are read from the file.
+  *Atmos* and *DTS:X* are there if any of its sound tracks has them. Only an outline means that a name says so, but nothing was found in the file.
   Source (Remux, Blu-ray, WEB-DL, WEBRip, HDTV, DVD), edition and group are only in the file's name, so they are as the name says; what it does not say has no tag;
 - picture rate, bit rate and file size;
-- a green edge and *Main library* in green if it is there, marked or not.
+- a golden edge and *Main library* in the same color if it is there, marked or not.
 
 The part of the name that differs is there only where the tags and the running time are the same as those of another version, and while a file is being read.
-Rest the mouse on a card for the whole name. The bit rate is that of the video;
+Rest the mouse on a card for the whole name and the number of pictures, and on the tag of the sound for what that format is. The bit rate is that of the video;
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
-as soon as all files are read, and again after files are added. That changes the numbers, but not what is shown, picked or heard.
+as soon as all files are read, and stays that way: marking, renaming and moving change no place and no number, and files that are added later come after the others.
 The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside
 the panel. To put another version on a side:
 
@@ -219,7 +224,10 @@ more than a third of the window. A build without the `imgui` tag has the keys bu
 **Sound.** Tab changes from the picture panel to the sound panel in the same place, and back. The
 window and the picture keep their size. What is shown there is the picture you picked, alone, or
 the left one if none is picked; going back, both sides are as they were. The panel lists every sound track of
-every version with its language, title, format, channels and bit rate, as far as the file says.
+every version with its language, title, format, channels and bit rate, as far as the file says. The tracks of a version lie on one ground below its number, whether it is
+on the left or right of the picture panel, and its tags. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) have a bright tag with the word *lossless*, the others a dark one, and
+Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what the format is. The track that is heard has a white edge and a loudspeaker;
+what is kept is dark green.
 
 - Down, Up or a click selects a track, which is heard at once at the same moment of the video.
   T flips between the last two.

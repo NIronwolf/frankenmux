@@ -144,17 +144,14 @@ func TestNumberRows(t *testing.T) {
 	if got := inOrder(rows); !slices.Equal(got, []int{2, 4, 3, 0, 1}) || rows[0].name != "low" || rows[0].number != 4 {
 		t.Fatalf("order %v, %+v", got, rows)
 	}
-	// One that is added has the last place until all are numbered again.
+	// One that is added has the last place.
 	rows = append(rows, panelRow{number: 6, weight: weight{rate: 9e6}})
 	if got := inOrder(rows); got[5] != 5 {
 		t.Fatalf("added: %v", got)
 	}
-	if numberRows(rows); rows[5].number != 1 || rows[2].number != 2 {
-		t.Fatalf("numbered again: %+v", rows)
-	}
-	rows[5].marked, rows[4].marked = true, true
-	if numberRows(rows); !slices.Equal(inOrder(rows), []int{2, 3, 0, 1, 5, 4}) {
-		t.Fatalf("the marked ones are not last: %v", inOrder(rows))
+	rows[4].marked = true
+	if numberRows(rows[:5]); !slices.Equal(inOrder(rows), []int{2, 4, 3, 0, 1, 5}) {
+		t.Fatalf("a mark changed the order: %v", inOrder(rows))
 	}
 }
 
@@ -187,6 +184,25 @@ func TestCard(t *testing.T) {
 	}
 	if m := rows[0].is; m.time != "1:52:07" || m.rest != "24 fps, 12.3 Mb/s total, 14.1 GB" {
 		t.Errorf("got %+v", m)
+	}
+	// Dolby Atmos in any track counts; what only the name says looks different.
+	atmos := func(r panelRow) (kinds []tagKind) {
+		for _, tag := range r.tags() {
+			if tag.text == "Atmos" {
+				kinds = append(kinds, tag.kind)
+			}
+		}
+		return
+	}
+	films := []panelRow{{is: measure(s)}, {is: measure(s)}}
+	nameRows(films, []string{"d/Film (2001) 2160p Atmos.mkv", "d/Atmos (2001) 2160p.mkv"})
+	if got := atmos(films[0]); !slices.Equal(got, []tagKind{tagObjectsSaid}) || len(atmos(films[1])) != 0 {
+		t.Errorf("by the name: %v, %v", got, atmos(films[1]))
+	}
+	s.Audio[1].Profile = media.Some("Dolby Digital Plus + Dolby Atmos")
+	films[0].is = measure(s)
+	if got := atmos(films[0]); !slices.Equal(got, []tagKind{tagObjects}) {
+		t.Errorf("in the second track: %v", got)
 	}
 	named := func() (out []bool) {
 		tellApart(rows)

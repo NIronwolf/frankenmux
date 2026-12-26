@@ -32,6 +32,8 @@ int main(void) {
     enqueue_key(48+d, 0); assert(dequeue_key() == 48+d);
   }
   enqueue_key(32, 4); assert(dequeue_key() == 32);
+  enqueue_key(257, 4); assert(dequeue_key() == ALT_DIGIT+4);
+  enqueue_key(257, 0); assert(dequeue_key() == 257);
   enqueue_key(70, 4); assert(dequeue_key() == ALT_DIGIT+70);
   enqueue_key(72, 5); assert(dequeue_key() == ((ALT_DIGIT+72) | 0x10000));
   // The release of the slash key is none of the other codes.

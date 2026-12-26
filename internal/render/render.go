@@ -8,7 +8,7 @@ package render
 #cgo linux pkg-config: mpv glfw3 opengl
 #cgo linux LDFLAGS: -ldl
 #cgo windows pkg-config: mpv glfw3
-#cgo windows LDFLAGS: -lopengl32 -ldwmapi -lshell32
+#cgo windows LDFLAGS: -lopengl32 -ldwmapi
 #include <stdlib.h>
 #include "native.h"
 */
@@ -523,6 +523,20 @@ func run(o Options, startupOnly bool) error {
 	}
 }
 
+// sizeWindowFor gives the window the size for a picture of size natural at scale, or for the
+// largest that fits. It runs on the window thread.
+func sizeWindowFor(natural [2]int, scale float64, center C.int) {
+	var w, h C.int
+	C.window_room(&w, &h)
+	s, over := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))), int(C.row_pixels()), int(C.panel_pixels()))
+	if over {
+		C.row_over_at(C.int(s[1]))
+	} else {
+		C.row_over_at(0)
+	}
+	C.size_window(C.int(s[0]), C.int(s[1]), center)
+}
+
 // showTitle shows the versions of one title until the person quits or goes back to the list
 // (s.back). It leaves no player, picture or process behind.
 func showTitle(o Options, s *session, startupOnly bool) error {
@@ -616,10 +630,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	panelOn := barBuilt && !o.Measure && !s.noPanel
 	// sizeWindow runs on the window thread.
 	sizeWindow := func(scale float64, center C.int) {
-		var w, h C.int
-		C.window_room(&w, &h)
-		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))+C.row_pixels()), int(C.panel_pixels()))
-		C.size_window(C.int(s[0]), C.int(s[1]), center)
+		sizeWindowFor(natural, scale, center)
 	}
 	// dress gives the window what belongs to a film, and the film's size. In the window
 	// thread.
@@ -1039,6 +1050,31 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			reads <- releaseRead{i, r}
 		})
 	}
+	// The running time to the picture comes after that, for two files at once.
+	type releaseLength struct {
+		at int
+		pictureLength
+	}
+	lengths, lengthRoom := make(chan releaseLength), make(chan struct{}, 2)
+	measureLength := func(i int) {
+		path := releases[i]
+		jobs.Go(func() {
+			select {
+			case lengthRoom <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			l, err := readLength(ctx, path, o.Timings, runFFprobe)
+			<-lengthRoom
+			if err != nil {
+				return // The card keeps what the file says.
+			}
+			select {
+			case lengths <- releaseLength{i, l}:
+			case <-ctx.Done():
+			}
+		})
+	}
 	nameRows(rows, releases)
 	for i := range releases {
 		rows[i].number, rows[i].marked = i+1, cleanup.IsMarked(releases[i])
@@ -1059,7 +1095,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for i := range p.rows {
 			p.rows[i].kept = keepOf(i, picked, &board).Reason()
 		}
+		p.pair = sides
 		if solo {
+			p.pair = home // What is on the left and right in the other panel.
 			listed = trackLines()
 			p.tracks = listed
 		}
@@ -1094,13 +1132,22 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if r.size != [2]int{} {
 			sizes[i] = r.size
 		}
-	}
-	// arrange numbers the list, once all of it is read so that it does not jump about.
-	arrange := func() {
-		if unread == 0 {
-			numberRows(rows)
-			board.arrange(rows)
+		if len(r.media.Video) > 0 && !o.Measure {
+			measureLength(i)
 		}
+	}
+	// arrange numbers those that were there at the start, once all of them are read, and
+	// never again: what is added later has the next numbers. The sound tracks follow.
+	first, numbered := len(releases), false
+	arrange := func() {
+		if unread > 0 {
+			return
+		}
+		if !numbered {
+			numbered = true
+			numberRows(rows[:first])
+		}
+		board.arrange(rows)
 	}
 	var help peek
 	infoOn := s.info
@@ -2162,6 +2209,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				unread--
 				arrange()
 				listReleases()
+			case l := <-lengths:
+				rows[l.at].is.lasts(l.pictureLength)
+				listReleases()
 			default:
 				drained = true
 			}
@@ -2249,7 +2299,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	}
 	trackLines = func() []trackRow {
 		at := soundNow()
-		return board.soundRows(rows, func(t soundTrack) string {
+		return board.soundRows(func(t soundTrack) string {
 			percent := -1
 			switch pair := [2]int{sides[0], t.id.release}; {
 			case pair == searching:
@@ -3021,7 +3071,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if !o.Measure {
 				bar.moving, bar.asking, bar.message = moving, asking, word.active(time.Now())
 				bar.full, bar.help = full, help.on
-				bar.row = !full || help.on || pointerActive()
+				bar.over = C.row_over() != 0
+				bar.row = !bar.over || help.on || pointerActive()
 				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
 				if !solo { // The sound panel is not about the picture.
 					if bar.areas[0] = cs[0].area; !alone {
@@ -3542,7 +3593,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if solo {
 			want = home
 		}
-		// The next one is that by the places of until now, before this one goes to the end.
+		// The next one in the list takes its place on the right.
 		if rows[m.at].marked = cleanup.IsMarked(m.file.Path); rows[m.at].marked {
 			if want[1] == m.at {
 				want[1] = nextRelease(rows, m.at, 1, want[0])

@@ -80,7 +80,7 @@ func (o *overlay) careLine(i int, wide float32) {
 	tip(help)
 	if c.main { // Whatever else there is to say.
 		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
-		text(green, "Main library")
+		text(gold, "Main library")
 		from.X = imgui.ItemRectMax().X + style.ItemSpacing().X
 	}
 	word := ""
@@ -102,9 +102,14 @@ func (o *overlay) careLine(i int, wide float32) {
 		imgui.EndDisabled()
 		tip(c.off)
 	}
-	if word != "" && (!c.main || from.X+imgui.CalcTextSize(word).X < at) {
+	if word != "" && (!c.main || from.X+imgui.CalcTextSize(word).X+4*style.FramePadding().Y < at) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
-		text(amber, word)
+		if r.marked {
+			k := style.FramePadding().Y / 3 // As buildPanel has it.
+			chip(word, markedRed, textBright, from.X, from.Y, k)
+		} else {
+			text(amber, word)
+		}
 	}
 }
 

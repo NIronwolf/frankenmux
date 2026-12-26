@@ -415,8 +415,28 @@ func TestWindowSize(t *testing.T) {
 		{"a small picture keeps two thirds", [2]int{427, 240}, 1, [2]int{3840, 2000}, 300, [2]int{640, 240 + strip}},
 		{"what the panel leaves", hd, 1, [2]int{1920, 2000}, 300, [2]int{1920, 911 + strip}},
 	} {
-		if got := windowSize(c.natural, c.scale, c.room, strip, c.panel); got != c.want {
+		if got, over := windowSize(c.natural, c.scale, c.room, strip, 0, c.panel); got != c.want || over {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	const row, panel = 30, 300
+	uhd, room := [2]int{3840, 2160}, [2]int{7680, 2160}
+	for _, c := range []struct {
+		name    string
+		natural [2]int
+		scale   float64
+		room    [2]int
+		want    [2]int
+		over    bool
+	}{
+		{"as high as the display", uhd, 1, room, [2]int{4140, 2160}, true},
+		{"as large as fits", uhd, 0, room, [2]int{4140, 2160}, true},
+		{"room for the row", uhd, .5, room, [2]int{2220, 1110}, false},
+		{"too large with and without it", uhd, 1, [2]int{7680, 1080}, [2]int{2220, 1080}, true},
+		{"limited by the width", hd, 0, [2]int{1920, 2000}, [2]int{1920, 911 + row}, false},
+	} {
+		if got, over := windowSize(c.natural, c.scale, c.room, 0, row, panel); got != c.want || over != c.over {
+			t.Errorf("%s: got %v, over %t, want %v, %t", c.name, got, over, c.want, c.over)
 		}
 	}
 }

@@ -131,8 +131,8 @@ func TestSoundOrder(t *testing.T) {
 	releases := []panelRow{{name: "one", weight: weight{rate: 1}}, {name: "two", weight: weight{rate: 2}}}
 	numberRows(releases)
 	b.arrange(releases)
-	want := []trackRow{{release: "1  two", name: "x", kept: true, isFirst: true}, {release: "2  one", name: "x"}, {name: "x", now: true}}
-	if rows := b.soundRows(releases, func(soundTrack) string { return "" }); !slices.Equal(rows, want) {
+	want := []trackRow{{release: 1, first: true, name: "x", kept: true, isFirst: true}, {first: true, name: "x"}, {name: "x", now: true}}
+	if rows := b.soundRows(func(soundTrack) string { return "" }); !slices.Equal(rows, want) {
 		t.Fatalf("got %+v\nwant %+v", rows, want)
 	}
 }
@@ -142,11 +142,11 @@ func TestSoundRows(t *testing.T) {
 	b.choose(trackID{0, 1})
 	b.nudge[trackID{0, 1}] = -20
 	b.keep(trackID{1, 0})
-	rows := b.soundRows([]panelRow{{number: 1, name: "one"}, {number: 2, name: "two"}}, func(t soundTrack) string { return "note" })
+	rows := b.soundRows(func(t soundTrack) string { return "note" })
 	want := []trackRow{
-		{release: "1  one", name: "x", note: "note"},
+		{first: true, name: "x", note: "note"},
 		{name: "x", note: "note", nudge: "20 ms earlier", now: true},
-		{release: "2  two", name: "x", note: "note", kept: true, isFirst: true},
+		{release: 1, first: true, name: "x", note: "note", kept: true, isFirst: true},
 	}
 	if !slices.Equal(rows, want) {
 		t.Fatalf("got %+v\nwant %+v", rows, want)
@@ -227,16 +227,40 @@ func TestSoundTracks(t *testing.T) {
 		audio("ac3", "", "fre", " Stereo mix ", "stereo", 2, 192000, false),
 		audio("pcm_s24le", "", "und", "", "", 8, 0, false),
 		{},
+		audio("truehd", "Dolby TrueHD + Dolby Atmos", "eng", "", "7.1", 8, 4608000, false),
+		audio("eac3", "Dolby Digital Plus + Dolby Atmos", "eng", "", "5.1(side)", 6, 768000, false),
+		audio("dts", "DTS-HD MA + DTS:X IMAX", "eng", "", "7.1", 8, 0, false),
+		audio("dts", "DTS", "eng", "", "5.1(side)", 6, 1509000, false),
+		audio("eac3", "unknown", "eng", "Atmos 7.1", "7.1", 8, 0, false),
 	}}
 	got := soundTracks(2, s)
-	for i, want := range []soundTrack{
-		{id: trackID{2, 0}, name: "English", facts: "DTS-HD MA, 5.1", flagged: true},
-		{id: trackID{2, 1}, name: "French - Stereo mix", facts: "AC-3, Stereo, 192 kb/s"},
-		{id: trackID{2, 2}, name: "Language not given", facts: "PCM, 8 channels"},
-		{id: trackID{2, 3}, name: "Language not given", broken: "Cannot be played: its format is not known."},
+	for i, want := range []struct {
+		name, facts, card, tags string
+		lossless                bool
+	}{
+		{"English", "DTS-HD MA, 5.1", "DTS-HD MA 5.1", "DTS-HD MA lossless|5.1", true},
+		{"French - Stereo mix", "AC-3, Stereo, 192 kb/s", "AC-3 Stereo", "Dolby Digital (AC-3)|Stereo|192 kb/s", false},
+		{"Language not given", "PCM, 8 channels", "PCM 8 channels", "PCM lossless|8 channels", true},
+		{"Language not given", "", "", "", false},
+		{"English", "TrueHD, Dolby Atmos, 7.1, 4.6 Mb/s", "TrueHD 7.1", "Dolby TrueHD lossless|Atmos|7.1|4.6 Mb/s", true},
+		{"English", "E-AC-3, Dolby Atmos, 5.1, 768 kb/s", "E-AC-3 5.1", "Dolby Digital Plus (E-AC-3)|Atmos|5.1|768 kb/s", false},
+		{"English", "DTS-HD MA, DTS:X, 7.1", "DTS-HD MA 7.1", "DTS-HD MA lossless|DTS:X|7.1", true},
+		{"English", "DTS, 5.1, 1.5 Mb/s", "DTS 5.1", "DTS|5.1|1.5 Mb/s", false},
+		{"English - Atmos 7.1", "E-AC-3, 7.1", "E-AC-3 7.1", "Dolby Digital Plus (E-AC-3)|Atmos|7.1", false},
 	} {
-		if got[i] != want {
-			t.Errorf("got %+v\nwant %+v", got[i], want)
+		var tags []string
+		for _, tag := range got[i].format.tags() {
+			tags = append(tags, tag.text)
+			if (tag.kind == tagLossy || tag.kind == tagLossless || tag.kind == tagObjects) && tag.tip == "" {
+				t.Errorf("nothing says what %s is", tag.text)
+			}
+		}
+		f := got[i].format
+		if got[i].id != (trackID{2, i}) || got[i].name != want.name || f.facts() != want.facts || f.card() != want.card || strings.Join(tags, "|") != want.tags || f.lossless != want.lossless {
+			t.Errorf("%d: got %q, %q, %q, %q, want %+v", i, got[i].name, f.facts(), f.card(), tags, want)
+		}
+		if got[i].flagged != (i == 0) || (got[i].broken != "") != (i == 3) {
+			t.Errorf("%d: %+v", i, got[i])
 		}
 	}
 }

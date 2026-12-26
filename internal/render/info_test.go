@@ -12,7 +12,7 @@ func TestInfoText(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, rows := newSoundBoard(), []panelRow{{number: 1}, {number: 2}, {number: 3}}
-	b.add([]soundTrack{{id: trackID{2, 0}, name: "French", facts: "AC-3, 5.1"}})
+	b.add([]soundTrack{{id: trackID{2, 0}, name: "French", format: soundFormat{soundKind: soundKinds["ac3"], channels: "5.1"}}})
 	if got := soundInfo(b, rows, false); got != "No sound track" {
 		t.Errorf("nothing selected: %q", got)
 	}

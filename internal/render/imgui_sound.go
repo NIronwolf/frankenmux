@@ -67,8 +67,12 @@ func (o *overlay) soundList(k float32, low bool) {
 		text(textDim, "No sound tracks found yet")
 	}
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, k))
-	for i := range p.tracks {
-		o.track(i, k)
+	for i := 0; i < len(p.tracks); {
+		o.versionGroup(p.tracks[i].release, k, func() {
+			for first := i; i < len(p.tracks) && (i == first || !p.tracks[i].first); i++ {
+				o.track(i, k)
+			}
+		})
 	}
 	imgui.PopStyleVar()
 	if low {
@@ -117,93 +121,195 @@ func (o *overlay) nudgeButtons(k float32) {
 	o.flowButton(barButton{label: "None", shortcut: "Backspace", key: keyUndo})
 }
 
+// What a version's tracks are listed with. The subtitles can use it too: versionGroup has the
+// ground and the head, trackItem is one track.
+
+var groupBack = imgui.NewVec4(.205, .205, .205, 1)
+
+// versionGroup draws what belongs to version i on one ground: a head that says which version
+// it is, as its card in the other panel does, and the content below.
+func (o *overlay) versionGroup(i int, k float32, content func()) {
+	r := o.panel.rows[i]
+	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 7*k
+	draw := imgui.WindowDrawList()
+	draw.ChannelsSplit(2) // The ground is drawn last, when its height is known, and lies below.
+	draw.ChannelsSetCurrent(1)
+	line, gap := imgui.FrameHeight(), 3*k
+
+	x, y := at.X+pad, at.Y+4*k
+	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+imgui.CurrentStyle().FramePadding().Y))
+	text(textBright, fmt.Sprint(r.number))
+	next := imgui.ItemRectMax().X + 7*k
+	add := func(word string, ground, ink imgui.Vec4) { next += chip(word, ground, ink, next, y, k) + 5*k }
+	for side, word := range []string{"Left", "Right"} {
+		if o.panel.pair[side] == i && !o.panel.alone {
+			add(word, textBright, textDark)
+		}
+	}
+	if o.panel.picked == i {
+		add("Picked", keptGreen, textBright)
+	}
+	if r.marked {
+		add("Marked", markedRed, textBright)
+	}
+	// The tags go beside that, or below it where they would not all fit.
+	tags := r.groupTags()
+	top := y + (line-imgui.FontSize()*tagFont-4*k)/2
+	places, tall := placeTags(tags, at.X+wide-pad-next, k)
+	end := y + line + gap
+	if len(places) > 0 && places[len(places)-1].y > 0 {
+		next, top = x, end
+		places, tall = placeTags(tags, wide-2*pad, k)
+		end += tall
+	}
+	drawTags(places, next, top, k, 1)
+	if r.named {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x, end))
+		imgui.PushTextWrapPosV(imgui.CursorPosX() + wide - 2*pad)
+		text(textDim, r.name)
+		imgui.PopTextWrapPos()
+		end = imgui.ItemRectMax().Y + gap
+	}
+	if imgui.IsMouseHoveringRect(at, imgui.NewVec2(at.X+wide, end)) && imgui.IsWindowHovered() {
+		imgui.SetCursorScreenPos(at)
+		imgui.Dummy(imgui.NewVec2(wide, end-at.Y))
+		o.nameTip(r.file)
+	}
+	placed(fmt.Sprint("version ", i), at, imgui.NewVec2(at.X+wide, end))
+	imgui.SetCursorScreenPos(imgui.NewVec2(at.X, end))
+	imgui.IndentV(4 * k)
+	content()
+	imgui.UnindentV(4 * k)
+	to := imgui.NewVec2(at.X+wide, imgui.CursorScreenPos().Y+2*k)
+
+	draw.ChannelsSetCurrent(0)
+	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(groupBack), 4*k, 0)
+	if r.care.main {
+		mainEdge(at, to, k)
+	}
+	draw.ChannelsMerge()
+	imgui.SetCursorScreenPos(imgui.NewVec2(at.X, to.Y+7*k))
+	imgui.Dummy(imgui.NewVec2(0, 0))
+}
+
+// trackLook is how one track of a version is listed.
+type trackLook struct {
+	name    string
+	tags    []cardTag
+	note    string // What is in the way, or to know.
+	more    string
+	now     bool        // It is the one in use.
+	buttons []barButton // Below each other at the right.
+}
+
+// trackItem draws it as id and returns whether it was clicked, and how high it is.
+func (o *overlay) trackItem(id string, t trackLook, k float32) (clicked bool, at, to imgui.Vec2) {
+	at = imgui.CursorScreenPos()
+	wide, padX, padY := imgui.ContentRegionAvail().X-4*k, 6*k, 4*k
+	line, gap := imgui.FrameHeight(), 3*k
+	side := float32(0)
+	for _, b := range t.buttons {
+		side = max(side, b.space().X)
+	}
+	buttons := float32(len(t.buttons))*(line+gap) - gap
+	sign := float32(0) // The room for the loudspeaker.
+	if t.now {
+		sign = 1.5 * imgui.FontSize()
+	}
+	inner := wide - 3*padX - side
+	name := max(line, imgui.CalcTextSizeV(t.name, false, inner-sign).Y+2*gap)
+	// The tags have all of the width if there is no button beside them.
+	room := wide - 2*padX
+	if len(t.buttons) > 1 {
+		room = inner
+	}
+	tags, tagged := placeTags(t.tags, room, k)
+	type part struct {
+		color imgui.Vec4
+		s     string
+	}
+	parts := []part{{amber, t.note}, {textDim, t.more}}
+	high := name + tagged
+	for _, p := range parts {
+		if p.s != "" {
+			high += imgui.CalcTextSizeV(p.s, false, room).Y + gap
+		}
+	}
+	high = max(high-gap, buttons) + 2*padY
+	imgui.SetNextItemAllowOverlap()
+	clicked = imgui.InvisibleButton(id, imgui.NewVec2(wide, high))
+	to = imgui.NewVec2(at.X+wide, at.Y+high)
+	o.take(at, to)
+	placed(id, at, to)
+	hovered := imgui.IsItemHovered()
+	if tip := tagTip(tags, at.X+padX, at.Y+padY+name); hovered && tip != "" {
+		o.nameTip(tip)
+	}
+	end := imgui.CursorScreenPos()
+	draw := imgui.WindowDrawList()
+	switch {
+	case hovered:
+		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(rowHovered), 4*k, 0)
+	case t.now:
+		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(imgui.NewVec4(.29, .29, .29, 1)), 4*k, 0)
+	}
+	x, y := at.X+padX, at.Y+padY
+	if t.now {
+		draw.AddRectFilled(at, imgui.NewVec2(at.X+3*k, to.Y), imgui.ColorU32Vec4(textBright))
+		glyphSound.draw(draw, x+.65*imgui.FontSize(), y+line/2, imgui.FontSize(), imgui.ColorU32Vec4(textBright))
+	}
+	write := func(p part, x, y, room float32) {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
+		imgui.PushTextWrapPosV(imgui.CursorPosX() + room)
+		text(p.color, p.s)
+		imgui.PopTextWrapPos()
+	}
+	write(part{textBright, t.name}, x+sign, y+gap, inner-sign)
+	y += name
+	drawTags(tags, x, y, k, 1)
+	y += tagged
+	for _, p := range parts {
+		if p.s != "" {
+			write(p, x, y, room)
+			y += imgui.CalcTextSizeV(p.s, false, room).Y + gap
+		}
+	}
+	for i, b := range t.buttons {
+		imgui.SetCursorScreenPos(imgui.NewVec2(to.X-padX-side, at.Y+padY+float32(i)*(line+gap)))
+		o.button(b, side)
+	}
+	imgui.SetCursorScreenPos(end)
+	imgui.Dummy(imgui.NewVec2(0, 0))
+	return
+}
+
 // track is one sound track: a click on it plays it.
 func (o *overlay) track(i int, k float32) {
 	t := o.panel.tracks[i]
 	imgui.PushIDInt(int32(i))
 	defer imgui.PopID()
-	wide, pad := imgui.ContentRegionAvail().X, 7*k
-	if t.release != "" {
-		if i > 0 {
-			imgui.Dummy(imgui.NewVec2(0, 2*k))
-		}
-		imgui.PushTextWrapPosV(0)
-		text(textDim, t.release)
-		imgui.PopTextWrapPos()
-	}
 	// The keys act on the track that is heard.
-	keep := barButton{label: "Keep", key: keyMarkTrack + i, on: t.kept, name: fmt.Sprint("Keep ", i)}
-	first := barButton{label: "Default", key: keyDefaultTrack + i, on: t.isFirst, room: "Shift+G", name: fmt.Sprint("Default ", i)}
-	if t.kept {
-		keep.label = "Kept"
-	}
+	keep := barButton{label: "Keep", key: keyMarkTrack + i, on: t.kept, kept: true, room: "Kept", name: fmt.Sprint("Keep ", i)}
+	first := barButton{label: "Default", key: keyDefaultTrack + i, on: t.isFirst, kept: true, room: "Shift+G", name: fmt.Sprint("Default ", i)}
 	if t.now {
 		keep.shortcut, first.shortcut = "G", "Shift+G"
 	}
-	side := first.space().X
-	at, line, gap := imgui.CursorScreenPos(), imgui.FrameHeight(), 3*k
-	inner := wide - 3*pad - side
-	type part struct {
-		color imgui.Vec4
-		s     string
-	}
-	parts := []part{{textBright, t.name}, {textDim, t.facts}, {amber, t.note}, {textDim, t.nudge}}
-	high := float32(0)
-	for _, p := range parts {
-		if p.s != "" {
-			high += imgui.CalcTextSizeV(p.s, false, inner).Y + gap
-		}
-	}
-	buttons := line
+	look := trackLook{name: t.name, tags: t.format.tags(), note: t.note, more: t.nudge, now: t.now}
 	if t.kept {
-		buttons += line + gap
+		keep.label = "Kept"
+		look.buttons = []barButton{keep, first}
+	} else {
+		look.buttons = []barButton{keep}
 	}
-	high = max(high-gap, buttons) + 2*pad
-	imgui.SetNextItemAllowOverlap()
-	clicked := imgui.InvisibleButton("track", imgui.NewVec2(wide, high))
-	to := imgui.NewVec2(at.X+wide, at.Y+high)
-	o.take(at, to)
-	placed(fmt.Sprintf("track %d", i), at, to)
+	clicked, at, to := o.trackItem(fmt.Sprintf("track %d", i), look, k)
 	if clicked {
 		click(keyPutTrack + i)
 	}
 	// A row that grows, because a note came, is brought into sight again.
-	if t.now && (o.shownTrack != i+1 || high > o.shownHigh) {
+	if high := to.Y - at.Y; t.now && (o.shownTrack != i+1 || high > o.shownHigh) {
 		o.shownTrack, o.shownHigh = i+1, high
 		if top := imgui.WindowPos().Y; at.Y < top || to.Y > top+imgui.WindowSize().Y {
 			imgui.SetScrollHereYV(.5)
 		}
 	}
-	back := panelBack
-	switch {
-	case imgui.IsItemHovered():
-		back = rowHovered
-	case t.now:
-		back = rowShown
-	}
-	end := imgui.CursorScreenPos()
-	draw := imgui.WindowDrawList()
-	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(back), 4*k, 0)
-	if t.now {
-		draw.AddRectFilled(at, imgui.NewVec2(at.X+3*k, to.Y), imgui.ColorU32Vec4(amber))
-	}
-	x, y := at.X+pad, at.Y+pad
-	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
-	for _, p := range parts {
-		if p.s == "" {
-			continue
-		}
-		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
-		text(p.color, p.s)
-		y += imgui.CalcTextSizeV(p.s, false, inner).Y + gap
-	}
-	imgui.PopTextWrapPos()
-	imgui.SetCursorScreenPos(imgui.NewVec2(to.X-pad-side, at.Y+pad))
-	o.button(keep, side)
-	if t.kept {
-		imgui.SetCursorScreenPos(imgui.NewVec2(to.X-pad-side, at.Y+pad+line+gap))
-		o.button(first, side)
-	}
-	imgui.SetCursorScreenPos(end)
-	imgui.Dummy(imgui.NewVec2(0, 0))
 }

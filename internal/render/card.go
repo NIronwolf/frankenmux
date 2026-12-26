@@ -2,8 +2,10 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
@@ -24,18 +26,30 @@ const (
 	tagHDR
 	tagSound
 	tagGroup
+	tagLossless // The format of a sound track,
+	tagLossy
+	tagObjects     // Dolby Atmos and DTS:X,
+	tagObjectsSaid // also where only a name says so,
+	tagChannels
+	tagRate
 )
 
 type cardTag struct {
 	kind tagKind
 	text string
+	less string // Instead of text where the tags would need a second line; "" for text.
+	tip  string // Shown while the mouse rests on it.
 }
 
 // measured is what a card says that was read from the file.
 type measured struct {
-	time             string
+	time, pictures   string // The running time, and the pictures after its last full second.
+	count            string // All of the pictures, in words.
 	size, hdr, codec string
 	sound            string // The first track, and how many more there are.
+	soundTip         string
+	atmos, dtsX      bool   // Any of the tracks has it,
+	said             string // or only its title says so.
 	rest             string // In a line below the tags.
 }
 
@@ -52,10 +66,16 @@ func measure(s media.Source) (m measured) {
 	if len(s.Audio) == 0 {
 		m.sound = "No sound"
 	} else {
-		m.sound = strings.Join(soundFormat(s.Audio[0]), " ")
+		f := soundFormatOf(s.Audio[0])
+		m.sound, m.soundTip = f.card(), f.about
 		if more := len(s.Audio) - 1; more > 0 && m.sound != "" {
 			m.sound += fmt.Sprintf(" +%d more", more)
 		}
+	}
+	for _, a := range s.Audio {
+		f := soundFormatOf(a)
+		m.atmos, m.dtsX = m.atmos || f.objects == dolbyAtmos, m.dtsX || f.objects == dtsX
+		m.said = cmp.Or(m.said, f.said)
 	}
 	var rest []string
 	if rate := pictureRate(v); rate != "" {
@@ -65,13 +85,34 @@ func measure(s media.Source) (m measured) {
 	return m
 }
 
+// lasts sets the running time to that of the picture track.
+func (m *measured) lasts(l pictureLength) {
+	m.time, m.pictures = l.clock()
+	if m.count = ""; l.Pictures > 0 {
+		m.count = grouped(l.Pictures) + " pictures"
+		if l.Rate > 0 {
+			m.count += " at " + rateName(l.Rate) + " fps"
+		}
+	}
+}
+
+// grouped is n with its thousands apart.
+func grouped(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
 // tags are those of a version, in the order in which they are shown.
 func (r panelRow) tags() []cardTag {
 	var out []cardTag
 	for _, t := range []cardTag{
-		{tagSource, r.said.Source}, {tagEdition, r.said.Edition},
-		{tagPicture, r.is.size}, {tagHDR, r.is.hdr}, {tagPicture, r.is.codec}, {tagSound, r.is.sound},
-		{tagGroup, r.said.Group},
+		{kind: tagSource, text: r.said.Source}, {kind: tagEdition, text: r.said.Edition},
+		{kind: tagPicture, text: r.is.size}, {kind: tagHDR, text: r.is.hdr}, {kind: tagPicture, text: r.is.codec},
+		{kind: tagSound, text: r.is.sound, tip: r.is.soundTip}, r.objects(dolbyAtmos, r.is.atmos), r.objects(dtsX, r.is.dtsX),
+		{kind: tagGroup, text: r.said.Group},
 	} {
 		if t.text != "" {
 			out = append(out, t)
@@ -80,10 +121,33 @@ func (r panelRow) tags() []cardTag {
 	return out
 }
 
+// objects is the tag for Dolby Atmos or DTS:X. Where only a name says so the tag looks
+// different: the name may be wrong.
+func (r panelRow) objects(what string, found bool) cardTag {
+	switch {
+	case found:
+		return objectsTag(what)
+	case r.is == (measured{}):
+	case r.saidObjects == what:
+		return objectsSaidTag(what, "The file name")
+	case r.is.said == what:
+		return objectsSaidTag(what, "The title of a sound track")
+	}
+	return cardTag{}
+}
+
+// groupTags are the ones that name a version over a list of its tracks.
+func (r panelRow) groupTags() []cardTag {
+	return slices.DeleteFunc(r.tags(), func(t cardTag) bool {
+		return t.kind == tagHDR || t.kind == tagSound || t.kind == tagPicture && t.text != r.is.size
+	})
+}
+
 // nameRows gives the rows what goes by the names of their files.
 func nameRows(rows []panelRow, paths []string) {
 	for i, name := range shortNames(paths) {
 		rows[i].name, rows[i].file, rows[i].said = name, filepath.Base(paths[i]), titles.ReadName(paths[i])
+		rows[i].saidObjects = saidObjects(titles.NameSaysObjects(paths[i]))
 	}
 }
 
@@ -95,7 +159,7 @@ func tellApart(rows []panelRow) {
 		is   measured
 	}
 	of := func(r panelRow) look {
-		r.is.rest = ""
+		r.is.rest, r.is.pictures, r.is.count = "", "", "" // The last two come later.
 		return look{r.said, r.is}
 	}
 	count := map[look]int{}

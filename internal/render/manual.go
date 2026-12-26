@@ -172,7 +172,8 @@ func movedText(seconds, fps float64) string {
 // barState is what the buttons in the window need to know.
 type barState struct {
 	row     bool // The row under the film is there.
-	full    bool // In full screen, over the lower edge of the film.
+	over    bool // It comes and goes over the lower edge of the film: in full screen, and in a window that is all film.
+	full    bool // In full screen.
 	playing bool
 	muted   bool
 	locked  bool // A sync of the whole film is in force.
@@ -206,6 +207,7 @@ type barButton struct {
 	shortcut string // "" for a button that no key stands for now.
 	key      int    // 0 does nothing.
 	on       bool   // Marked as the choice in force.
+	kept     bool   // That is one for the final file.
 	off      bool   // Its key does nothing at the moment.
 	below    bool   // On a row of its own, for want of room.
 	room     string // Another face it can have: there is always room for it.

@@ -62,23 +62,45 @@ var editions = []wording{
 var (
 	saysEdition = regexp.MustCompile(`(?i)\{edition-([^{}]+)\}`)
 	inBraces    = regexp.MustCompile(`\{[^{}]*\}`)
-	numbered    = regexp.MustCompile(` \([0-9]{1,2}\)$`) // The name was taken where it was put.
-	lastDash    = regexp.MustCompile(`[\pL\pN\])]-([\pL\pN_]{2,20})$`)
+	numbered    = regexp.MustCompile(` \([0-9]{1,2}\)$`)                 // The name was taken where it was put.
+	lastDash    = regexp.MustCompile(`[\pL\pN\])] ?-([\pL\pN_]{2,20})$`) // One space before it is a slip; one after it makes it a dash between words.
 	allDigits   = regexp.MustCompile(`^[0-9]+$`)
 	// notGroup is what can be after the last dash without being a group, as in WEB-DL.
 	notGroup = regexp.MustCompile(`(?i)^(?:dl|ray|rip|hd|ma|hra|es|x|cut|edition|extended|theatrical|unrated|uncut|remastered|imax|proper|repack` +
 		`|web|dvd|sdr|hdr|hdr10|hdr10plus|hlg|dv|dovi|atmos|truehd|dts|flac|opus|e?ac-?3|aac|ddp?|mp3|pcm|lpcm|mpeg-?[24]|vc-?1|26[45]|3d)$`)
 )
 
-// ReadName reads the name of a file. It looks behind the title only, as a title can have
-// any word in it, and guesses nothing.
-func ReadName(path string) (r Release) {
+// behindTitle is the name of a file without its ending, and what is behind the title in it.
+func behindTitle(path string) (base, rest string) {
 	path = cleanup.Original(path)
-	base := numbered.ReplaceAllString(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "")
+	base = numbered.ReplaceAllString(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "")
 	_, year, rest := titleYear(base)
 	if year == 0 {
 		_, rest = cutQuality(base)
 	}
+	return base, rest
+}
+
+var (
+	atmos = words(`atmos`)
+	dtsX  = words(`dts[ :-]?x`)
+)
+
+// SaysObjects reports whether words about a sound track have Dolby Atmos and DTS:X in them.
+func SaysObjects(s string) (saysAtmos, saysDTSX bool) {
+	return atmos.MatchString(s), dtsX.MatchString(s)
+}
+
+// NameSaysObjects does so for the name of a file, behind the title.
+func NameSaysObjects(path string) (saysAtmos, saysDTSX bool) {
+	_, rest := behindTitle(path)
+	return SaysObjects(rest)
+}
+
+// ReadName reads the name of a file. It looks behind the title only, as a title can have
+// any word in it, and guesses nothing.
+func ReadName(path string) (r Release) {
+	base, rest := behindTitle(path)
 	if m := saysEdition.FindStringSubmatch(base); m != nil {
 		r.Edition = clean(m[1])
 	}

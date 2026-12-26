@@ -75,10 +75,11 @@ type panelRow struct {
 	title string // The film's, if the file has it.
 
 	// What the card says (card.go).
-	file  string         // The whole name.
-	said  titles.Release // By that name,
-	is    measured       // and by the file.
-	named bool           // The short name is needed to tell it from the others.
+	file        string         // The whole name.
+	said        titles.Release // By that name,
+	is          measured       // and by the file.
+	saidObjects string         // Dolby Atmos or DTS:X, by that name.
+	named       bool           // The short name is needed to tell it from the others.
 
 	marked bool // For deletion.
 	care   fileCare
@@ -98,17 +99,12 @@ func largestFirst(a, b weight) int {
 	return cmp.Or(cmp.Compare(b.rate, a.rate), cmp.Compare(b.size, a.size))
 }
 
-// numberRows gives the rows their places, largest first and the marked ones last. The rows stay where they are, so
-// nothing that goes by their index notices.
+// numberRows gives the rows their places, largest first, marked or not. That is done once
+// for a title: a version keeps its place whatever is done with it, so that it is found where it
+// was. The rows stay where they are, so nothing that goes by their index notices.
 func numberRows(rows []panelRow) {
 	order := inOrder(rows)
 	slices.SortStableFunc(order, func(a, b int) int {
-		if rows[a].marked != rows[b].marked {
-			if rows[b].marked {
-				return -1
-			}
-			return 1
-		}
 		return largestFirst(rows[a].weight, rows[b].weight)
 	})
 	for n, i := range order {
@@ -131,6 +127,7 @@ type panelState struct {
 	title  string // What is compared, with the year; "" if that is not known.
 	rows   []panelRow
 	sides  [2]int // The releases on the left and right.
+	pair   [2]int // Those in the picture panel, also while the sound panel shows one picture.
 	picked int    // -1 for none.
 	alone  bool   // There is one release, and nothing to compare it with yet.
 

@@ -23,7 +23,12 @@ func TestReadName(t *testing.T) {
 		"Amber.Road.2001.Directors.Cut.Remastered.1080p.Blu-Ray.mkv":                                           {"Blu-ray", "Director's Cut, Remastered", ""},
 		"Amber Road (2001) {edition-Director's Cut} [HDTV-1080p].mkv":                                          {"HDTV", "Director's Cut", ""},
 		"Amber.Road.1080p.BluRay-GRP.mkv":                                                                      {"Blu-ray", "", "GRP"},
+		"Amber Road (2001) 1080p BluRay DTS x265 -GRP.mkv":                                                     {"Blu-ray", "", "GRP"},
+		"Amber Road (2001) [WEBDL-1080p][AAC 2.0] -Grp.mkv.deleteme":                                           {"WEB-DL", "", "Grp"},
 		// What looks like something and is not.
+		"Amber Road (2001) 1080p - Part.mkv":       {},
+		"Amber Road (2001) 1080p x264 -Part 2.mkv": {},
+		"Amber Road (2001) 1080p  -Part.mkv":       {},
 		"Amber.Road.2001.1080p.WEB-DL.mkv":         {"WEB-DL", "", ""},
 		"Amber.Road.2001.1080p.BluRay.DTS-HD.mkv":  {"Blu-ray", "", ""},
 		"The Extended Web of Dvd (2001) 1080p.mkv": {},
@@ -34,6 +39,21 @@ func TestReadName(t *testing.T) {
 	} {
 		if got := ReadName(filepath.Join("d", name)); got != want {
 			t.Errorf("%s: got %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+func TestNameSaysObjects(t *testing.T) {
+	for name, want := range map[string][2]bool{
+		"Amber Road (2001) [WEBDL-2160p][EAC3 Atmos 7.1]-Grp.mkv": {true, false},
+		"Amber.Road.2001.2160p.TrueHD.Atmos.7.1.x265-GRP.mkv":     {true, false},
+		"Amber.Road.2001.1080p.DTS-X.7.1.x264-GRP.mkv":            {false, true},
+		"Amber.Road.2001.1080p.DTS-x264.mkv":                      {},
+		"The Atmos (2001) 1080p.mkv":                              {},
+		"Amber Road (2001) Atmosphere 1080p.mkv":                  {},
+	} {
+		if a, x := NameSaysObjects(name); a != want[0] || x != want[1] {
+			t.Errorf("%s: %t, %t", name, a, x)
 		}
 	}
 }

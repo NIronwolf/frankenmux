@@ -213,11 +213,12 @@ func (w windowPlan) interval() string {
 }
 
 // parsePTS reads ffprobe's one-time-per-line packet output, rebased by start
-// (mpv rebases to the format start time), sorted and without duplicates.
+// (mpv rebases to the format start time), sorted and without duplicates. ffprobe 8.0 puts a
+// comma after each time of a transport stream.
 func parsePTS(b []byte, start float64) []float64 {
 	var pts []float64
 	for _, line := range strings.Split(string(b), "\n") {
-		v, err := strconv.ParseFloat(strings.TrimSpace(line), 64)
+		v, err := strconv.ParseFloat(strings.TrimRight(strings.TrimSpace(line), ","), 64)
 		if err != nil || !timeline.Finite(v) {
 			continue
 		}
@@ -251,15 +252,28 @@ func runFFprobe(ctx context.Context, args ...string) ([]byte, error) {
 	return b, nil
 }
 
+func readHeader(ctx context.Context, input string, run ffprobeRunner) (streamHeader, error) {
+	b, err := run(ctx, "-v", "error", "-select_streams", "v:0", "-show_entries", "format=start_time,duration:stream=avg_frame_rate,r_frame_rate,nb_frames,duration,color_transfer:stream_tags", "-of", "json", input)
+	if err != nil {
+		return streamHeader{}, err
+	}
+	return parseHeader(b)
+}
+
+// readWindow is the times of the pictures in an interval of ffprobe's, from start on.
+func readWindow(ctx context.Context, input, interval string, start float64, run ffprobeRunner) ([]float64, error) {
+	b, err := run(ctx, "-v", "error", "-select_streams", "v:0", "-read_intervals", interval, "-show_entries", "packet=pts_time", "-of", "csv=p=0", input)
+	if err != nil {
+		return nil, err
+	}
+	return parsePTS(b, start), nil
+}
+
 // sampledProbe measures one file by reading short windows of packet timestamps.
 // input is a path or any URL ffprobe can open.
 func sampledProbe(ctx context.Context, input string, run ffprobeRunner) (sampledSource, error) {
 	t0 := time.Now()
-	hb, err := run(ctx, "-v", "error", "-select_streams", "v:0", "-show_entries", "format=start_time,duration:stream=avg_frame_rate,r_frame_rate,nb_frames,duration,color_transfer:stream_tags", "-of", "json", input)
-	if err != nil {
-		return sampledSource{}, err
-	}
-	h, err := parseHeader(hb)
+	h, err := readHeader(ctx, input, run)
 	if err != nil {
 		return sampledSource{}, err
 	}
@@ -274,12 +288,12 @@ func sampledProbe(ctx context.Context, input string, run ffprobeRunner) (sampled
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			b, err := run(ctx, "-v", "error", "-select_streams", "v:0", "-read_intervals", p.interval(), "-show_entries", "packet=pts_time", "-of", "csv=p=0", input)
+			pts, err := readWindow(ctx, input, p.interval(), h.Start, run)
 			if err != nil {
 				errs[i] = err
 				return
 			}
-			windows[i] = timeline.Window{At: p.At, PTS: parsePTS(b, h.Start), Tail: p.Count == 0}
+			windows[i] = timeline.Window{At: p.At, PTS: pts, Tail: p.Count == 0}
 		}()
 	}
 	wg.Wait()

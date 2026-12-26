@@ -17,6 +17,7 @@ static int key_queue[256], key_head, key_tail;
 static int encode_key(int key, int mods) {
   if ((mods & 4) && key >= 48 && key <= 57) key += ALT_DIGIT - 48;
   if ((mods & 4) && (key == 70 || key == 72)) key += ALT_DIGIT;
+  if ((mods & 4) && (key == 257 || key == 335)) key = ALT_DIGIT + 4; // Alt+Enter is Alt+4.
   return key | ((mods & 1) ? 0x10000 : 0);
 }
 static void enqueue_key(int key, int mods) {

@@ -48,9 +48,12 @@ func showPosition(at, long float64) {
 	}
 }
 
-// pointerActive reports whether the row is wanted in full screen: the mouse has moved a
-// moment ago, or it is on a button.
+// pointerActive reports whether the row is wanted where it comes and goes: the mouse has moved a
+// moment ago, or it is on a button. The panel beside the film has nothing to do with it.
 func pointerActive() bool {
+	if p, r := ov.at.Load(), ov.beside.Load(); p != nil && r != nil && r.has(p[0], p[1]) && !ov.pos.held {
+		return false
+	}
 	if time.Since(time.Unix(0, ov.moved.Load())) < rowLinger || ov.held.Load() {
 		return true
 	}
@@ -113,8 +116,11 @@ func (o *overlay) button(b barButton, wide float32) {
 	if b.off {
 		color = imgui.NewVec4(.5, .5, .5, 1)
 	}
-	if b.on {
-		pushAmber()
+	switch {
+	case b.on && b.kept:
+		pushButton(keptGreen, textBright)
+	case b.on:
+		pushButton(amber, textDark)
 		color = textDark
 	}
 	again := b.key == keyQuieter || b.key == keyLouder // Those that repeat as keys.

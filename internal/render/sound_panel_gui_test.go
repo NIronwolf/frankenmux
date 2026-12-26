@@ -148,14 +148,16 @@ func TestSoundPanel(t *testing.T) {
 	until("the sound panel with every track", func() bool { p := panel(); return p.sound && len(p.tracks) == 11 })
 	same("Tab")
 	for i, want := range []trackRow{
-		{release: "1  ", name: "English - Commentary with the director and the editor"}, {name: "English"}, {name: "French"},
+		{first: true, name: "English - Commentary with the director and the editor"}, {name: "English"}, {name: "French"},
 	} {
-		if r := row(i); r.name != want.name || !strings.HasPrefix(r.release, want.release) || r.facts == "" {
+		if r := row(i); r.name != want.name || r.first != want.first || r.format.short == "" {
 			t.Errorf("track %d is listed as %+v, want %+v", i, r, want)
 		}
 	}
-	if !strings.HasPrefix(row(9).release, "2  ") || !strings.HasPrefix(row(10).release, "3  ") {
-		t.Errorf("the releases are named %q and %q", row(9).release, row(10).release)
+	for i, number := range map[int]int{9: 2, 10: 3} {
+		if r := row(i); !r.first || panel().rows[r.release].number != number {
+			t.Errorf("track %d is listed as %+v", i, r)
+		}
 	}
 	until("the default track of the left release is heard", hears(1))
 	press(keyNextRelease, 0)

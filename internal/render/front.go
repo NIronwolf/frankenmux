@@ -214,14 +214,11 @@ func (s *session) browse(o *Options, b *browser) error {
 			C.show_row()
 			C.show_panel(1)
 			if o.Width == 0 {
-				var w, h C.int
-				C.window_room(&w, &h)
-				size := windowSize([2]int{1920, 1080}, 1, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))+C.row_pixels()), int(C.panel_pixels()))
 				center := C.int(1)
 				if s.shown {
 					center = 0
 				}
-				C.size_window(C.int(size[0]), C.int(size[1]), center)
+				sizeWindowFor([2]int{1920, 1080}, 1, center)
 			}
 			C.show_window()
 			if s.noPanel {

@@ -436,6 +436,9 @@ func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); retur
 // rowPixels is the height kept free for the row of controls under the film.
 func rowPixels() (h int) { onMain(func() { h = int(C.row_pixels()) }); return }
 
+// rowOver is whether it comes and goes over the film instead.
+func rowOver() (over bool) { onMain(func() { over = C.row_over() != 0 }); return }
+
 // splitState is where the split is, 0 to 1, whether it is held there, and how much of its
 // line shows.
 func splitState() (at float64, held bool, line float64) {

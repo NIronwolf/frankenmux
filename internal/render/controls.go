@@ -192,17 +192,29 @@ func naturalSize(a, canvas [2]int) [2]int {
 }
 
 // windowSize is the window content that shows a picture of size natural at scale
-// (0: as large as fits) with strip pixels below it and the panel beside it, within
-// room. A scale that does not fit becomes the largest that does. The panel is that many
+// (0: as large as fits) with the row of controls below it and the panel beside it, within
+// room. Where the row's height would make the picture smaller, over says that the row goes over it instead.
+func windowSize(natural [2]int, scale float64, room [2]int, strip, row, panel int) (size [2]int, over bool) {
+	size, fit := sizeWith(natural, scale, room, strip+row, panel)
+	if row > 0 && (scale == 0 || scale > fit) {
+		if all, more := sizeWith(natural, scale, room, strip, panel); more > fit {
+			return all, true
+		}
+	}
+	return size, false
+}
+
+// sizeWith is that for strip pixels below the picture, and the largest scale that fits. A
+// scale that does not fit becomes that one. The panel is that many
 // pixels wide, or a third of the window if that is less (beside in native.c).
-func windowSize(natural [2]int, scale float64, room [2]int, strip, panel int) [2]int {
+func sizeWith(natural [2]int, scale float64, room [2]int, strip, panel int) (size [2]int, fit float64) {
 	wide := max(room[0]-panel, room[0]*2/3)
-	fit := math.Min(float64(wide)/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
+	fit = math.Min(float64(wide)/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
 	if scale == 0 || scale > fit {
 		scale = fit
 	}
 	w := max(1, int(math.Round(float64(natural[0])*scale)))
-	return [2]int{w + min(panel, w/2), max(1, int(math.Round(float64(natural[1])*scale))) + strip}
+	return [2]int{w + min(panel, w/2), max(1, int(math.Round(float64(natural[1])*scale))) + strip}, fit
 }
 
 // isUIKey reports whether a control only prints or changes the window, so it
@@ -306,7 +318,8 @@ var (
 		{keys: "F11", action: "full screen on / off (picture only)"},
 		{keys: "Alt+1 / Alt+2 / Alt+3", action: "window for a picture at 50% / 100% / 200%, or what fits"},
 		{keys: "Alt+1 to 3", edge: "picture at 50, 100, 200%", manual: true, window: true},
-		{keys: "Alt+4", action: "window for the largest picture that fits the display", edge: "largest that fits", manual: true, window: true},
+		{keys: "Alt+Enter / Alt+4", action: "window for the largest picture that fits the display"},
+		{keys: "Alt+Enter", edge: "largest that fits", manual: true, window: true},
 		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
 		{keys: "I", action: "show / hide which files these are and where they are, over the picture", edge: "what is playing", manual: true},
 		{keys: "D", action: "print all mpv options to the console (not in manual sync)", edge: "print the mpv options"},

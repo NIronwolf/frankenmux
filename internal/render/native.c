@@ -18,7 +18,6 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <psapi.h>
-#include <shellapi.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #endif
@@ -160,6 +159,15 @@ static int beside(unsigned long long g) {
 int panel_beside(void) { return beside(geometry); }
 void show_row(void) { row_on = 1; atomic_store(&redraw, 1); }
 int row_pixels(void) { return row_on ? row_high : 0; }
+// The height of a window that was made for a picture that needs all of it. While the window
+// has that height the row comes and goes over the picture, as in full screen. A window
+// of any other height, because it was resized or the desktop refused, has the row below.
+static _Atomic int over_height;
+void row_over_at(int h) { over_height = h; atomic_store(&redraw, 1); }
+static int row_lies_over(unsigned long long g) {
+  return geometry_full(g) || (row_on && over_height && abs(geometry_h(g) - over_height) <= 2);
+}
+int row_over(void) { return row_lies_over(geometry); }
 static int composed_ids[2] = {-1, -1};
 // Measurement readback cadence: 1 reads every composed present. Larger values
 // sample every Nth present so synchronous readbacks do not starve the owner.
@@ -288,12 +296,12 @@ static _Atomic int canvas_w, canvas_h;
 // Size of the comparison canvas in the window when A is shown at 100%.
 static _Atomic int natural_w, natural_h;
 void set_natural_size(int w, int h) { natural_w = w; natural_h = h; }
-// picture_rect is where the picture goes: as large as fits above the row and the strip and beside the
-// panel, not stretched, centered. Window sizes come in whole units of the desktop, which under
+// picture_rect is where the picture goes: as large as fits above the row, if that is not over it, and the
+// strip, and beside the panel, not stretched, centered. Window sizes come in whole units of the desktop, which under
 // display scaling can miss the size asked for by a pixel or two; the exact 50, 100
 // and 200% win then, so that no pixel is doubled or left out.
 static rect picture_rect(unsigned long long g) {
-  int w = geometry_w(g) - beside(g), strip = geometry_full(g) ? 0 : strip_height + row_pixels();
+  int w = geometry_w(g) - beside(g), strip = geometry_full(g) ? 0 : strip_height + (row_lies_over(g) ? 0 : row_pixels());
   int h = geometry_h(g) > strip ? geometry_h(g) - strip : 1;
   double scale = (double)w / canvas_w;
   if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
@@ -799,24 +807,6 @@ static void task_window_close(void) {
 static WNDPROC glfw_proc;
 static LRESULT CALLBACK on_window_message(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCALCSIZE) return 0;
-  if (msg == WM_GETMINMAXINFO) {
-    // A window over the whole display counts as full screen, which keeps a taskbar that
-    // hides itself from coming up: a maximized one leaves it a line of pixels at its edge.
-    LRESULT result = CallWindowProcW(glfw_proc, w, msg, wp, lp);
-    MINMAXINFO *most = (MINMAXINFO *)lp;
-    MONITORINFO m = {sizeof(m)};
-    if (!glfwGetWindowMonitor(window) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &m))
-      for (UINT edge = ABE_LEFT; edge <= ABE_BOTTOM; edge++) {
-        APPBARDATA bar = {sizeof(bar)};
-        bar.uEdge = edge; bar.rc = m.rcMonitor;
-        if (!SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar)) continue;
-        if (edge == ABE_LEFT) most->ptMaxPosition.x += 2;
-        if (edge == ABE_TOP) most->ptMaxPosition.y += 2;
-        if (edge == ABE_LEFT || edge == ABE_RIGHT) most->ptMaxSize.x -= 2;
-        else most->ptMaxSize.y -= 2;
-      }
-    return result;
-  }
   if (msg == WM_NCHITTEST && !IsZoomed(w) && !glfwGetWindowMonitor(window)) {
     RECT r;
     float scale = 1;
@@ -1110,7 +1100,7 @@ int window_open(int w, int h, int visible) {
 #endif
   glfwGetFramebufferSize(window, &w, &h);
   set_geometry(w, h);
-  status_text[0] = picture_text[0] = 0; strip_height = row_on = 0;
+  status_text[0] = picture_text[0] = 0; strip_height = row_on = over_height = 0;
   glfwMakeContextCurrent(window);
   fprintf(stderr, "GL renderer: %s\n", glGetString(GL_RENDERER));
   apply_vsync();

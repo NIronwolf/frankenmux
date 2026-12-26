@@ -50,6 +50,8 @@ int panel_pixels(void);   // its full width; 0 when it is hidden
 int panel_beside(void);   // its width in the window as it is
 void show_row(void);      // window thread: room for the row of controls under the picture
 int row_pixels(void);     // its height; 0 without it
+void row_over_at(int h);  // window thread: in a window h high it comes and goes over the picture; 0 for never
+int row_over(void);       // whether it does, there or in full screen
 void force_redraw(void);  // the next composite draws, whatever it thinks has changed
 void panel_resize(panel *, int, int);
 double process_cpu(void);

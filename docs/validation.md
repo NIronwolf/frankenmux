@@ -81,7 +81,8 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   `TestAutoSyncAgain` (hidden, about five seconds): Shift+Y over a sync set by hand, and Backspace.
   And `TestWindowSizes` (visible, about ten seconds): the size at opening, Alt+1 to Alt+4,
   F11, Escape and Q, the percentage, and the automatic sync's progress and refusal over the
-  picture, through the ordinary main loop.
+  picture, through the ordinary main loop. `TestWindowSizesAllOfTheHeight` (visible, about six seconds, on a
+  display 1440 high) has a picture as high as the display at 100%, with the row over it.
   And `TestManualSyncInApp` (hidden, about 20 seconds): manual sync mode by keys and by clicks
   on its buttons, with every step, jump, cancel, lock, Backspace and the stored result checked
   by the picture numbers. `TestManualSyncTwoRates` (hidden, about 20 seconds): the same video at 23.976 and

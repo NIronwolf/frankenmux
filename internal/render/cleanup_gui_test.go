@@ -259,7 +259,7 @@ func TestCleanUp(t *testing.T) {
 	until("the sound panel", func() bool { p, _ := open(); return p.sound && len(p.tracks) == 2 })
 	track := 0
 	for i, r := range func() []trackRow { p, _ := open(); return p.tracks }() {
-		if r.release != "" && strings.HasSuffix(r.release, row(1).name) {
+		if r.first && r.release == 1 {
 			track = i
 		}
 	}
@@ -292,13 +292,14 @@ func TestCleanUp(t *testing.T) {
 	until("the pick taken back", kept(1, ""))
 
 	// Playing, by the key. The choices were taken back just now.
+	was := row(1).number
 	press(keyMark)
 	until("Del marks the right one", marked(1, true))
 	until("and goes on to the next", sides(0, 2))
 	there(other, name(1), false)
 	there(other, name(1)+cleanup.Suffix, true)
-	if r := row(1); r.number != 3 {
-		t.Errorf("the marked one is number %d", r.number)
+	if r := row(1); r.number != was {
+		t.Errorf("the marked one was number %d and is number %d", was, r.number)
 	}
 	click("Pick 1")
 	until("picking takes the mark away", func() bool { p, _ := open(); return p.picked == 1 && !p.rows[1].marked })
@@ -328,9 +329,9 @@ func TestCleanUp(t *testing.T) {
 	// The left one has been renamed since it was opened.
 	press(32)
 	jump("a jump in a renamed file", 5)
-	was := position()
+	before := position()
 	press(keyForward)
-	until("a step in it", func() bool { return position() > was })
+	until("a step in it", func() bool { return position() > before })
 	injectKey(keySwapSides, 1, 0)
 	until("swapped back", sides(0, 1))
 	click("Mark 1")

@@ -77,7 +77,7 @@ var noTrack = trackID{-1, 0}
 type soundTrack struct {
 	id      trackID
 	name    string // Language and title.
-	facts   string // Format, channels and bit rate.
+	format  soundFormat
 	flagged bool   // The default track of its file.
 	broken  string // Why it cannot be played, "" if it can.
 }
@@ -279,27 +279,22 @@ func nudgeText(ms int) string {
 
 // trackRow is one track in the panel.
 type trackRow struct {
-	release            string // The release's number and name, on the first of its tracks.
-	name, facts, note  string
-	nudge              string
+	release            int  // The release's index,
+	first              bool // and whether this is the first of its tracks.
+	name, note, nudge  string
+	format             soundFormat
 	now, kept, isFirst bool
 }
 
 // soundRows is the list the panel shows. note gives trackNote for a track.
-func (b *soundBoard) soundRows(releases []panelRow, note func(soundTrack) string) []trackRow {
+func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 	rows := make([]trackRow, len(b.tracks))
 	for i, t := range b.tracks {
-		rows[i] = trackRow{name: t.name, facts: t.facts, note: note(t), nudge: nudgeText(b.nudge[t.id]),
+		rows[i] = trackRow{release: t.id.release, first: i == 0 || b.tracks[i-1].id.release != t.id.release,
+			name: t.name, format: t.format, note: note(t), nudge: nudgeText(b.nudge[t.id]),
 			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: t.id == b.defaultTrack()}
-		if t.id.n == 0 {
-			rows[i].release = fmt.Sprintf("%d  %s", releases[t.id.release].number, releases[t.id.release].name)
-		}
 	}
 	return rows
-}
-
-var soundCodecs = map[string]string{
-	"ac3": "AC-3", "eac3": "E-AC-3", "truehd": "TrueHD", "dts": "DTS", "vorbis": "Vorbis", "opus": "Opus",
 }
 
 // soundTracks reads the tracks of a release from what was probed.
@@ -316,14 +311,10 @@ func soundTracks(release int, s media.Source) []soundTrack {
 		if title := strings.TrimSpace(a.Title.Or("")); title != "" {
 			t.name += " - " + title
 		}
-		facts := soundFormat(a)
 		if !knownCodec(a) {
 			t.broken = "Cannot be played: its format is not known."
 		}
-		if bits := a.BitRate.Value; bits > 0 {
-			facts = append(facts, fmt.Sprintf("%.0f kb/s", float64(bits)/1000))
-		}
-		t.facts = strings.Join(facts, ", ")
+		t.format = soundFormatOf(a)
 		out[i] = t
 	}
 	return out
@@ -332,29 +323,4 @@ func soundTracks(release int, s media.Source) []soundTrack {
 func knownCodec(a media.AudioStream) bool {
 	codec := a.Codec.Or("none")
 	return codec != "unknown" && codec != "none"
-}
-
-// soundFormat is the format and the channels of a track, as far as they are known.
-func soundFormat(a media.AudioStream) (facts []string) {
-	if knownCodec(a) {
-		codec := a.Codec.Or("")
-		name := soundCodecs[codec]
-		switch profile := a.Profile.Or(""); {
-		case codec == "dts" && profile != "":
-			name = profile
-		case strings.HasPrefix(codec, "pcm_"):
-			name = "PCM"
-		case name == "":
-			name = strings.ToUpper(codec)
-		}
-		facts = append(facts, name)
-	}
-	if layout, _, _ := strings.Cut(a.ChannelLayout.Or(""), "("); layout == "mono" || layout == "stereo" {
-		facts = append(facts, strings.ToUpper(layout[:1])+layout[1:])
-	} else if layout != "" && !strings.Contains(layout, " ") {
-		facts = append(facts, layout)
-	} else if n := a.Channels.Or(0); n > 0 {
-		facts = append(facts, fmt.Sprintf("%d channels", n))
-	}
-	return facts
 }

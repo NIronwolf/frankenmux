@@ -24,6 +24,7 @@ package render
 import "C"
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"os"
@@ -92,6 +93,7 @@ type overlay struct {
 
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
 	taken   atomic.Pointer[[]barRect] // What takes a press in them; the rest is open, and moves the window.
+	beside  atomic.Pointer[barRect]   // Where the panel is.
 	input   atomic.Bool               // Events came in since the last frame.
 	shifted atomic.Bool               // Shift was down at the last press,
 	alted   atomic.Bool               // or Alt.
@@ -278,14 +280,15 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if panel == 0 {
 		o.drop()
 	}
-	// Full screen needs the layer before there is anything to show: it sees the mouse.
-	if !o.glReady && !o.failed && o.bar.full {
+	// A row that comes and goes needs the layer before there is anything to show: it sees the mouse.
+	if !o.glReady && !o.failed && o.bar.over {
 		o.init()
 	}
 	if o.fading(); o.failed || !o.bar.asking && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
+		o.beside.Store(nil)
 		o.hidden = true
 		o.keys(false)
 		C.overlay_want(0)
@@ -331,6 +334,11 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		panel = 0
 		o.buildBrowse(wide, high, scale/unit)
 	}
+	beside := barRect{}
+	if panel > 0 {
+		beside = barRect{float64(w-panel) / float64(unit), 0, float64(w) / float64(unit), float64(h) / float64(unit)}
+	}
+	o.beside.Store(&beside)
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
 	}
@@ -338,7 +346,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		buildEmpty(x, y, wide, high, scale/unit)
 	}
 	tall, low := float32(row)/unit, float32(0)
-	if o.bar.full {
+	if o.bar.over {
 		low = tall // Clear of the row, there or not.
 	}
 	o.buildOutline(x, y, wide, high, scale/unit)
@@ -350,7 +358,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.build(x, y, wide, high-low, scale/unit)
 	}
 	switch {
-	case o.bar.row && o.bar.full:
+	case o.bar.row && o.bar.over:
 		o.buildRow(x, y+high-tall, wide, tall, scale/unit)
 	case o.bar.row:
 		o.buildRow(0, float32(h-strip-row)/unit, float32(w-panel)/unit, tall, scale/unit)
@@ -497,7 +505,9 @@ var (
 	textDim    = imgui.NewVec4(.72, .72, .72, 1)
 	textDark   = imgui.NewVec4(0, 0, 0, 1)
 	amber      = imgui.NewVec4(1, .75, .2, 1)
-	green      = imgui.NewVec4(.35, .85, .45, 1) // The main library.
+	gold       = imgui.NewVec4(.96, .72, .22, 1) // The main library,
+	keptGreen  = imgui.NewVec4(.08, .40, .19, 1) // the ground of what is kept for the final file,
+	markedRed  = imgui.NewVec4(.72, .11, .11, 1) // and that of what is marked for deletion.
 )
 
 func text(color imgui.Vec4, s string) {
@@ -600,8 +610,7 @@ func (o *overlay) row(i int, k float32) {
 	if r.named {
 		name = imgui.CalcTextSizeV(r.name, false, inner).Y + gap
 	}
-	tags := r.tags()
-	tagged := cardTags(nil, tags, 0, 0, inner, k, 1)
+	tags, tagged := placeTags(r.tags(), inner, k)
 	high := line + gap + name + tagged + imgui.CalcTextSizeV(rest, false, inner).Y + 2*pad
 	below := at.Y + high - pad + gap // Where the line about the file is, if there is one.
 	if r.care.shown {
@@ -620,7 +629,11 @@ func (o *overlay) row(i int, k float32) {
 	o.take(at, imgui.NewVec2(at.X+wide, at.Y+high))
 	hovered := imgui.IsItemHovered()
 	if hovered && o.drag == 0 {
-		o.nameTip(r.file)
+		about := r.file
+		if r.is.count != "" {
+			about += "\n" + r.is.count
+		}
+		o.nameTip(cmp.Or(tagTip(tags, at.X+pad, at.Y+pad+line+gap+name), about))
 	}
 	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.cancelled.Load() {
 		o.drag = i + 1
@@ -649,9 +662,7 @@ func (o *overlay) row(i int, k float32) {
 	}
 	imgui.WindowDrawList().AddRectFilledV(at, imgui.NewVec2(at.X+wide, at.Y+high), imgui.ColorU32Vec4(back), 4*k, 0)
 	if r.care.main {
-		draw, to := imgui.WindowDrawList(), imgui.NewVec2(at.X+wide, at.Y+high)
-		draw.AddRectFilledV(at, imgui.NewVec2(at.X+4*k, to.Y), imgui.ColorU32Vec4(green), 4*k, imgui.DrawFlagsRoundCornersLeft)
-		draw.AddRectV(at, to, imgui.ColorU32Vec4(green), 4*k, max(1, k), 0)
+		mainEdge(at, imgui.NewVec2(at.X+wide, at.Y+high), k)
 	}
 
 	x, y := at.X+pad, at.Y+pad
@@ -662,12 +673,9 @@ func (o *overlay) row(i int, k float32) {
 			continue
 		}
 		imgui.SameLine()
-		p, size := imgui.CursorScreenPos(), imgui.CalcTextSize(word)
-		imgui.WindowDrawList().AddRectFilledV(imgui.NewVec2(p.X, y), imgui.NewVec2(p.X+size.X+8*k, y+line), imgui.ColorU32Vec4(textBright), 3*k, 0)
-		imgui.SetCursorScreenPos(imgui.NewVec2(p.X+4*k, y+imgui.CurrentStyle().FramePadding().Y))
-		text(textDark, word)
+		chip(word, textBright, textDark, imgui.CursorScreenPos().X, y, k)
 	}
-	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, room: "Shift+G", name: fmt.Sprint("Pick ", i)}
+	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, kept: true, room: "Shift+G", name: fmt.Sprint("Pick ", i)}
 	if pick.on {
 		pick.label = "Picked"
 	}
@@ -679,9 +687,14 @@ func (o *overlay) row(i int, k float32) {
 	}
 	size := pick.space().X
 	// The running times are below each other, in all cards.
-	if time := imgui.CalcTextSize(r.is.time).X; imgui.ItemRectMax().X+8*k+time < at.X+wide-pad-size {
-		imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size-10*k-time, y+imgui.CurrentStyle().FramePadding().Y))
+	// The pictures after the full seconds have their place even where they are not known.
+	time, pictures := imgui.CalcTextSize(r.is.time).X, imgui.CalcTextSize(":00").X
+	if from := at.X + wide - pad - size - 8*k - pictures; imgui.ItemRectMax().X+4*k+time < from {
+		top := y + imgui.CurrentStyle().FramePadding().Y
+		imgui.SetCursorScreenPos(imgui.NewVec2(from-time, top))
 		text(bright, r.is.time)
+		imgui.SetCursorScreenPos(imgui.NewVec2(from, top))
+		text(dim, r.is.pictures)
 	}
 	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, y))
 	o.button(pick, size)
@@ -692,7 +705,7 @@ func (o *overlay) row(i int, k float32) {
 		text(bright, r.name)
 		y += name
 	}
-	cardTags(imgui.WindowDrawList(), tags, x, y, inner, k, strong)
+	drawTags(tags, x, y, k, strong)
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+tagged))
 	text(dim, rest)
 	imgui.PopTextWrapPos()
@@ -702,6 +715,13 @@ func (o *overlay) row(i int, k float32) {
 	}
 	imgui.SetCursorScreenPos(end)
 	imgui.Dummy(imgui.NewVec2(0, 0))
+}
+
+// mainEdge is the edge of a card of the main library.
+func mainEdge(from, to imgui.Vec2, k float32) {
+	draw := imgui.WindowDrawList()
+	draw.AddRectFilledV(from, imgui.NewVec2(from.X+4*k, to.Y), imgui.ColorU32Vec4(gold), 4*k, imgui.DrawFlagsRoundCornersLeft)
+	draw.AddRectV(from, to, imgui.ColorU32Vec4(gold), 4*k, max(1, k), 0)
 }
 
 // film shows where a dragged release would go, and puts it there when it is let go.
@@ -753,10 +773,21 @@ func tag(draw *imgui.DrawList, s string, x, y, k float32) {
 	draw.AddTextVec2(imgui.NewVec2(x, y), imgui.ColorU32Vec4(textBright), s)
 }
 
-func pushAmber() { // Dark on amber, against white on blue.
-	imgui.PushStyleColorVec4(imgui.ColButton, amber)
-	imgui.PushStyleColorVec4(imgui.ColButtonHovered, amber)
-	imgui.PushStyleColorVec4(imgui.ColText, textDark)
+// pushButton has the next button stand out, against white on blue.
+func pushButton(ground, ink imgui.Vec4) {
+	imgui.PushStyleColorVec4(imgui.ColButton, ground)
+	imgui.PushStyleColorVec4(imgui.ColButtonHovered, ground)
+	imgui.PushStyleColorVec4(imgui.ColText, ink)
+}
+
+// chip is a word on a ground of its own, as high as a button, with its upper left corner at
+// x, y. It returns its width.
+func chip(word string, ground, ink imgui.Vec4, x, y, k float32) float32 {
+	wide := imgui.CalcTextSize(word).X + 8*k
+	imgui.WindowDrawList().AddRectFilledV(imgui.NewVec2(x, y), imgui.NewVec2(x+wide, y+imgui.FrameHeight()), imgui.ColorU32Vec4(ground), 3*k, 0)
+	imgui.SetCursorScreenPos(imgui.NewVec2(x+4*k, y+imgui.CurrentStyle().FramePadding().Y))
+	text(ink, word)
+	return wide
 }
 
 // injectMouse puts the pointer at x, y and presses or releases the left button there,
