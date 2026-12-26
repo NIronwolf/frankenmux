@@ -24,7 +24,7 @@ func TestReleasePanel(t *testing.T) {
 	small := sampledFFmpeg(t, "window-a", "setsar=4/3") // Shown at 427x180.
 	large := sampledFFmpeg(t, "window-b", "hflip,negate,scale=640:360,setsar=1")
 	files := []string{small, small, large, small, small, small, small, small, small, small}
-	last := len(files) - 1
+	first, last := 2, len(files)-1 // In the list, where the largest bit rate comes first; the others are the same.
 
 	var seen struct {
 		sync.Mutex
@@ -83,7 +83,7 @@ func TestReleasePanel(t *testing.T) {
 	// reach turns the wheel until a release is in sight.
 	reach := func(i int) {
 		t.Helper()
-		mouse((row(0).x0+row(0).x1)/2, top+5, false, 0)
+		mouse((row(first).x0+row(first).x1)/2, top+5, false, 0)
 		until(fmt.Sprintf("release %d scrolled into sight", i), func() bool {
 			r := row(i)
 			if r.y0 < top-1 {
@@ -119,6 +119,10 @@ func TestReleasePanel(t *testing.T) {
 	position := func() (p float64) { fmt.Sscanf(status.last(), "A PTS %f", &p); return }
 
 	until("every file's facts", func() bool { seen.Lock(); defer seen.Unlock(); return seen.read == 1<<len(files)-1 })
+	until("the largest first", func() bool { return row(first).y0 < row(0).y0 && row(0).y0 < row(1).y0 && row(1).y0 < row(3).y0 })
+	if s, _ := state(); s != [2]int{0, 1} {
+		t.Fatalf("the order changed the sides to %v", s)
+	}
 	injectKey(32, 1, 0)
 	rest()
 	injectKey(48+5, 1, 0)
@@ -131,7 +135,7 @@ func TestReleasePanel(t *testing.T) {
 	mouse((row(0).x0+row(0).x1)/2, 150, false, 0)
 	injectWheel(100)
 	rest()
-	top = row(0).y0
+	top = row(first).y0
 	seen.Lock()
 	bottom = seen.end
 	seen.Unlock()
@@ -202,8 +206,8 @@ func TestReleasePanel(t *testing.T) {
 	click(last, 0)
 	until("the last one clicked", sides(0, last))
 	injectKey(keyNextRelease, 1, 0)
-	until("Down goes round", sides(0, 1))
-	until("and shows it in the list", func() bool { return row(1).y0 >= top-1 && row(1).y1 <= bottom+1 })
+	until("Down goes round", sides(0, first))
+	until("and shows it in the list", func() bool { return row(first).y0 >= top-1 && row(first).y1 <= bottom+1 })
 	same("scrolling")
 
 	injectKey(keyPanel, 1, 0)
@@ -223,10 +227,10 @@ func TestReleasePanel(t *testing.T) {
 	rest()
 	same("full screen and back")
 
-	injectKey(keyNextRelease, 1, 1) // Past 3, which is on the right.
-	until("a new left side", sides(1, 2))
 	injectKey(keySwapSides, 1, 0)
-	until("swapped", sides(2, 1))
+	until("swapped", sides(1, 0))
+	injectKey(keyPrevRelease, 1, 1) // Past 2, which is on the right.
+	until("a new left side", sides(first, 0))
 	same("before Alt+2")
 	injectKey(48+2, 1, 4)
 	until("Alt+2 goes by the new left picture", func() bool {

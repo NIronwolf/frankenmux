@@ -21,7 +21,7 @@ type releaseInfo struct {
 	sound        string // The track that is heard, on the left side only.
 }
 
-func newReleaseInfo(release int, path string, r panelRow) releaseInfo {
+func newReleaseInfo(path string, r panelRow) releaseInfo {
 	if p, err := filepath.Abs(path); err == nil {
 		path = p
 	}
@@ -29,11 +29,11 @@ func newReleaseInfo(release int, path string, r panelRow) releaseInfo {
 	if facts == "" {
 		facts = "Reading..."
 	}
-	return releaseInfo{number: fmt.Sprintf("Release %d", release+1), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
+	return releaseInfo{number: fmt.Sprintf("Release %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
 }
 
 // soundInfo names the selected sound track. silent is that the player has it off.
-func soundInfo(b soundBoard, silent bool) string {
+func soundInfo(b soundBoard, rows []panelRow, silent bool) string {
 	i := b.at(b.now)
 	if i < 0 {
 		return "No sound track"
@@ -50,7 +50,7 @@ func soundInfo(b soundBoard, silent bool) string {
 	if t.facts != "" {
 		s += ", " + t.facts
 	}
-	return fmt.Sprintf("%s, from release %d", s, t.id.release+1)
+	return fmt.Sprintf("%s, from release %d", s, rows[t.id.release].number)
 }
 
 // lines are those that are not empty.

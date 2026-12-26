@@ -245,8 +245,10 @@ func streamBitRate(s rawStream) Fact[int64] {
 	if n, ok := optPositive(s.BitRate).Get(); ok {
 		return declared(n)
 	}
-	if n, ok := optPositive(s.tag("BPS")).Get(); ok {
-		return Fact[int64]{Value: n, Basis: BasisDeclared, Rule: "tag:BPS"}
+	for _, tag := range []string{"BPS", "BPS-eng"} { // The second is what older mkvmerge files give.
+		if n, ok := optPositive(s.tag(tag)).Get(); ok {
+			return Fact[int64]{Value: n, Basis: BasisDeclared, Rule: "tag:BPS"}
+		}
 	}
 	return Fact[int64]{}
 }

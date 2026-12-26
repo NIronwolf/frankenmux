@@ -1013,13 +1013,17 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		readRelease
 	}
 	reads := make(chan releaseRead, len(releases))
+	// Players, sides, picks and sound tracks go by the index of a release, which it keeps.
+	// Its number in the list, which is what is shown, is rows[i].number.
 	rows := make([]panelRow, len(releases))
+	unread := 0 // Of those that were there at the start.
 	for i, name := range shortNames(releases) {
-		rows[i].name = name
+		rows[i].name, rows[i].number = name, i+1
 		if o.Measure && !soundInTest {
 			continue
 		}
 		path := releases[i]
+		unread++
 		jobs.Go(func() {
 			r, _ := readFile(ctx, path)
 			reads <- releaseRead{i, r}
@@ -1040,10 +1044,17 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	listReleases()
 	// takeIn puts what was read about a file into the list.
 	takeIn := func(i int, r readRelease) {
-		rows[i].facts, rows[i].title = r.facts, r.title
+		rows[i].facts, rows[i].title, rows[i].weight = r.facts, r.title, weightOf(r.media)
 		board.add(soundTracks(i, r.media))
 		if r.size != [2]int{} {
 			sizes[i] = r.size
+		}
+	}
+	// arrange numbers the list, once all of it is read so that it does not jump about.
+	arrange := func() {
+		if unread == 0 {
+			numberRows(rows)
+			board.arrange(rows)
 		}
 	}
 	var help peek
@@ -1053,10 +1064,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	info := func() (out [2]releaseInfo) {
 		for i, r := range sides {
 			if i == 0 || !solo && !alone {
-				out[i] = newReleaseInfo(r, releases[r], rows[r])
+				out[i] = newReleaseInfo(releases[r], rows[r])
 			}
 		}
-		out[0].sound = soundInfo(board, cs[0].sound.silent)
+		out[0].sound = soundInfo(board, rows, cs[0].sound.silent)
 		return
 	}
 	dumpOptions := func() {
@@ -2095,6 +2106,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			select {
 			case r := <-reads:
 				takeIn(r.at, r.readRelease)
+				unread--
+				arrange()
 				listReleases()
 			default:
 				drained = true
@@ -2834,7 +2847,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if i < 0 {
 			return "NO SOUND TRACK"
 		}
-		s := fmt.Sprintf("SOUND %d OF %d FROM RELEASE %d", i+1, len(board.tracks), board.now.release+1)
+		s := fmt.Sprintf("SOUND %d OF %d FROM RELEASE %d", i+1, len(board.tracks), rows[board.now.release].number)
 		if !cs[0].sound.silent || board.muted {
 			return s + fmt.Sprintf(" - DELAY %.3f S", cs[0].sound.delay)
 		}
@@ -3108,7 +3121,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			side = 1
 		} else {
 			if !o.Measure {
-				lastPicture = fmt.Sprintf("%s: LOADING %d", name, want[side]+1)
+				lastPicture = fmt.Sprintf("%s: LOADING %d", name, rows[want[side]].number)
 				text := C.CString(lastPicture)
 				renderer.call(func() { C.picture_readout(text) })
 				C.free(unsafe.Pointer(text))
@@ -3117,15 +3130,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				if mainInt(func() C.int { return C.poll_events() }) != 0 {
 					return e // Quitting.
 				}
-				fmt.Printf("control warning: release %d: %v\n", want[side]+1, e)
+				fmt.Printf("control warning: release %d: %v\n", rows[want[side]].number, e)
 				set(before)
 				if e := openSide(side); e != nil {
 					return e
 				}
-				onPicture.post(time.Now(), fmt.Sprintf("COULD NOT OPEN RELEASE %d", want[side]+1))
+				onPicture.post(time.Now(), fmt.Sprintf("COULD NOT OPEN RELEASE %d", rows[want[side]].number))
 			}
 		}
-		onSide.post(time.Now(), fmt.Sprintf("%s: %d OF %d", name, sides[side]+1, len(releases)))
+		onSide.post(time.Now(), fmt.Sprintf("%s: %d OF %d", name, rows[sides[side]].number, len(releases)))
 		if !o.Measure {
 			was := [2]int{o.CanvasWidth, o.CanvasHeight}
 			fitCanvas()
@@ -3197,14 +3210,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for i := range cs {
 			frontPTS[i], frontSerial[i] = cs[i].framePTS(), cs[i].serial
 		}
-		fmt.Printf("sides: left %d, right %d, synced=%t, A=%.6f B=%.6f\n", sides[0]+1, sides[1]+1, mode == syncAuto, cs[0].framePTS(), cs[1].framePTS())
+		fmt.Printf("sides: left %d, right %d, synced=%t, A=%.6f B=%.6f\n", rows[sides[0]].number, rows[sides[1]].number, mode == syncAuto, cs[0].framePTS(), cs[1].framePTS())
 		if playing {
 			paused = false
 			return pause(false)
 		}
 		return nil
 	}
-	// addReleases puts files that were dropped on the window at the end of the list, which
+	// addReleases puts files that were dropped on the window into the list, which
 	// disturbs nothing. The second one goes on the right, and a single file to the side it
 	// was dropped on.
 	addReleases := func(a arrived) error {
@@ -3215,7 +3228,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				continue
 			}
 			at = len(releases)
-			releases, sizes, rows = append(releases, f.path), append(sizes, [2]int{}), append(rows, panelRow{})
+			releases, sizes, rows = append(releases, f.path), append(sizes, [2]int{}), append(rows, panelRow{number: at + 1})
 			takeIn(at, f)
 			added++
 		}
@@ -3231,6 +3244,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for i, name := range shortNames(releases) {
 			rows[i].name = name
 		}
+		arrange()
 		onSide.post(time.Now(), fmt.Sprintf("%d ADDED - %d IN THE LIST", added, len(releases)))
 		want := sides
 		if solo {
@@ -3277,7 +3291,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if key == keyKeep {
 				text := "PICK REMOVED"
 				if picked >= 0 {
-					text = fmt.Sprintf("PICKED: %d OF %d", picked+1, len(releases))
+					text = fmt.Sprintf("PICKED: %d OF %d", rows[picked].number, len(releases))
 				}
 				onSide.post(time.Now(), text)
 			}
@@ -3288,13 +3302,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		// Presses that came while a file was loading are taken together, so that only
 		// the last release is loaded.
 		at := 1 - side
-		target := sides[at]
+		order := inOrder(rows)
+		target := rows[sides[at]].number - 1
 		for {
 			step := 1
 			if key == keyPrevRelease {
 				step = -1
 			}
-			target = nextRelease(target, step, sides[side], len(releases))
+			target = nextRelease(target, step, rows[sides[side]].number-1, len(releases))
 			event := backlog.next(nextInput)
 			k, s := decodeInput(event)
 			if (k == keyNextRelease || k == keyPrevRelease) && s == side {
@@ -3304,7 +3319,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if event != 0 {
 				backlog.events = slices.Insert(backlog.events, 0, event)
 			}
-			return showSides(putRelease(sides, target, at))
+			return showSides(putRelease(sides, order[target], at))
 		}
 	}
 	// findAgain finds the automatic sync anew. What is in force stays until there is an
@@ -3424,7 +3439,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		if i := board.at(board.now); i >= 0 {
 			t := board.tracks[i]
-			text := fmt.Sprintf("SOUND %d OF %d: RELEASE %d %s", i+1, len(board.tracks), t.id.release+1, t.name)
+			text := fmt.Sprintf("SOUND %d OF %d: RELEASE %d %s", i+1, len(board.tracks), rows[t.id.release].number, t.name)
 			if n := nudgeText(board.nudge[t.id]); n != "" {
 				text += " - " + n
 			}

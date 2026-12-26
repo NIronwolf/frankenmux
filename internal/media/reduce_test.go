@@ -264,3 +264,15 @@ func TestSanitize(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestBitRate(t *testing.T) {
+	for tags, want := range map[string]int64{`"BPS": "7000"`: 7000, `"BPS-eng": "7000"`: 7000, `"title": "x"`: 9000} {
+		s, err := Parse([]byte(`{"streams":[{"codec_type":"video","tags":{` + tags + `}}],"format":{"format_name":"matroska,webm","bit_rate":"9000"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, whole := s.BitRate(); got != want || whole != (want == 9000) {
+			t.Errorf("%s: %d, the whole file's: %t", tags, got, whole)
+		}
+	}
+}

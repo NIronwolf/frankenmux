@@ -88,7 +88,7 @@ const (
 	readers = 4 // and files.
 
 	saveEvery = 20 * time.Second
-	cacheForm = 1 // Raise it when Facts or the reading of names means something else.
+	cacheForm = 2 // Raise it when Facts or the reading of names means something else.
 )
 
 type mark struct {
@@ -409,13 +409,9 @@ func (l *Library) buildLocked() {
 			nested = nested || strings.HasPrefix(f.Path, g.Path+string(filepath.Separator))
 		}
 	}
-	type group struct {
-		files []File
-		main  []bool
-	}
-	groups := map[string]*group{}
+	groups := map[string][]File{}
 	ids := map[string]string{} // The IMDb ID that goes with a title and year; "" if there are several.
-	each := func(do func(f *folder, file File)) {
+	each := func(do func(file File)) {
 		seen := map[string]bool{}
 		for _, f := range inner {
 			for _, file := range f.files {
@@ -425,11 +421,11 @@ func (l *Library) buildLocked() {
 					}
 					seen[file.Path] = true
 				}
-				do(f, file)
+				do(file)
 			}
 		}
 	}
-	each(func(_ *folder, file File) {
+	each(func(file File) {
 		if n := file.name; n.id != "" {
 			if id, ok := ids[n.key]; ok && id != n.id {
 				ids[n.key] = ""
@@ -438,39 +434,20 @@ func (l *Library) buildLocked() {
 			}
 		}
 	})
-	each(func(f *folder, file File) {
+	each(func(file File) {
 		key := cmp.Or(file.name.id, ids[file.name.key], file.name.key)
-		g := groups[key]
-		if g == nil {
-			g = &group{}
-			groups[key] = g
-		}
-		g.files, g.main = append(g.files, file), append(g.main, f.Main)
+		groups[key] = append(groups[key], file)
 	})
 	v.Total = len(groups)
-	for key, g := range groups {
-		if len(g.files) < 2 {
+	for key, files := range groups {
+		if len(files) < 2 {
 			continue
 		}
-		// The one in the main library first, then the largest.
-		order := make([]int, len(g.files))
-		for i := range order {
-			order[i] = i
-		}
-		slices.SortFunc(order, func(a, b int) int {
-			if g.main[a] != g.main[b] {
-				if g.main[a] {
-					return -1
-				}
-				return 1
-			}
-			return cmp.Or(cmp.Compare(g.files[b].Size, g.files[a].Size), strings.Compare(g.files[a].Path, g.files[b].Path))
-		})
-		title := Title{Key: key, Versions: make([]File, len(order)), Seen: l.marks[key].Seen, Done: l.marks[key].done(len(order))}
-		for i, at := range order {
-			title.Versions[i] = g.files[at]
-			title.Size += g.files[at].Size
-			if n := g.files[at].name; title.Name == "" || title.Year == 0 && n.year != 0 {
+		largestFirst(files)
+		title := Title{Key: key, Versions: files, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(files))}
+		for i, file := range files {
+			title.Size += file.Size
+			if n := file.name; title.Name == "" || title.Year == 0 && n.year != 0 {
 				title.Name, title.Year = n.title, n.year
 			}
 			facts, look := title.needs(i)
@@ -492,6 +469,21 @@ func (l *Library) buildLocked() {
 		v.Folders = append(v.Folders, FolderState{f.Folder, len(f.files), f.looking, f.problem})
 	}
 	l.view.Store(v)
+}
+
+// largestFirst sorts the versions of a title by bit rate, as the panel does with an open
+// title. Until all of them are read they go by size.
+func largestFirst(files []File) {
+	read := !slices.ContainsFunc(files, func(f File) bool { return f.Facts == nil && !f.failed })
+	rate := func(f File) int64 {
+		if !read || f.Facts == nil {
+			return 0
+		}
+		return cmp.Or(f.Facts.VideoRate, f.Facts.Rate)
+	}
+	slices.SortFunc(files, func(a, b File) int {
+		return cmp.Or(cmp.Compare(rate(b), rate(a)), cmp.Compare(b.Size, a.Size), strings.Compare(a.Path, b.Path))
+	})
 }
 
 // needs reports what is still to be read of a version: its facts, and its look if

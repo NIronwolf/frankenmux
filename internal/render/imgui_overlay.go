@@ -125,8 +125,9 @@ func showBar(b barState) {
 func showPanel(p panelState) {
 	o := &ov
 	for i := range p.sides {
-		if len(o.panel.rows) == 0 || p.sides[i] != o.panel.sides[i] {
-			o.show = p.sides[i] + 1
+		at := p.sides[i]
+		if len(o.panel.rows) == 0 || at != o.panel.sides[i] || p.rows[at].number != o.panel.rows[at].number {
+			o.show = at + 1
 		}
 	}
 	if p.sound != o.panel.sound {
@@ -479,7 +480,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	imgui.PopTextWrapPos()
 	buttons := imgui.FrameHeight() + 2*imgui.CurrentStyle().ItemSpacing().Y
 	imgui.BeginChildStrV("list", imgui.NewVec2(0, -buttons), 0, 0)
-	for i := range o.panel.rows {
+	for _, i := range inOrder(o.panel.rows) {
 		o.row(i, k)
 	}
 	o.takeScrollBar()
@@ -560,7 +561,7 @@ func (o *overlay) row(i int, k float32) {
 
 	x, y := at.X+pad, at.Y+pad
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+imgui.CurrentStyle().FramePadding().Y))
-	text(textDim, fmt.Sprint(i+1))
+	text(textDim, fmt.Sprint(r.number))
 	for side, word := range []string{"Left", "Right"} {
 		if o.panel.sides[side] != i || o.panel.alone {
 			continue

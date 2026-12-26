@@ -73,9 +73,9 @@ func readFile(ctx context.Context, path string) (readRelease, error) {
 
 // arrived is a drop that has been read.
 type arrived struct {
-	files []readRelease
-	side  int    // For a single file, else -1.
-	no    string // What to say about the files that are no videos, "" if all are.
+	files []readRelease // The largest first.
+	side  int           // For a single file, else -1.
+	no    string        // What to say about the files that are no videos, "" if all are.
 }
 
 // dropReader has the files that were dropped on the window read in the background, one
@@ -128,6 +128,7 @@ func readDrop(ctx context.Context, d dropped) arrived {
 			a.files = append(a.files, f)
 		}
 	}
+	slices.SortStableFunc(a.files, func(f, g readRelease) int { return largestFirst(weightOf(f.media), weightOf(g.media)) })
 	if len(d.paths) == 1 && len(paths) == 1 && slices.Equal(d.paths, paths) {
 		a.side = d.side
 	}

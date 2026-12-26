@@ -5,6 +5,8 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
@@ -55,8 +57,12 @@ func TestReleaseFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := releaseFacts(s), "1920x1080, H.264, 23.976 fps\nSDR, 12.3 Mb/s, 14.1 GB"; got != want {
+	if got, want := releaseFacts(s), "1920x1080, H.264, 23.976 fps\nSDR, 12.3 Mb/s total, 14.1 GB"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	s.Video[0].BitRate = media.Fact[int64]{Value: 11e6, Basis: media.BasisDeclared}
+	if got := releaseFacts(s); !strings.HasSuffix(got, "SDR, 11.0 Mb/s, 14.1 GB") {
+		t.Errorf("with the video's bit rate: %q", got)
 	}
 	if got := releaseFacts(media.Source{}); got != "No picture found in this file" {
 		t.Errorf("no video: %q", got)
@@ -113,5 +119,24 @@ func TestStoredPairSwapped(t *testing.T) {
 	}
 	if got, _ := loadPair(ctx, store, ab); !reflect.DeepEqual(got.Map, m) || got.RateOfB {
 		t.Errorf("locked turned round: %+v, want %+v", got, m)
+	}
+}
+
+func TestNumberRows(t *testing.T) {
+	rows := []panelRow{
+		{name: "low", weight: weight{1e6, 9}}, {name: "unread"}, {name: "high", weight: weight{5e6, 1}},
+		{name: "low, larger", weight: weight{1e6, 10}}, {name: "high again", weight: weight{5e6, 1}},
+	}
+	numberRows(rows)
+	if got := inOrder(rows); !slices.Equal(got, []int{2, 4, 3, 0, 1}) || rows[0].name != "low" || rows[0].number != 4 {
+		t.Fatalf("order %v, %+v", got, rows)
+	}
+	// One that is added has the last place until all are numbered again.
+	rows = append(rows, panelRow{number: 6, weight: weight{rate: 9e6}})
+	if got := inOrder(rows); got[5] != 5 {
+		t.Fatalf("added: %v", got)
+	}
+	if numberRows(rows); rows[5].number != 1 || rows[2].number != 2 {
+		t.Fatalf("numbered again: %+v", rows)
 	}
 }

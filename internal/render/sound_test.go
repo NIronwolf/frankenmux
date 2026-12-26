@@ -89,12 +89,26 @@ func TestSoundBoard(t *testing.T) {
 	}
 }
 
+// The tracks follow the list of releases, and what is selected and kept stays so.
+func TestSoundOrder(t *testing.T) {
+	b := soundBoardOf(trackID{0, 0}, trackID{0, 1}, trackID{1, 0})
+	b.choose(trackID{0, 1})
+	b.keep(trackID{1, 0})
+	releases := []panelRow{{name: "one", weight: weight{rate: 1}}, {name: "two", weight: weight{rate: 2}}}
+	numberRows(releases)
+	b.arrange(releases)
+	want := []trackRow{{release: "1  two", name: "x", kept: true, isFirst: true}, {release: "2  one", name: "x"}, {name: "x", now: true}}
+	if rows := b.soundRows(releases, func(soundTrack) string { return "" }); !slices.Equal(rows, want) {
+		t.Fatalf("got %+v\nwant %+v", rows, want)
+	}
+}
+
 func TestSoundRows(t *testing.T) {
 	b := soundBoardOf(trackID{0, 0}, trackID{0, 1}, trackID{1, 0})
 	b.choose(trackID{0, 1})
 	b.nudge[trackID{0, 1}] = -20
 	b.keep(trackID{1, 0})
-	rows := b.soundRows([]panelRow{{name: "one"}, {name: "two"}}, func(t soundTrack) string { return "note" })
+	rows := b.soundRows([]panelRow{{number: 1, name: "one"}, {number: 2, name: "two"}}, func(t soundTrack) string { return "note" })
 	want := []trackRow{
 		{release: "1  one", name: "x", note: "note"},
 		{name: "x", note: "note", nudge: "20 ms earlier", now: true},

@@ -18,7 +18,7 @@ package media
 
 // ProbeSchemaVersion identifies the shape and meaning of Source. Bump it when a
 // field is added, removed or reinterpreted, so cached probes can be told stale.
-const ProbeSchemaVersion = 2
+const ProbeSchemaVersion = 3
 
 // Source is everything probed from one file. Times are in seconds.
 type Source struct {
@@ -146,4 +146,15 @@ type OtherStream struct {
 	// container stores as a video stream.
 	Type  Opt[string] `json:"type"`
 	Codec Opt[string] `json:"codec"`
+}
+
+// BitRate is that of the first video stream, or of the whole file where the video's is
+// not known. It is 0 if neither is.
+func (s Source) BitRate() (bits int64, whole bool) {
+	if len(s.Video) > 0 {
+		if n, ok := s.Video[0].BitRate.Get(); ok {
+			return n, false
+		}
+	}
+	return s.Container.BitRate.Or(0), true
 }

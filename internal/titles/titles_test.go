@@ -51,6 +51,27 @@ func TestIdentify(t *testing.T) {
 	}
 }
 
+func TestLargestFirst(t *testing.T) {
+	of := func(path string, size, video, whole int64) File {
+		return File{Path: path, Size: size, Facts: &Facts{VideoRate: video, Rate: whole}}
+	}
+	files := []File{of("a", 9, 1e6, 8e6), of("b", 1, 5e6, 6e6), of("c", 2, 0, 3e6), of("d", 3, 0, 3e6), {Path: "e", Size: 99, failed: true}}
+	order := func() (s string) {
+		largestFirst(files)
+		for _, f := range files {
+			s += f.Path
+		}
+		return
+	}
+	if got := order(); got != "bdcae" {
+		t.Errorf("by bit rate: %s", got)
+	}
+	files[4].failed = false // Still to be read.
+	if got := order(); got != "eadcb" {
+		t.Errorf("by size: %s", got)
+	}
+}
+
 func TestEasy(t *testing.T) {
 	eng, fre := Track{Sound: true, Language: "eng", Channels: 6}, Track{Language: "fre"}
 	big := &Facts{Width: 1920, Height: 1080, VideoRate: 9e6, Tracks: []Track{eng, fre}}
@@ -189,7 +210,7 @@ func settled(t testing.TB, l *Library) *View {
 
 func TestLibrary(t *testing.T) {
 	state, a, b, c := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-	put(t, a, "Amber Road (1999)/Amber Road (1999) {imdb-tt0000011} 1080p.mkv", "large one")
+	first := put(t, a, "Amber Road (1999)/Amber Road (1999) {imdb-tt0000011} 1080p.mkv", "large one")
 	put(t, a, "Amber Road (1999)/Deleted Scenes/one.mkv", "x")
 	put(t, a, "Amber Road (1999)/Amber Road (1999) {imdb-tt0000011} 1080p-trailer.mkv", "x")
 	put(t, a, "Amber Road (1999)/Amber Road (1999) {imdb-tt0000011}.srt", "x")
@@ -228,8 +249,8 @@ func TestLibrary(t *testing.T) {
 	if got := describe(v); got != want || v.Total != 6 || len(v.Folders) != 3 || v.Titles[0].Key != "tt0000011" {
 		t.Errorf("got %q, %+v", got, v)
 	}
-	if v.Titles[0].Versions[0].Path != second {
-		t.Error("the version in the main library is not the first")
+	if v.Titles[0].Versions[0].Path != first {
+		t.Error("the largest version is not the first")
 	}
 	probed, looked := r.take()
 	if len(probed) != 6 || slices.Contains(probed, "Single (2000).mkv") || !slices.Equal(looked, []string{"Cold River (2001) copy.mkv", "Cold River (2001).broken.mkv"}) {

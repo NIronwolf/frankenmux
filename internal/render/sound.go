@@ -83,7 +83,7 @@ type soundTrack struct {
 
 // soundBoard is what is selected and marked. It belongs to the playback loop.
 type soundBoard struct {
-	tracks []soundTrack // By release, in the order of the file.
+	tracks []soundTrack // By release as they are listed, in the order of the file.
 	now    trackID      // The one that is heard.
 	last   trackID      // The one before it.
 	chosen bool         // By the user; until then it is the left release's default.
@@ -102,6 +102,13 @@ func newSoundBoard() soundBoard {
 func (b *soundBoard) add(tracks []soundTrack) {
 	b.tracks = append(b.tracks, tracks...)
 	slices.SortStableFunc(b.tracks, func(x, y soundTrack) int { return cmp.Compare(x.id.release, y.id.release) })
+}
+
+// arrange has the tracks in the order in which the releases are listed.
+func (b *soundBoard) arrange(rows []panelRow) {
+	slices.SortStableFunc(b.tracks, func(x, y soundTrack) int {
+		return cmp.Compare(rows[x.id.release].number, rows[y.id.release].number)
+	})
 }
 
 func (b *soundBoard) at(id trackID) int {
@@ -249,13 +256,13 @@ type trackRow struct {
 }
 
 // soundRows is the list the panel shows. note gives trackNote for a track.
-func (b *soundBoard) soundRows(names []panelRow, note func(soundTrack) string) []trackRow {
+func (b *soundBoard) soundRows(releases []panelRow, note func(soundTrack) string) []trackRow {
 	rows := make([]trackRow, len(b.tracks))
 	for i, t := range b.tracks {
 		rows[i] = trackRow{name: t.name, facts: t.facts, note: note(t), nudge: nudgeText(b.nudge[t.id]),
 			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: t.id == b.defaultTrack()}
 		if t.id.n == 0 {
-			rows[i].release = fmt.Sprintf("%d  %s", t.id.release+1, names[t.id.release].name)
+			rows[i].release = fmt.Sprintf("%d  %s", releases[t.id.release].number, releases[t.id.release].name)
 		}
 	}
 	return rows

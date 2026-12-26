@@ -160,6 +160,19 @@ func TestDropFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	// Of files that come together the largest is on the left.
+	go func() { done <- Run(Options{Duration: 20, StartPaused: true}) }()
+	time.Sleep(time.Second)
+	injectDrop(10, 10, third, first, second)
+	until("three at once", func() bool {
+		p := shown()
+		return list(3, 0, 1)() && p.rows[0].facts != "" && p.rows[0].name == shortNames([]string{second, first, third})[0]
+	})
+	injectKey(keyQuit, 1, 0)
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+
 	// An empty window can be closed again.
 	go func() { done <- Run(Options{Duration: 20}) }()
 	time.Sleep(time.Second)

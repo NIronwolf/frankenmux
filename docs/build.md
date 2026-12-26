@@ -116,8 +116,9 @@ Windows: see [below](#open-with-on-windows).
 you added. Drop a folder on the list, or press A and type or paste its path (Ctrl+V). The folders are at the right. Each is
 one of two types: *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
 goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
-are one title. The versions of a title can be in different folders of the same type. One folder can be the main library; its version is
-then the first one, on the left. Otherwise the largest is.
+are one title. The versions of a title can be in different folders of the same type. They are in order of
+bit rate, so the largest opens on the left and the next on the right. Until the media information is read they go by file size.
+One folder can be marked as the main library, which changes nothing here yet.
 
 The folders are looked through in the background at each start, while the list from the last time is already there. The media information is
 read only for titles with several versions, and only for new or changed files. Nothing is synced ahead of time.
@@ -154,7 +155,10 @@ bin/frankenmux-wipe 'release 1.mkv' 'release 2.mkv' 'release 3.mkv'
 
 The first two are shown left and right (A and B in the status strip). A panel beside the film
 lists all of them with the part of the name that differs, the size, codec, picture rate, SDR or
-HDR, bit rate and file size, and which one is on the left and right. A long list scrolls inside
+HDR, bit rate and file size, and which one is on the left and right. The bit rate is that of the video;
+where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
+as soon as all files are read, and again after files are added. That changes the numbers, but not what is shown, picked or heard.
+The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside
 the panel. To put another release on a side:
 
 - click it for the right side, Shift+click for the left;

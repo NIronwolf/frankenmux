@@ -2,9 +2,11 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
@@ -37,7 +39,7 @@ func isReleaseKey(key int) bool {
 	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyKeep || key >= keyPutRelease && key < keyPutTrack
 }
 
-// nextRelease is the release step away from from in a list of n, going round at the
+// nextRelease is the place step away from from in a list of n, going round at the
 // ends and passing over skip, which is on the other side.
 func nextRelease(from, step, skip, n int) int {
 	for {
@@ -59,9 +61,44 @@ func putRelease(sides [2]int, i, side int) [2]int {
 
 // panelRow is one release in the list.
 type panelRow struct {
+	number int // Its place in the list, from 1. Everything else goes by the index.
+	weight
 	name  string
 	facts string // Two lines; empty until the file is read.
 	title string // The film's, if the file has it.
+}
+
+// weight is what the list is in order of: the bit rate, and the size where that is the same.
+type weight struct{ rate, size int64 }
+
+func weightOf(s media.Source) weight {
+	rate, _ := s.BitRate()
+	return weight{rate, s.Container.Size.Or(0)}
+}
+
+// largestFirst is for sorting.
+func largestFirst(a, b weight) int {
+	return cmp.Or(cmp.Compare(b.rate, a.rate), cmp.Compare(b.size, a.size))
+}
+
+// numberRows gives the rows their places, largest first. The rows stay where they are, so
+// nothing that goes by their index notices.
+func numberRows(rows []panelRow) {
+	order := inOrder(rows)
+	slices.SortStableFunc(order, func(a, b int) int { return largestFirst(rows[a].weight, rows[b].weight) })
+	for n, i := range order {
+		rows[i].number = n + 1
+	}
+}
+
+// inOrder is the indexes of the rows as they are listed.
+func inOrder(rows []panelRow) []int {
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rows[a].number, rows[b].number) })
+	return order
 }
 
 // panelState is what the panel shows.
@@ -153,12 +190,12 @@ func releaseFacts(s media.Source) string {
 	if k := kindNames[v.Color.Class.Kind]; k != "" {
 		data = append(data, k)
 	}
-	bits, ok := v.BitRate.Get()
-	if !ok {
-		bits, ok = s.Container.BitRate.Get()
-	}
-	if ok {
-		data = append(data, fmt.Sprintf("%.1f Mb/s", float64(bits)/1e6))
+	if bits, whole := s.BitRate(); bits > 0 {
+		rate := fmt.Sprintf("%.1f Mb/s", float64(bits)/1e6)
+		if whole { // With the sound and all else.
+			rate += " total"
+		}
+		data = append(data, rate)
 	}
 	if size, ok := s.Container.Size.Get(); ok {
 		if size >= 1e9 {
