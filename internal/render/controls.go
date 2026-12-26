@@ -252,8 +252,8 @@ var (
 		{keys: "G / Shift+G", action: "pick the right / left version, or take the mark away", edge: "pick the right / left", panel: true},
 		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the picture"},
 		{keys: "Files dropped", action: "added to the list, a folder's videos too; one file dropped on a half of the picture also goes to that side", edge: "added to the list"},
-		{keys: "Mouse on the picture", action: "the split follows it; a click holds the split, another lets it follow again; a drag moves the window; a double click maximizes or restores it"},
-		{keys: "Click picture", edge: "hold the split, or let it go"},
+		{keys: "Mouse on the picture", action: "a click lets the split follow it, another holds the split; a drag moves the window; a double click maximizes or restores it"},
+		{keys: "Click picture", edge: "let the split go, or hold it"},
 		{keys: "Y", action: "manual sync: step the two pictures until they match"},
 		{keys: "Shift+Y", action: "find the automatic sync again", edge: "find the sync again"},
 		{keys: "Backspace", action: "undo the automatic or locked sync", edge: "undo the sync"},
@@ -363,7 +363,7 @@ func keySections(manual, sound bool) []keySection {
 // helpText is printed to stdout by the help key where the window cannot show the keys.
 func helpText(manual, sound bool) string {
 	var b strings.Builder
-	b.WriteString("frankenmux wipe hotkeys\n")
+	b.WriteString("frankenmux hotkeys\n")
 	for _, s := range keySections(manual, sound) {
 		fmt.Fprintf(&b, "%s\n", s.title)
 		for _, h := range s.keys {

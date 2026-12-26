@@ -96,6 +96,8 @@ func TestInfoOverFilm(t *testing.T) {
 	})
 	l, r := apart("the window")
 	x, y := (l.x0+l.x1)/2, (l.y0+l.y1)/2
+	injectMouse(x-30, y, true, 0) // Lets the split go.
+	injectMouse(x-30, y, false, 0)
 	injectMove(x, y)
 	rest()
 	if at, _, _ := splitState(); math.Abs(at-(x-l.x0)/(r.x1-l.x0)) > .01 {

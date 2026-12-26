@@ -21,6 +21,7 @@ void pump_events(void);
 void wake_main(void); // Windows only; does nothing elsewhere
 float split(void);
 int split_held(void);     // a click holds the split where it is
+void split_start(void); // window thread: held in the middle, as a title starts
 float split_line(void);   // how much of the line at the split shows, 0 to 1
 void film_move(double x, double y); // window thread: the mouse, in window coordinates
 void film_button(int pressed);      // and its left button

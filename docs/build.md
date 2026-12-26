@@ -308,10 +308,10 @@ IN REFERENCE`, and so does `FULL SCAN DONE`. Long messages
 are cut at a word boundary with `...`; the console keeps the full text. Runs with
 `--measure` keep the three-line strip and show none of this. Enter first settles a hold that was just released (its last picture can still land) before it reads the pair.
 
-The vertical split follows the mouse over the picture, without a click. A thin white line marks
-it and fades out about a second after the mouse rests. The split stays where it was
-when the mouse leaves the picture, and the row, the panel and the buttons do not move it. A click on the
-picture (press and let go in place) holds the split; another click lets it follow again, from the next time the mouse moves. A double click leaves the split alone. The split
+The vertical split is held in the middle when a title opens. A click on the picture (press and
+let go in place) lets it follow the mouse, from the next time the mouse moves; another click holds it
+where it is. A thin white line marks it and fades out about a second after the mouse rests. The
+split stays where it was when the mouse leaves the picture, and the row, the panel and the buttons do not move it. A double click leaves the split alone. The split
 keeps still while the button is down, and a drag moves the window instead. The sound
 panel shows one picture, without a split. D prints all effective
 mpv options for both cores to stdout; `--debug` also prints them at startup.

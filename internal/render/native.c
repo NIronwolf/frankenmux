@@ -368,6 +368,8 @@ static void split_follow(void) {
   split_shown = glfwGetTime();
   if (!split_hold) wipe = at;
 }
+// A title starts with the split held in the middle; a click lets it follow the mouse.
+void split_start(void) { wipe = .5; split_hold = 1; split_shown = click_at = -1e9; }
 static int on_wayland(void);
 extern void frankenmuxDrop(int count, char **paths, int side);
 // On Wayland only the desktop moves and resizes windows, and the official GLFW has no
@@ -1054,6 +1056,13 @@ int window_open(int w, int h, int visible) {
     // its first picture anyway.
     if (!on_wayland()) visible = 0;
   }
+  // The desktop finds the name and icon of the program by these, in the menu entry of the
+  // same name (packaging/frankenmux.desktop). Without them GNOME took it for another one.
+#ifdef GLFW_WAYLAND_APP_ID
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, "frankenmux");
+#endif
+  glfwWindowHintString(GLFW_X11_CLASS_NAME, "frankenmux");
+  glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "frankenmux");
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -1063,7 +1072,7 @@ int window_open(int w, int h, int visible) {
   glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
   glfwWindowHint(GLFW_DECORATED, GLFW_FALSE); // As in mpv: only the picture and the controls.
   canvas_w = w; canvas_h = h;
-  window = glfwCreateWindow(w, h, "frankenmux wipe", 0, 0);
+  window = glfwCreateWindow(w, h, "frankenmux", 0, 0);
   if (!window) {
     glfwTerminate();
     return -2;
@@ -1076,8 +1085,8 @@ int window_open(int w, int h, int visible) {
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
   glfwSetDropCallback(window, on_drop);
-  wipe = .5; split_shown = -1e9;
-  mouse_x = mouse_y = -1; film_pressed = split_hold = 0; click_at = -1e9;
+  mouse_x = mouse_y = -1; film_pressed = 0;
+  split_start();
 #ifdef __linux__
   edge_shown = 0;
   memset(edge_cursors, 0, sizeof(edge_cursors)); // glfwTerminate has destroyed them.

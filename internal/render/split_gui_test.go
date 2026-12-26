@@ -82,10 +82,15 @@ func TestSplitFollows(t *testing.T) {
 	line := func() float64 { _, _, l := splitState(); return l }
 	move := func(px, py float64) { injectMove(px, py) }
 
-	split("at the start", .5, false)
+	split("at the start", .5, true)
 	if line() != 0 {
 		t.Error("a line before the mouse has moved")
 	}
+	move(x(.8), y)
+	split("the mouse on the film at the start", .5, true)
+	injectMouse(x(.8), y, true, 0)
+	injectMouse(x(.8), y, false, 0)
+	split("let go", .5, false)
 	move(x(.3), y)
 	split("the mouse on the film", .3, false)
 	if line() != 1 {

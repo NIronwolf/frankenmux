@@ -629,6 +629,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 	}
 	onMain(func() {
+		C.split_start()
 		if s.shown {
 			dress(0)
 			return
