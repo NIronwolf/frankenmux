@@ -22,12 +22,12 @@ For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
 
 `make wipe` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
-let the mouse move its window, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
+let the mouse move its window, and to know which half of the film a file is dropped on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
 adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
 curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
 `curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev`.
 
-A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only dragging on Wayland. To
+A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only those two things on Wayland (a dropped file is just added to the list). To
 test with ours (`CGO_LDFLAGS` is needed: Go's build cache does not notice what pkg-config finds):
 
 ```sh
@@ -99,6 +99,18 @@ that fits is that of the display the desktop chose then. The desktop alone place
 the window: after growing it may reach past the edge of the screen. Full screen
 goes to the first display, and GNOME may maximize a window that opens almost as large as
 the display (black bars at the sides; the size keys undo that).
+
+**Opening files.** Files and folders can be given on the command line or dropped on the window. A folder stands for
+the videos in it (`.mkv`, `.mp4`, `.m2ts` and the like, not in folders inside it). Without any file the window opens
+and waits for some. One file is shown alone until there is a second; the keys and buttons that need two say so. What is
+dropped is added to the list of releases and disturbs nothing that plays. A single file dropped on the left or right half of
+the film goes to that side too. A file that is in the list already is not added again, and one that is no video is
+refused with a line over the picture.
+
+`make install-desktop` offers `bin/frankenmux-wipe` under "Open with" for videos on Linux, for this user, and
+`make uninstall-desktop` takes that back. The program must stay where it is. The default player stays the same: where the
+desktop would take the new program because none was chosen by hand, the one it used before is written down as the choice.
+Windows: see [below](#open-with-on-windows).
 
 **Several releases.** Give two or more files of one film:
 
@@ -366,6 +378,19 @@ know. Keep the UCRT64 DLLs discoverable through PATH; `imgui` adds `libstdc++-6.
 `libgcc_s_seh-1.dll`, which come with the compiler. The Windows GL entry points are
 resolved through GLFW. See [Windows runtime evidence](runtime-windows.md) for
 native build results and remaining owner checks.
+
+### Open with on Windows
+
+```sh
+bin/frankenmux-wipe.exe --register-open-with
+bin/frankenmux-wipe.exe --unregister-open-with
+```
+
+The first offers the program, where it is now, under "Open with" for video files; the second takes that back. Both write
+only to the user's own part of the registry and leave the default player alone. Started from there, the program needs
+its DLLs, `ffmpeg` and `ffprobe` in the PATH of the user, not only in that of the MSYS2 shell. Windows starts it once for each
+selected file, with `--open-with`: the first waits until no other has come for a second and opens
+all of them in one window, in the order of their names. They find each other through small files in `opening` in the cache directory.
 
 For an Optimus high-performance driver hint, build a separate executable:
 `go build -tags "mpvgl imgui optimus" -o bin/frankenmux-wipe-nvidia.exe ./cmd/frankenmux-wipe`.

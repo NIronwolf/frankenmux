@@ -71,7 +71,7 @@ SOFTWARE.
 ## GLFW
 
 zlib licence, which is GPL-compatible. `make wipe` on Linux links an **altered** GLFW 3.5.1 statically: the official source plus
-`third_party/glfw/drag.patch`, which adds the function `glfwDragWaylandWindow`. The patch and the added code are marked as
+`third_party/glfw/drag.patch`, which adds the function `glfwDragWaylandWindow` and gives the place of a drop on Wayland. The patch and the added code are marked as
 a change by this project. Only the patch is in this repository. Other builds use the system's or MSYS2's unaltered GLFW.
 A release must ship this notice and say that its GLFW is altered.
 

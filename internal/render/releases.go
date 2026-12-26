@@ -29,6 +29,9 @@ const (
 	keyMarkRelease = 4000
 )
 
+// dropAnother is said while there is only one release.
+const dropAnother = "DROP ANOTHER FILE TO COMPARE WITH"
+
 // isReleaseKey reports whether a key or click is about the list of releases.
 func isReleaseKey(key int) bool {
 	return key == keyNextRelease || key == keyPrevRelease || key == keySwapSides || key == keyKeep || key >= keyPutRelease && key < keyPutTrack
@@ -66,6 +69,7 @@ type panelState struct {
 	rows   []panelRow
 	sides  [2]int // The releases on the left and right.
 	picked int    // -1 for none.
+	alone  bool   // There is one release, and nothing to compare it with yet.
 
 	// The sound panel is there instead of the list of releases.
 	sound  bool
@@ -92,6 +96,9 @@ func shortNames(paths []string) []string {
 		if count[names[i]] > 1 {
 			names[i] = filepath.Base(filepath.Dir(p)) + "/" + names[i]
 		}
+	}
+	if len(names) == 1 {
+		return names
 	}
 	common := names[0]
 	for _, n := range names {

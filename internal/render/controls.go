@@ -251,6 +251,7 @@ var (
 		{keys: "X", action: "swap left and right", edge: "swap left and right", panel: true},
 		{keys: "G / Shift+G", action: "pick the right / left release, or take the mark away", edge: "pick the right / left", panel: true},
 		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the film"},
+		{keys: "Files dropped", action: "added to the list, a folder's videos too; one file dropped on a half of the film also goes to that side", edge: "added to the list"},
 		{keys: "Mouse on the film", action: "the split follows it; a click holds the split, another lets it follow again; a drag moves the window; a double click maximizes or restores it"},
 		{keys: "Click film", edge: "hold the split, or let it go"},
 		{keys: "Y", action: "manual sync: step the two pictures until they match"},

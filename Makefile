@@ -2,7 +2,7 @@ SHELL := bash
 VERSION := $(shell git describe --tags --always --dirty)
 LDFLAGS := -X gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo.Version=$(VERSION)
 
-.PHONY: wipe wipe-windows-cross wipe-imgui-windows-cross fmt vet test build build-windows license licenses check
+.PHONY: wipe install-desktop uninstall-desktop wipe-windows-cross wipe-imgui-windows-cross fmt vet test build build-windows license licenses check
 fmt:
 	@files=$$(gofmt -l $$(find . -name '*.go' -not -path './local/*')); if [[ -n "$$files" ]]; then printf '%s\n' "$$files"; exit 1; fi
 vet:
@@ -23,6 +23,12 @@ wipe:
 	  export PKG_CONFIG_PATH="$$prefix/lib/pkgconfig:$$PKG_CONFIG_PATH" CGO_LDFLAGS="-O2 -g -L$$prefix/lib"; \
 	fi; \
 	CGO_ENABLED=1 go build -tags '$(WIPE_TAGS)' -o bin/frankenmux-wipe ./cmd/frankenmux-wipe
+# Offer the program, where it is now, under "Open with" for videos (Linux, this user only).
+# It is never made the default player.
+install-desktop:
+	scripts/open-with.sh install bin/frankenmux-wipe
+uninstall-desktop:
+	scripts/open-with.sh remove
 # Cross-compile the native Windows renderer (tags mpvgl, cgo) on Linux with mingw-w64
 # GCC/G++ and MSYS2 UCRT64 mpv/GLFW import libraries. This catches Windows-only compile and
 # link errors. It runs nothing: Windows tests still only run on the Windows laptop.

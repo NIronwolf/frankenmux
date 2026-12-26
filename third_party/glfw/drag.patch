@@ -3,7 +3,8 @@ Copyright (c) 2002-2006 Marcus Geelnard, Copyright (c) 2006-2019 Camilla Löwy,
 under the zlib licence; so is this change.
 
 It adds one function, glfwDragWaylandWindow. A Wayland window can only be moved or
-resized through its xdg_toplevel, which GLFW does not give out.
+resized through its xdg_toplevel, which GLFW does not give out. And glfwGetCursorPos in a
+drop callback gives the place of the drop on Wayland too.
 
 --- a/include/GLFW/glfw3native.h
 +++ b/include/GLFW/glfw3native.h
@@ -45,7 +46,41 @@ resized through its xdg_toplevel, which GLFW does not give out.
  
      if (wl_pointer_get_version(pointer) >= WL_POINTER_FRAME_SINCE_VERSION)
      {
-@@ -3616,5 +3614,39 @@
+@@ -2202,6 +2200,9 @@
+                 _glfw.wl.dragOffer = offer;
+                 _glfw.wl.dragFocus = window;
+                 _glfw.wl.dragSerial = serial;
++                // frankenmux: the pointer itself is not reported during a drag
++                window->wl.cursorPosX = wl_fixed_to_double(x);
++                window->wl.cursorPosY = wl_fixed_to_double(y);
+ 
+                 wl_data_offer_accept(offer, serial, "text/uri-list");
+             }
+@@ -2235,6 +2236,12 @@
+                                    wl_fixed_t x,
+                                    wl_fixed_t y)
+ {
++    // frankenmux: for the place of a drop
++    if (_glfw.wl.dragFocus)
++    {
++        _glfw.wl.dragFocus->wl.cursorPosX = wl_fixed_to_double(x);
++        _glfw.wl.dragFocus->wl.cursorPosY = wl_fixed_to_double(y);
++    }
+ }
+ 
+ static void dataDeviceHandleDrop(void* userData,
+@@ -2250,6 +2257,10 @@
+         char** paths = _glfwParseUriList(string, &count);
+         if (paths)
+         {
++            // frankenmux: as on Windows, the place comes before the drop
++            _glfwInputCursorPos(_glfw.wl.dragFocus,
++                                _glfw.wl.dragFocus->wl.cursorPosX,
++                                _glfw.wl.dragFocus->wl.cursorPosY);
+             _glfwInputDrop(_glfw.wl.dragFocus, count, (const char**) paths);
+ 
+             for (int i = 0; i < count; i++)
+@@ -3616,5 +3627,39 @@
      return window->wl.surface;
  }
  

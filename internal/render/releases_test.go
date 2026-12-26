@@ -17,6 +17,7 @@ func TestShortNames(t *testing.T) {
 		{[]string{"d/Film (1978) [WEB].mkv", "d/Film (1978) [DVD].mkv"}, []string{"[WEB]", "[DVD]"}},
 		{[]string{"one/film.mkv", "two/film.mkv", "two/other.mkv"}, []string{"one/film", "two/film", "other"}},
 		{[]string{"d/Film.mkv", "d/Film.2160p.mkv"}, []string{"Film", "Film.2160p"}},
+		{[]string{"d/Film.1978.1080p.mkv"}, []string{"Film.1978.1080p"}},
 		{[]string{"d/a.mkv", "d/a.mkv"}, []string{"a", "a"}},
 		{[]string{"d/Été.x.mkv", "d/Èté.x.mkv"}, []string{"Été.x", "Èté.x"}},
 	} {

@@ -7,11 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/opening"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/render"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
 	"math"
 	"os"
+	"path/filepath"
 )
 
 func main() {
@@ -63,7 +65,32 @@ func run() error {
 	flag.Var(timeline.RateFlag(&alignment.FPS), "aligned-fps", "explicit assertion: constant content cadence with no edits (requires both frame anchors); decimal or N/D, 23.976/29.97/59.94 mean 24000/1001 etc.")
 	flag.Float64Var(&alignment.Anchors[0], "aligned-frame-a", math.NaN(), "local PTS of an explicitly identified corresponding picture in A")
 	flag.Float64Var(&alignment.Anchors[1], "aligned-frame-b", math.NaN(), "local PTS of that corresponding picture in B")
+	var openWith, register, unregister bool
+	flag.BoolVar(&openWith, "open-with", false, "for the \"Open with\" menu of Windows, which starts the program once for each file: files that come within about a second share one window")
+	flag.BoolVar(&register, "register-open-with", false, "Windows: offer this program under \"Open with\" for videos, for this user; the default player stays as it is")
+	flag.BoolVar(&unregister, "unregister-open-with", false, "Windows: take that back")
 	flag.Parse()
+	switch {
+	case register:
+		return opening.Register()
+	case unregister:
+		return opening.Unregister()
+	}
+	files := flag.Args()
+	if openWith {
+		dir, err := cache.ResolveDir("")
+		mine := true
+		if err == nil {
+			files, mine, err = opening.Gather(filepath.Join(dir, "opening"), files, opening.Quiet)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "frankenmux-wipe: files opened together may get a window each:", err)
+		}
+		if !mine {
+			return nil // Another process shows them.
+		}
+	}
+	files = opening.Expand(files)
 	alignmentRequested, fixtureRequested, vsyncRequested, offsetRequested := false, false, false, false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "vsync" {
@@ -233,8 +260,13 @@ func run() error {
 		if o.Duration == 0 && o.Measure {
 			o.Duration = 60
 		}
-	} else if flag.NArg() == 2 || flag.NArg() > 2 && !o.Measure {
-		o.Paths, o.More = [2]string{flag.Arg(0), flag.Arg(1)}, flag.Args()[2:]
+	} else if !o.Measure || len(files) == 2 {
+		// With one file it is shown alone, and with none the window waits for files.
+		if n := copy(o.Paths[:], files); n == 2 {
+			o.More = files[2:]
+		} else if alignmentRequested || offsetRequested {
+			return fmt.Errorf("a sync on the command line needs two releases")
+		}
 		// A sync given on the command line is the one to use, for the pair it was given for.
 		o.AutoSyncOthers = !noAutoSync && !o.Measure
 		o.AutoSync = o.AutoSyncOthers && !alignmentRequested && !offsetRequested
@@ -253,8 +285,8 @@ func run() error {
 		if o.Measure && o.Duration == 0 {
 			o.Duration = 60
 		}
-	} else if !o.Diag {
-		return fmt.Errorf("provide two or more releases of one film (exactly two with --measure), or --measure / --diag")
+	} else {
+		return fmt.Errorf("--measure takes exactly two files, or none")
 	}
 	return render.Run(o)
 }

@@ -185,6 +185,8 @@ type barState struct {
 	help  bool // Every button shows its shortcut.
 	sound bool // The sound panel is the one in use.
 
+	empty bool // There is no file yet: only a word about dropping some.
+
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
 

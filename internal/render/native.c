@@ -351,6 +351,16 @@ static int on_film(double *at) {
   *at = x / r.w;
   return 1;
 }
+int film_side(double x, double y) {
+  int w, h;
+  unsigned long long g = geometry;
+  rect r = picture_rect(g);
+  glfwGetWindowSize(window, &w, &h);
+  if (w <= 0 || h <= 0) return -1;
+  x = x * geometry_w(g) / w - r.x; y = y * geometry_h(g) / h - (geometry_h(g) - r.y - r.h);
+  if (x < 0 || x >= r.w || y < 0 || y >= r.h) return -1;
+  return x >= r.w / 2.;
+}
 static void split_follow(void) {
   double at;
   if (single || !on_film(&at)) return;
@@ -358,6 +368,7 @@ static void split_follow(void) {
   if (!split_hold) wipe = at;
 }
 static int on_wayland(void);
+extern void frankenmuxDrop(int count, char **paths, int side);
 // On Wayland only the desktop moves and resizes windows, and the official GLFW has no
 // call to ask it to. Ours does (third_party/glfw/drag.patch, which make wipe builds in);
 // with the system's this is NULL, and Meta + drag is what remains.
@@ -431,6 +442,17 @@ int edge_press(double x, double y) {
 static void edge_cursor(double x, double y) { (void)x; (void)y; }
 int edge_press(double x, double y) { (void)x; (void)y; return 0; }
 #endif
+// Files dropped on the window. The official GLFW does not know where on Wayland.
+static void on_drop(GLFWwindow *w, int count, const char **paths) {
+  double x, y;
+  if (measuring) return;
+  glfwGetCursorPos(w, &x, &y);
+  int side = film_side(x, y);
+#ifdef __linux__
+  if (on_wayland() && !glfwDragWaylandWindow) side = -1;
+#endif
+  frankenmuxDrop(count, (char **)paths, side);
+}
 void film_move(double x, double y) {
   edge_cursor(x, y);
   // While the window goes along, the mouse can be at the same place in it each time.
@@ -723,22 +745,24 @@ static void task_window_close(void) {
 // narrow band inside each edge resizes; the corners reach further.
 static WNDPROC glfw_proc;
 static LRESULT CALLBACK on_window_message(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-  if (msg == WM_NCCALCSIZE) {
-    // A window over the whole display would keep a taskbar that hides itself from coming
-    // up: leave it a line of pixels at its edge.
-    RECT *r = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+  if (msg == WM_NCCALCSIZE) return 0;
+  if (msg == WM_GETMINMAXINFO) {
+    // A window over the whole display counts as full screen, which keeps a taskbar that
+    // hides itself from coming up: a maximized one leaves it a line of pixels at its edge.
+    LRESULT result = CallWindowProcW(glfw_proc, w, msg, wp, lp);
+    MINMAXINFO *most = (MINMAXINFO *)lp;
     MONITORINFO m = {sizeof(m)};
-    if (IsZoomed(w) && !glfwGetWindowMonitor(window) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &m))
+    if (!glfwGetWindowMonitor(window) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &m))
       for (UINT edge = ABE_LEFT; edge <= ABE_BOTTOM; edge++) {
         APPBARDATA bar = {sizeof(bar)};
         bar.uEdge = edge; bar.rc = m.rcMonitor;
         if (!SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar)) continue;
-        if (edge == ABE_LEFT) r->left += 2;
-        if (edge == ABE_TOP) r->top += 2;
-        if (edge == ABE_RIGHT) r->right -= 2;
-        if (edge == ABE_BOTTOM) r->bottom -= 2;
+        if (edge == ABE_LEFT) most->ptMaxPosition.x += 2;
+        if (edge == ABE_TOP) most->ptMaxPosition.y += 2;
+        if (edge == ABE_LEFT || edge == ABE_RIGHT) most->ptMaxSize.x -= 2;
+        else most->ptMaxSize.y -= 2;
       }
-    return 0;
+    return result;
   }
   if (msg == WM_NCHITTEST && !IsZoomed(w) && !glfwGetWindowMonitor(window)) {
     RECT r;
@@ -1011,6 +1035,7 @@ int window_open(int w, int h, int visible) {
   composed_ids[0] = composed_ids[1] = -1;
   readback_period = 1; readback_tick = 0;
   glfwSetKeyCallback(window, on_key);
+  glfwSetDropCallback(window, on_drop);
   wipe = .5; split_shown = -1e9;
   mouse_x = mouse_y = -1; film_pressed = split_hold = 0; click_at = -1e9;
 #ifdef __linux__

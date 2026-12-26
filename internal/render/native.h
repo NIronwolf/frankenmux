@@ -24,6 +24,7 @@ int split_held(void);     // a click holds the split where it is
 float split_line(void);   // how much of the line at the split shows, 0 to 1
 void film_move(double x, double y); // window thread: the mouse, in window coordinates
 void film_button(int pressed);      // and its left button
+int film_side(double x, double y);  // window thread: the half of the film at a place, 0 left, 1 right, -1 for neither
 int edge_press(double x, double y); // a press at the window's edge that resizes it, and is nothing else
 void show_single(int on); // the left picture alone
 void title(const char *);

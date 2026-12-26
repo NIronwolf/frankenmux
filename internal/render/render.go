@@ -16,7 +16,6 @@ import "C"
 import (
 	"context"
 	"fmt"
-	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"math"
 	"os/exec"
@@ -431,23 +430,33 @@ func run(o Options, startupOnly bool) error {
 			return nil
 		}
 	}
-	for i := range o.Paths {
-		p, err := filepath.Abs(o.Paths[i])
-		if err != nil {
-			return err
+	var releases []string // Every release in the list; o.Paths is the pair shown.
+	for _, p := range slices.Concat(o.Paths[:], o.More) {
+		if p == "" { // There is none, or only one.
+			continue
 		}
-		o.Paths[i] = p
-	}
-	releases := o.Paths[:2:2] // Every release in the list; o.Paths is the pair shown.
-	for _, p := range o.More {
 		p, err := filepath.Abs(p)
 		if err != nil {
 			return err
 		}
 		releases = append(releases, p)
 	}
-	releases = slices.Clone(releases)
+	if o.Measure && len(releases) < 2 {
+		return fmt.Errorf("measurement needs two files")
+	}
 	sides, picked := [2]int{0, 1}, -1 // The releases on the left and right, and the picked one.
+	// alone is that there is one release only. It is on both sides then, so that everything
+	// goes on as with a pair, and the left picture is shown.
+	alone := false
+	open := func() {
+		if alone = len(releases) == 1; alone {
+			sides = [2]int{0, 0}
+		}
+		o.Paths = [2]string{releases[sides[0]], releases[sides[1]]}
+	}
+	if len(releases) > 0 {
+		open()
+	}
 	var cs [2]core
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -499,6 +508,23 @@ func run(o Options, startupOnly bool) error {
 
 	natural := [2]int{o.CanvasWidth, o.CanvasHeight}
 	sizes := make([][2]int, len(releases)) // Shown sizes; zero until read.
+	arrivals := make(chan arrived)
+	// takeDrops has the files that were dropped on the window read in the background. A
+	// folder on a slow disk takes a while, so the board says so.
+	takeDrops := func(board *noticeBoard) {
+		select {
+		case d := <-drops:
+			board.hold("READING THE FILES")
+			jobs.Go(func() {
+				a := readDrop(ctx, d)
+				select {
+				case arrivals <- a:
+				case <-ctx.Done():
+				}
+			})
+		default:
+		}
+	}
 	// fitCanvas sets the comparison canvas, and its size at 100%, for the pair shown.
 	fitCanvas := func() {
 		best := 0
@@ -515,7 +541,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		natural = naturalSize(sizes[sides[0]], [2]int{o.CanvasWidth, o.CanvasHeight})
 	}
-	if !o.Measure {
+	if !o.Measure && len(releases) > 0 {
 		fitCanvas()
 	}
 	visible := 1
@@ -552,10 +578,9 @@ func run(o Options, startupOnly bool) error {
 		s := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(stripLines)+C.row_pixels()), int(C.panel_pixels()))
 		C.size_window(C.int(s[0]), C.int(s[1]), center)
 	}
-	onMain(func() {
-		mainWindow = true
-		C.context_detach()
-		C.enable_refresh()
+	// dress gives the window what belongs to a film, and the film's size. In the window
+	// thread.
+	dress := func(center C.int) {
 		C.set_natural_size(C.int(natural[0]), C.int(natural[1]))
 		if !o.Measure { // The strip's height counts from the first picture on.
 			lines := C.CString(strings.Repeat("\n", stripLines-1))
@@ -567,10 +592,20 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		if o.Width == 0 {
-			sizeWindow(1, 1)
-			if visible != 0 {
-				C.show_window()
-			}
+			sizeWindow(1, center)
+		}
+	}
+	onMain(func() {
+		mainWindow = true
+		C.context_detach()
+		C.enable_refresh()
+		if len(releases) > 0 {
+			dress(1)
+		} else if o.Width == 0 {
+			C.size_window(1280, 720, 1)
+		}
+		if o.Width == 0 && visible != 0 {
+			C.show_window()
 		}
 	})
 	defer onMainTop(func() { mainWindow = false; C.window_close() })
@@ -587,6 +622,59 @@ func run(o Options, startupOnly bool) error {
 	stamp("window-open")
 	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
 	fmt.Println(holdPathStartup())
+	if len(releases) == 0 {
+		// The window waits for files.
+		renderer.call(func() { C.show_single(1); showBar(barState{empty: true}) })
+		title := C.CString("frankenmux")
+		onMain(func() { C.title(title) })
+		C.free(unsafe.Pointer(title))
+		var board noticeBoard
+		for len(releases) == 0 {
+			switch key, _ := decodeInput(nextInput()); key {
+			case keyQuit:
+				return nil
+			case keyFullscreen:
+				onMainTop(func() { C.fullscreen() })
+			}
+			if o.Duration > 0 && time.Since(startup).Seconds() > o.Duration {
+				return nil
+			}
+			takeDrops(&board)
+			select {
+			case a := <-arrivals:
+				board = noticeBoard{}
+				board.post(time.Now(), a.no)
+				onPicture = board
+				for _, f := range a.files {
+					releases = append(releases, f.path)
+				}
+			default:
+			}
+			picture := board.active(time.Now())
+			if picture == "" && !barBuilt {
+				picture = "DROP FILES OR A FOLDER HERE"
+			}
+			if pictureHook != nil {
+				pictureHook(picture)
+			}
+			text := C.CString(picture)
+			renderer.call(func() {
+				C.picture_readout(text)
+				C.composite(renderer.panels[0], renderer.panels[1])
+			})
+			C.free(unsafe.Pointer(text))
+			time.Sleep(5 * time.Millisecond)
+		}
+		open()
+		sizes = make([][2]int, len(releases))
+		fitCanvas()
+		onMain(func() { dress(0) })
+		renderer.call(func() { C.show_single(0); showBar(barState{}) })
+		startup = time.Now()
+	}
+	if alone {
+		renderer.call(func() { C.show_single(1) })
+	}
 	for i := range cs {
 		c := &cs[i]
 		c.coreIndex, c.hwRequested = i, o.HWDec
@@ -732,7 +820,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		if !controlling && !holdSeen && intent.down != 0 && intent.dispatched == intent.generation && intent.elapsed >= .180 && !cs[side].completionPending && !cs[side].seeking {
 			holdSeen = true
-			if o.AutoSync && side == 0 || solo {
+			if o.AutoSync && side == 0 || solo || alone {
 				pairHold, tapResume, paused = true, false, false
 				return pause(false)
 			}
@@ -937,15 +1025,12 @@ func run(o Options, startupOnly bool) error {
 		job := &timingJob{after: autoDone, paths: o.Paths, store: o.Timings, probe: runFFprobe, playing: playingFlag.Load, noFull: o.NoFullScan, side: indexSide, throttle: &scanThrottle, samples: sampledCh, full: index, scanned: &scanned}
 		jobs.Go(func() { job.run(pairCtx) })
 	}
-	startAuto(o.AutoSync, false)
+	startAuto(o.AutoSync && !alone, false)
 	startTiming()
 	// The list in the panel. What it says about each file is read in the background.
 	type releaseRead struct {
-		at    int
-		facts string
-		title string
-		size  [2]int
-		sound []soundTrack
+		at int
+		readRelease
 	}
 	reads := make(chan releaseRead, len(releases))
 	rows := make([]panelRow, len(releases))
@@ -956,20 +1041,15 @@ func run(o Options, startupOnly bool) error {
 		}
 		path := releases[i]
 		jobs.Go(func() {
-			r := releaseRead{at: i, facts: "Could not be read"}
-			if s, err := media.Probe(ctx, path); err == nil {
-				r.facts = releaseFacts(s)
-				r.sound = soundTracks(i, s)
-				r.size[0], r.size[1], r.title = displaySize(ctx, path)
-			}
-			reads <- r
+			r, _ := readFile(ctx, path)
+			reads <- releaseRead{i, r}
 		})
 	}
 	board := newSoundBoard()
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
 	listReleases := func() {
-		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked, sound: solo, volume: board.volume, muted: board.muted}
+		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo, volume: board.volume, muted: board.muted}
 		if solo {
 			listed = trackLines()
 			p.tracks = listed
@@ -977,12 +1057,20 @@ func run(o Options, startupOnly bool) error {
 		renderer.call(func() { showPanel(p) })
 	}
 	listReleases()
+	// takeIn puts what was read about a file into the list.
+	takeIn := func(i int, r readRelease) {
+		rows[i].facts, rows[i].title = r.facts, r.title
+		board.add(soundTracks(i, r.media))
+		if r.size != [2]int{} {
+			sizes[i] = r.size
+		}
+	}
 	var help peek
 	infoOn := false
 	// info is what I shows: of the one picture in the sound panel, or of both.
 	info := func() (out [2]releaseInfo) {
 		for i, r := range sides {
-			if i == 0 || !solo {
+			if i == 0 || !solo && !alone {
 				out[i] = newReleaseInfo(r, releases[r], rows[r])
 			}
 		}
@@ -2024,11 +2112,7 @@ func run(o Options, startupOnly bool) error {
 		for drained := false; !drained; {
 			select {
 			case r := <-reads:
-				rows[r.at].facts, rows[r.at].title = r.facts, r.title
-				board.add(r.sound)
-				if r.size != [2]int{} {
-					sizes[r.at] = r.size
-				}
+				takeIn(r.at, r.readRelease)
 				listReleases()
 			default:
 				drained = true
@@ -2829,6 +2913,8 @@ func run(o Options, startupOnly bool) error {
 			second := displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
 			if solo {
 				second = soundStatus()
+			} else if alone {
+				second = dropAnother
 			}
 			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + second
 			if aligning {
@@ -2846,7 +2932,7 @@ func run(o Options, startupOnly bool) error {
 			if tag := timing.verified(); mode != syncTimestamp && mode != syncAuto && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
-			if solo {
+			if solo || alone {
 				readout = ""
 			}
 			status += statusNote + "\n" + readout
@@ -3136,6 +3222,61 @@ func run(o Options, startupOnly bool) error {
 		}
 		return nil
 	}
+	// addReleases puts files that were dropped on the window at the end of the list, which
+	// disturbs nothing. The second one goes on the right, and a single file to the side it
+	// was dropped on.
+	addReleases := func(a arrived) error {
+		onPicture.dismiss()
+		at, added := -1, 0
+		for _, f := range a.files {
+			if at = slices.Index(releases, f.path); at >= 0 {
+				continue
+			}
+			at = len(releases)
+			releases, sizes, rows = append(releases, f.path), append(sizes, [2]int{}), append(rows, panelRow{})
+			takeIn(at, f)
+			added++
+		}
+		defer func() {
+			if a.no == "" && added == 0 {
+				a.no = "ALREADY IN THE LIST"
+			}
+			onPicture.post(time.Now(), a.no) // After the sides, which clear it.
+		}()
+		if len(a.files) == 0 {
+			return nil
+		}
+		for i, name := range shortNames(releases) {
+			rows[i].name = name
+		}
+		onSide.post(time.Now(), fmt.Sprintf("%d ADDED - %d IN THE LIST", added, len(releases)))
+		want := sides
+		if solo {
+			want = home
+		}
+		single := alone
+		if alone = len(releases) == 1; single && !alone {
+			want = [2]int{0, 1}
+		}
+		if a.side >= 0 && !alone {
+			want = putRelease(want, at, a.side)
+		}
+		if solo { // They are shown when the picture panel is.
+			home = want
+			listReleases()
+			return nil
+		}
+		if single && !alone {
+			if aligning {
+				if e := adoptPair(); e != nil {
+					return e
+				}
+			}
+			renderer.call(func() { C.show_single(0) })
+		}
+		listReleases()
+		return showSides(want)
+	}
 	// releaseControl is what a key or click of the panel does.
 	releaseControl := func(key, side int) error {
 		switch {
@@ -3244,7 +3385,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		onSide = noticeBoard{}
 		on := C.int(0)
-		if solo {
+		if solo || alone {
 			on = 1
 		}
 		renderer.call(func() { C.show_single(on) })
@@ -3351,6 +3492,15 @@ func run(o Options, startupOnly bool) error {
 		if solo && soundControl(key, side) {
 			return nil
 		}
+		if alone {
+			switch key {
+			case keyManualSync, keySetAnchor, keySyncMode, keySwapSides, keyNextRelease, keyPrevRelease:
+				onPicture.post(time.Now(), dropAnother)
+				return nil
+			case keyForward, keyStepBack:
+				side = 0
+			}
+		}
 		switch key {
 		case keyUndo:
 			e = undoAuto()
@@ -3371,7 +3521,7 @@ func run(o Options, startupOnly bool) error {
 			}
 		case 262, 263:
 			seconds := []float64{5, 60}[side] // Shift: a minute.
-			if !o.AutoSync && !solo {
+			if !o.AutoSync && !solo && !alone {
 				e = move(0, key == 263, seconds)
 				break
 			}
@@ -3381,7 +3531,7 @@ func run(o Options, startupOnly bool) error {
 			e = seek(math.Max(0, cs[0].framePTS()+seconds))
 		case keyForward, keyStepBack:
 			resume := key == 46 && (!paused || tapResume)
-			if o.AutoSync && side == 0 || solo {
+			if o.AutoSync && side == 0 || solo || alone {
 				if aligning {
 					if e = adoptPair(); e != nil {
 						break
@@ -3706,6 +3856,16 @@ func run(o Options, startupOnly bool) error {
 		}
 		if e := pollTiming(); e != nil {
 			return e
+		}
+		takeDrops(&onPicture)
+		select {
+		case a := <-arrivals:
+			key = keyPutRelease // Counts as one below: the pair may be new.
+			if e := addReleases(a); e != nil {
+				fmt.Printf("control warning: %v\n", e)
+				notices.post(time.Now(), controlNotice(e))
+			}
+		default:
 		}
 		if o.FullscreenStress && int(time.Since(start).Seconds()/3) > fullscreenCount {
 			fullscreenCount++

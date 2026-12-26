@@ -264,7 +264,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.full {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && !o.bar.empty && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -294,6 +294,9 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	x, y, wide, high := float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
+	}
+	if o.bar.empty {
+		buildEmpty(x, y, wide, high, scale/unit)
 	}
 	o.buildInfo(x, y, wide, high, scale/unit)
 	tall := float32(row) / unit
@@ -453,7 +456,10 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		return
 	}
 	imgui.PushTextWrapPosV(0)
-	if h > 300*k { // A low window needs the room for the list.
+	switch {
+	case o.panel.alone:
+		text(textBright, "Drop another file or a folder on the window to compare with this one.")
+	case h > 300*k: // A low window needs the room for the list.
 		text(textDim, "Click: on the right. Shift+click: on the left. Or drag one onto the film.")
 	}
 	imgui.PopTextWrapPos()
@@ -467,6 +473,21 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
 	o.flowButton(barHide)
 	o.film(fx, fy, fw, fh, k)
+}
+
+// buildEmpty is the window without a film, x, y, w, h.
+func buildEmpty(x, y, w, h, k float32) {
+	if k <= 0 {
+		k = 1
+	}
+	draw, font := imgui.BackgroundDrawList(), imgui.CurrentFont()
+	y += h/2 - 1.6*barFont*k
+	for i, s := range []string{"Drop files or a folder here", "The releases of one film that you want to compare"} {
+		size, color := []float32{1.6, 1}[i]*barFont*k, []imgui.Vec4{textBright, textDim}[i]
+		at := imgui.NewVec2(x+(w-font.CalcTextSizeA(size, math.MaxFloat32, 0, s).X)/2, y)
+		draw.AddTextFontPtr(font, size, at, imgui.ColorU32Vec4(color), s)
+		y += 1.4 * size
+	}
 }
 
 // rowHook receives where each release is in the window, scrolled out of sight or not, and
@@ -527,7 +548,7 @@ func (o *overlay) row(i int, k float32) {
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+imgui.CurrentStyle().FramePadding().Y))
 	text(textDim, fmt.Sprint(i+1))
 	for side, word := range []string{"Left", "Right"} {
-		if o.panel.sides[side] != i {
+		if o.panel.sides[side] != i || o.panel.alone {
 			continue
 		}
 		imgui.SameLine()

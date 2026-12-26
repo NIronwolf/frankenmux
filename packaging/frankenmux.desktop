@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=frankenmux
+GenericName=Video comparison
+Comment=Compare versions of a title side by side
+Exec=@PROGRAM@ %F
+Icon=video-x-generic
+Terminal=false
+Categories=AudioVideo;Video;
+MimeType=video/matroska;video/x-matroska;video/mp4;video/x-m4v;video/webm;video/quicktime;video/mp2t;video/mpeg;video/vnd.avi;video/x-msvideo;video/x-ms-wmv;
