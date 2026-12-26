@@ -497,6 +497,20 @@ confirm aspect ratios and the HDR warning. Run both measurement variants below,
 record drops, CPU/GPU time and memory. Compare color against standalone mpv with
 the same options and obtain owner verification of color and wipe.
 
+## CI image
+
+CI runs its commands through `scripts/ci.sh`, in a container with the tools already
+installed. The image comes from `.gitea/ci.Dockerfile`. The first job that needs it builds
+it on the CI server, where it stays; it is not in a registry. Go's module and build caches
+stay there too, in the Docker volume `frankenmux-ci`.
+
+- **To add or change a tool,** edit `.gitea/ci.Dockerfile`. The image's tag has a hash of
+  that file and of `scripts/windows-cross-deps.sh`, so the next job builds a new one.
+- **Each quarter** it is built again, for security fixes. Images from before the last
+  quarter are removed then.
+- **Ubuntu is pinned,** and with it the ffmpeg version the tests run with. Change it on
+  purpose, not in passing.
+
 ## Windows cross-build check (Linux, CI)
 
 `make app-windows-cross` cross-compiles the native renderer for Windows from Linux.

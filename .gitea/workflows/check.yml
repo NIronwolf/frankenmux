@@ -9,51 +9,23 @@ on:
 concurrency:
   group: check-build-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# scripts/ci.sh runs a command with the tools and Go caches that stay on the CI server.
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Go's caches are unpacked again for every job, so they go to RAM instead of the disk.
-    # So does /tmp, where the packed caches and the test videos are written.
-    # exec: Go runs programs from its build cache and from /tmp.
-    container:
-      image: docker.gitea.com/runner-images:ubuntu-latest
-      options: --tmpfs /root/go:rw,exec,size=4g --tmpfs /root/.cache:rw,exec,size=6g --tmpfs /tmp:rw,exec,size=6g
-    defaults:
-      run:
-        shell: bash
+    env:
+      CI_GROUP: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install synthetic media tools
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: make check
+      - run: scripts/ci.sh make check
       - name: Build GLFW with our patch
-        run: |
-          sudo apt-get install -y curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev
-          scripts/glfw.sh
+        run: scripts/ci.sh scripts/glfw.sh
   # Cross-compiles the native Windows renderer (cgo, tag mpvgl) with mingw-w64 against
   # MSYS2 mpv/GLFW import libraries. Compile and link only: nothing Windows is executed.
   windows-native:
     runs-on: ubuntu-latest
-    # Caches in RAM, as in the check job. This includes the Windows cross dependencies.
-    container:
-      image: docker.gitea.com/runner-images:ubuntu-latest
-      options: --tmpfs /root/go:rw,exec,size=4g --tmpfs /root/.cache:rw,exec,size=6g --tmpfs /tmp:rw,exec,size=6g
-    defaults:
-      run:
-        shell: bash
+    env:
+      CI_GROUP: windows-native-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install mingw-w64 cross toolchain
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 pkg-config zstd
-      - name: Cache Windows cross dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/frankenmux/windows-cross
-          key: windows-cross-${{ hashFiles('scripts/windows-cross-deps.sh') }}
-      - run: make app-windows-cross
+      - run: scripts/ci.sh make app-windows-cross
