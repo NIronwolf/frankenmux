@@ -68,6 +68,7 @@ type core struct {
 	currentPTS, fps                     float64
 	dropCount                           int
 	isHDR                               bool
+	area                                area // Where its video is in the canvas.
 	coreIndex                           int
 	decoder                             [4]string
 	hwRequested                         string
@@ -171,6 +172,7 @@ func (c *core) observe() error {
 		{8, "video-params/pixelformat", C.MPV_FORMAT_STRING},
 		{9, "current-tracks/video/decoder-desc", C.MPV_FORMAT_STRING},
 		{1, "time-pos", C.MPV_FORMAT_DOUBLE}, {2, "frame-drop-count", C.MPV_FORMAT_INT64},
+		{11, "osd-dimensions", C.MPV_FORMAT_STRING},
 		{3, "container-fps", C.MPV_FORMAT_DOUBLE}, {4, "video-params/gamma", C.MPV_FORMAT_STRING},
 	} {
 		key := C.CString(p.name)
@@ -213,6 +215,8 @@ func (c *core) property(e *C.mpv_event) {
 			c.fps = 0
 		case 4:
 			c.isHDR = false
+		case 11:
+			c.area = area{}
 		}
 		return
 	}
@@ -239,6 +243,10 @@ func (c *core) property(e *C.mpv_event) {
 			default:
 				c.isHDR = false
 			}
+		}
+	case 11:
+		if p.format == C.MPV_FORMAT_STRING {
+			c.area = videoArea(C.GoString(*(**C.char)(p.data)))
 		}
 	}
 }
@@ -3015,6 +3023,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				bar.full, bar.help = full, help.on
 				bar.row = !full || help.on || pointerActive()
 				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
+				if !solo { // The sound panel is not about the picture.
+					if bar.areas[0] = cs[0].area; !alone {
+						bar.areas[1] = cs[1].area
+					}
+				}
 				bar.locked = mode == syncAuto && !aligning && !hand.on
 				if infoOn {
 					bar.info = info()

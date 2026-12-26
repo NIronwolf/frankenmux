@@ -37,6 +37,7 @@ var sources = []wording{
 	{words(`web~rip`), "WEBRip"},
 	{words(`web`), "WEB"},
 	{words(`hdtv(?:rip)?`), "HDTV"},
+	{words(`sdtv(?:rip)?`), "SDTV"},
 	{words(`dvd(?:~rip|[59])?`), "DVD"},
 }
 

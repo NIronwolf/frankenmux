@@ -18,6 +18,7 @@ func TestReadName(t *testing.T) {
 		"Amber.Road.2001.1080p.WEB.H264-GRP.mkv":                                                               {"WEB", "", "GRP"},
 		"Amber Road (2001) HDTV-720p.mkv":                                                                      {"HDTV", "", ""},
 		"Amber Road (2001) DVD.mkv":                                                                            {"DVD", "", ""},
+		"Amber Road (2001) [SDTV][MP3 2.0][XviD].avi":                                                          {"SDTV", "", ""},
 		"Amber.Road.2001.DVDRip.x264.mkv":                                                                      {"DVD", "", ""},
 		"Amber.Road.2001.Directors.Cut.Remastered.1080p.Blu-Ray.mkv":                                           {"Blu-ray", "Director's Cut, Remastered", ""},
 		"Amber Road (2001) {edition-Director's Cut} [HDTV-1080p].mkv":                                          {"HDTV", "Director's Cut", ""},

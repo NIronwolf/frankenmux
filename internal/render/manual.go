@@ -193,6 +193,8 @@ type barState struct {
 	asking  bool   // The question before quitting is open.
 	message string // A sentence over the picture.
 
+	areas [2]area // What the left and right file cover of the film; empty for no outline.
+
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
 

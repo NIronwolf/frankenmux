@@ -88,6 +88,12 @@ comes from, with `(off)` or `(not heard)` while it is silent. The sound panel sh
 screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
 A build without the `imgui` tag prints it to stdout instead.
 
+**Which black is in the file.** On a pause a thin outline shows what each file's own picture covers: light blue for the left file, pink for the right
+one, each on its side of the split. Black bars inside it are part of the file; black outside is only there because the two files or the window have different shapes.
+It is gone after 1.5 seconds, and stays while I is on, playing or paused. An outline around all of the picture area means that all black in it is in the file.
+Stepping does not bring it back. The place is the one that mpv reports for its video; the picture is not searched for bars. The sound panel has no outline,
+nor has a build without the `imgui` tag.
+
 `?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
 key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the picture
 names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Default` are shown only where the

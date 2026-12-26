@@ -76,9 +76,11 @@ type overlay struct {
 	shownHigh  float32 // How high its row was then.
 	below      float32 // The height of what is below the list of tracks, in the last frame.
 
-	pos    position
-	fade   float32 // How far the faces have turned into their shortcuts, 0 to 1,
-	fadeAt time.Time
+	pos      position
+	fade     float32 // How far the faces have turned into their shortcuts, 0 to 1,
+	fadeAt   time.Time
+	pausedAt time.Time // For the outline.
+
 	stepAt []stepButton // The step buttons in this frame.
 
 	dragging  atomic.Bool // drag, for the playback loop.
@@ -120,6 +122,9 @@ func showBar(b barState) {
 	}
 	if b.help != ov.bar.help {
 		ov.fadeAt = time.Now()
+	}
+	if ov.bar.playing && !b.playing {
+		ov.pausedAt = time.Now()
 	}
 	ov.bar, ov.settle = b, 4
 	C.overlay_dirty()
@@ -277,7 +282,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.full {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.asking && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.bar.asking && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -336,6 +341,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if o.bar.full {
 		low = tall // Clear of the row, there or not.
 	}
+	o.buildOutline(x, y, wide, high, scale/unit)
 	o.buildInfo(x, y, wide, high, low, scale/unit)
 	if o.fade > 0 {
 		o.buildList(x, y, wide, high, scale/unit, panel > 0)
