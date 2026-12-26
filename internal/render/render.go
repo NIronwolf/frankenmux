@@ -1076,9 +1076,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			fmt.Printf("core=%d audio-pitch-correction=%s speed=%s\n", i, cs[i].get("options/audio-pitch-correction"), cs[i].get("speed"))
 		}
 	}
+	asked := -1. // The scale of the last size key while another version opens, else -1.
 	uiControl = func(key int) {
 		tapResume = false // as for any key other than a forward tap
 		if scale, ok := sizeKey(key); ok {
+			asked = scale
 			onMain(func() { sizeWindow(scale, 0) })
 			return
 		}
@@ -3112,6 +3114,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			listReleases()
 		}
 		set(want)
+		asked = -1
 		if swap {
 			renderer.swap(&cs)
 			if e := cs[1].quiet(); e != nil {
@@ -3142,7 +3145,12 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if !o.Measure {
 			was := [2]int{o.CanvasWidth, o.CanvasHeight}
 			fitCanvas()
-			onMain(func() { C.set_natural_size(C.int(natural[0]), C.int(natural[1])) })
+			onMain(func() {
+				C.set_natural_size(C.int(natural[0]), C.int(natural[1]))
+				if asked >= 0 { // It went by the version that was there before.
+					sizeWindow(asked, 0)
+				}
+			})
 			if was != [2]int{o.CanvasWidth, o.CanvasHeight} {
 				drawn := [2]int{cs[0].renders, cs[1].renders}
 				renderer.resize(o.CanvasWidth, o.CanvasHeight)
