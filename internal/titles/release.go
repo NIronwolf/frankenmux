@@ -64,7 +64,10 @@ var (
 	inBraces    = regexp.MustCompile(`\{[^{}]*\}`)
 	numbered    = regexp.MustCompile(` \([0-9]{1,2}\)$`)                 // The name was taken where it was put.
 	lastDash    = regexp.MustCompile(`[\pL\pN\])] ?-([\pL\pN_]{2,20})$`) // One space before it is a slip; one after it makes it a dash between words.
-	allDigits   = regexp.MustCompile(`^[0-9]+$`)
+	// Behind brackets nothing but the group follows, so it can have dashes itself. Elsewhere the
+	// part before the last dash can be about the quality, so only one known group can.
+	dashedGroup = regexp.MustCompile(`(?:\] ?-([\pL\pN_]+(?:-[\pL\pN_]+)+)|[\pL\pN\])] ?-(?i:(D-Z0N3)))$`)
+	allDigits   = regexp.MustCompile(`^[0-9-]+$`)
 	// notGroup is what can be after the last dash without being a group, as in WEB-DL.
 	notGroup = regexp.MustCompile(`(?i)^(?:dl|ray|rip|hd|ma|hra|es|x|cut|edition|extended|theatrical|unrated|uncut|remastered|imax|proper|repack` +
 		`|web|dvd|sdr|hdr|hdr10|hdr10plus|hlg|dv|dovi|atmos|truehd|dts|flac|opus|e?ac-?3|aac|ddp?|mp3|pcm|lpcm|mpeg-?[24]|vc-?1|26[45]|3d)$`)
@@ -79,6 +82,19 @@ func behindTitle(path string) (base, rest string) {
 		_, rest = cutQuality(base)
 	}
 	return base, rest
+}
+
+// SplitName splits the name of a file, without its ending, behind the title and year.
+func SplitName(path string) (head, rest string) {
+	base, rest := behindTitle(path)
+	return strings.TrimSuffix(base, rest), rest
+}
+
+// NameOf is the title, year and IMDb ID that a film's file has in its name, or else its folder.
+// What neither says is empty.
+func NameOf(path string) (title string, year int, id string) {
+	n := identify(Movies, filepath.Dir(filepath.Dir(path)), path)
+	return n.title, n.year, n.id
 }
 
 var (
@@ -107,7 +123,13 @@ func ReadName(path string) (r Release) {
 	rest = strings.TrimSpace(inBraces.ReplaceAllString(rest, " "))
 	// A group is only where the name says something about the quality before it: anything
 	// can be after a dash.
-	if m := lastDash.FindStringSubmatchIndex(rest); m != nil {
+	m := lastDash.FindStringSubmatchIndex(rest)
+	if d := dashedGroup.FindStringSubmatchIndex(rest); d != nil {
+		if m = d; m[2] < 0 {
+			m = m[2:]
+		}
+	}
+	if m != nil {
 		before, group := rest[:m[2]-1], rest[m[2]:m[3]]
 		if saysQuality(before) && !quality.MatchString(group) && !notGroup.MatchString(group) && !allDigits.MatchString(group) {
 			r.Group, rest = group, before

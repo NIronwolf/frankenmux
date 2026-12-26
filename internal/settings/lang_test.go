@@ -146,3 +146,11 @@ func TestLanguageName(t *testing.T) {
 		}
 	}
 }
+
+func TestLanguageShort(t *testing.T) {
+	for tag, want := range map[string]string{"eng": "en", "ger": "de", "deu": "de", "hu": "hu", "yue": "yue", "und": "", "": ""} {
+		if got, ok := LanguageShort(tag); got != want || ok != (want != "") {
+			t.Errorf("%q: %q, %v", tag, got, ok)
+		}
+	}
+}

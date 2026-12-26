@@ -113,6 +113,77 @@ func (c *Cleaner) Move(ctx context.Context, t Title, f File, progress func(Progr
 	return m, nil
 }
 
+// Place moves a file that the program made itself into dir, under exactly this name, which must
+// be free. It is a renaming where the system can do that. Otherwise the file is copied, the
+// copy compared with it, and the first one deleted.
+func (c *Cleaner) Place(ctx context.Context, f File, dir, name string, progress func(Progress)) (now File, err error) {
+	unlock, err := c.lock(ctx)
+	if err != nil {
+		return now, err
+	}
+	defer func() { unlock() }()
+	self, err := unchanged(f)
+	if err != nil {
+		return now, err
+	}
+	if s, err := os.Stat(dir); err != nil || !s.IsDir() || !filepath.IsAbs(dir) {
+		return now, fmt.Errorf("The folder %s is not there", dir)
+	}
+	to := filepath.Join(dir, name)
+	if _, err := os.Lstat(to); err == nil {
+		return now, ErrTaken // Also so that nothing is copied for an hour first.
+	}
+	if now, err = c.renamed(f, self, to); err == nil {
+		c.log("placed", f.Size, f.Path, to)
+	}
+	if err == nil || !otherDisk(err) {
+		return now, err
+	}
+
+	unlock()
+	unlock = func() {}
+	part, err := copyFile(ctx, f, self, dir, progress)
+	if err != nil {
+		return File{}, err
+	}
+	defer func() {
+		if now.Path == "" {
+			os.Remove(part.Path)
+		}
+	}()
+	again, err := c.lock(ctx)
+	if err != nil {
+		return File{}, err
+	}
+	unlock = again
+	whole, err := unchanged(part)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return File{}, err
+	}
+	if now, err = c.renamed(part, whole, to); err != nil {
+		return File{}, err
+	}
+	c.log("placed", f.Size, f.Path, to)
+	if err := os.Remove(f.Path); err != nil && c.Warn != nil { // It is in place, which is what counts.
+		c.Warn(fmt.Sprintf("%s is left in the staging folder: %v", f.Path, bare(err)))
+	}
+	return now, nil
+}
+
+// Settle has the system write a new file to the disk, and read it from there again.
+func Settle(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	forget(f)
+	return errors.Join(err, f.Close())
+}
+
 // arrive gives a file its name in dir, or the first of "name (2)" and so on that is free.
 func (c *Cleaner) arrive(f File, self fs.FileInfo, dir, name string) (File, error) {
 	ext := filepath.Ext(name)

@@ -240,6 +240,16 @@ func LanguageCode(tag string) (code string, ok bool) {
 	return "", false
 }
 
+// LanguageShort is the two letters of a stream's language tag, or three for a language that has
+// no two. ok is as with LanguageCode.
+func LanguageShort(tag string) (code string, ok bool) {
+	c, ok := LanguageCode(tag)
+	if i := slices.IndexFunc(languages, func(l language) bool { return l.b == c }); i >= 0 && languages[i].a2 != "" {
+		return languages[i].a2, ok
+	}
+	return c, ok
+}
+
 func isLetters(s string) bool {
 	for _, r := range s {
 		if r < 'a' || r > 'z' {
