@@ -25,11 +25,15 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 # This job is itself a container, with the checkout in a volume. The command gets that
-# volume, but not the job's access to Docker.
-workspace=$(docker inspect "$(hostname)" |
-  jq -er --arg dir "$PWD" '.[0].Mounts[] | select(.Type == "volume" and .Destination == $dir) | .Name')
+# volume, but not the job's access to Docker. Older runners mount the volume at the checkout,
+# newer ones at a folder above it, so take the closest and mount it at the same place.
+workspace=$(docker inspect "$(hostname)" | jq -er --arg dir "$PWD" '
+  [.[0].Mounts[] | select(.Type == "volume") |
+    select(.Destination as $at | $dir == $at or ($dir | startswith($at + "/")))] |
+  sort_by(.Destination | length) | last // empty | .Name + ":" + .Destination') ||
+  { echo "Found no volume that holds $PWD in this job's container" >&2; exit 1; }
 # Cancelling a run does not stop this container, so the run that replaces it does.
 name=frankenmux-ci-$(printf %s "${CI_GROUP:?}" | sha256sum | cut -c1-12)
 docker rm --force "$name" >/dev/null 2>&1 || true
 exec docker run --rm --init --name "$name" --tmpfs /tmp:rw,exec,size=6g \
-  --volume "$workspace:$PWD" --workdir "$PWD" --volume frankenmux-ci:/cache "$image" "$@"
+  --volume "$workspace" --workdir "$PWD" --volume frankenmux-ci:/cache "$image" "$@"
