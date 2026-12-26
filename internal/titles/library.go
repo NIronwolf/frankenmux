@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package titles
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
+)
+
+// Folder is one that the person added. Folders of the same kind are one group: the
+// versions of a title can be in any of them.
+type Folder struct {
+	Path string `json:"path"`
+	Kind Kind   `json:"kind"`
+	Main bool   `json:"main,omitempty"` // The main library; one folder at most.
+}
+
+// File is one version, as it was when it was last looked at.
+type File struct {
+	Path string `json:"p"`
+	Size int64  `json:"s"`
+	Time int64  `json:"m"` // Of the last change, in nanoseconds.
+	// Facts is nil and Look empty until they are read, which is only done where needed.
+	Facts *Facts `json:"f,omitempty"`
+	Look  string `json:"h,omitempty"` // A hash of a few pieces of the content.
+
+	name   name
+	failed bool // Not to be read again in this run.
+}
+
+// Title is a film or anything else that there is more than one version of.
+type Title struct {
+	Key      string
+	Name     string
+	Year     int // 0 if the names do not say.
+	Versions []File
+	Size     int64
+	Easy     string // Why it is an easy one, or "".
+	Seen     bool   // It was opened.
+	Done     bool
+
+	match string // What a search looks in.
+}
+
+// FolderState is a folder with what is known about it now.
+type FolderState struct {
+	Folder
+	Files   int
+	Looking bool
+	Problem bool // Not everything in it could be read.
+}
+
+// View is what there is to show. It never changes; a new one takes its place.
+type View struct {
+	Titles  []Title // By name.
+	Folders []FolderState
+	Total   int // Those with one version included.
+	Reading int // Files that are still to be read.
+}
+
+// Options say where a library keeps its files and how it reads media.
+type Options struct {
+	Config string // The directory for the folders.
+	Data   string // For what the person said about the titles.
+	Cache  string // For what was read; it can be deleted at any time.
+	// Probe reads what is in a file, and Look a hash of a few pieces of it.
+	Probe func(ctx context.Context, path string) (media.Source, error)
+	Look  func(ctx context.Context, path string) (string, error)
+	Warn  func(string)
+}
+
+const (
+	walkers = 8 // Directories read at the same time,
+	readers = 4 // and files.
+
+	saveEvery = 20 * time.Second
+	cacheForm = 1 // Raise it when Facts or the reading of names means something else.
+)
+
+type mark struct {
+	Seen bool `json:"seen,omitempty"`
+	Done bool `json:"done,omitempty"`
+	Of   int  `json:"of,omitempty"` // How many versions there were when it was done.
+}
+
+// done reports whether a title with n versions still is: a new one opens it again.
+func (m mark) done(n int) bool { return m.Done && n <= m.Of }
+
+type folder struct {
+	Folder
+	files   map[string]File
+	looking bool
+	problem bool
+	stop    context.CancelFunc
+}
+
+// Library is the titles in the person's folders.
+type Library struct {
+	o    Options
+	view atomic.Pointer[View]
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	jobs   sync.WaitGroup
+	start  sync.Once
+	paused atomic.Bool
+	wake   chan struct{} // Something changed.
+
+	mu      sync.Mutex // Guards what follows.
+	folders []*folder
+	marks   map[string]mark
+	unsaved bool
+}
+
+// Open reads what is known. Nothing is scanned before Start.
+func Open(o Options) *Library {
+	if o.Warn == nil {
+		o.Warn = func(string) {}
+	}
+	l := &Library{o: o, wake: make(chan struct{}, 1), marks: map[string]mark{}}
+	l.ctx, l.cancel = context.WithCancel(context.Background())
+	var list []Folder
+	l.load(l.foldersPath(), &list)
+	l.load(l.marksPath(), &l.marks)
+	var c cached
+	l.load(l.cachePath(), &c)
+	if c.Form != cacheForm {
+		c.Folders = nil
+	}
+	for _, f := range list {
+		k := &folder{Folder: f, files: map[string]File{}}
+		for _, file := range c.Folders[f.Path] {
+			file.name = identify(f.Kind, f.Path, file.Path)
+			k.files[file.Path] = file
+		}
+		l.folders = append(l.folders, k)
+	}
+	l.build()
+	return l
+}
+
+// cached is the list of files as it is kept between runs, by folder.
+type cached struct {
+	Form    int
+	Folders map[string][]File
+}
+
+func (l *Library) foldersPath() string { return filepath.Join(l.o.Config, "folders.json") }
+func (l *Library) marksPath() string   { return filepath.Join(l.o.Data, "titles.json") }
+func (l *Library) cachePath() string   { return filepath.Join(l.o.Cache, "titles.json") }
+
+func (l *Library) load(path string, to any) {
+	b, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(b, to)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		l.o.Warn(fmt.Sprintf("%s: %v", path, err))
+	}
+}
+
+func (l *Library) save(path string, v any) {
+	b, err := json.Marshal(v)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o700)
+	}
+	if err == nil {
+		part := fmt.Sprintf("%s.%d.part", path, os.Getpid())
+		if err = os.WriteFile(part, b, 0o600); err == nil {
+			err = os.Rename(part, path)
+		}
+		if err != nil {
+			os.Remove(part)
+		}
+	}
+	if err != nil {
+		l.o.Warn(fmt.Sprintf("%s: %v", path, err))
+	}
+}
+
+// Start looks for changes in all folders, in the background. Only the first call counts.
+func (l *Library) Start() {
+	l.start.Do(func() {
+		l.mu.Lock()
+		for _, f := range l.folders {
+			l.look(f)
+		}
+		l.buildLocked()
+		l.mu.Unlock()
+		l.jobs.Go(l.keepView)
+		l.jobs.Go(l.read)
+	})
+}
+
+// Pause has the reading of media and folders wait, or go on. A title that plays from the
+// same disk then has it for itself.
+func (l *Library) Pause(on bool) { l.paused.Store(on) }
+
+// Close ends the background work and keeps what was read.
+func (l *Library) Close() {
+	l.cancel()
+	l.jobs.Wait()
+	l.saveFiles()
+}
+
+// View is what there is to show now.
+func (l *Library) View() *View { return l.view.Load() }
+
+func (l *Library) changed() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ready waits while the library is paused. It reports false when the work is to end.
+func (l *Library) ready(ctx context.Context) bool {
+	for l.paused.Load() && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// Add adds a folder, as one with movies.
+func (l *Library) Add(path string) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	s, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !s.IsDir() {
+		return fmt.Errorf("%s is not a folder", path)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.folder(path) == nil {
+		f := &folder{Folder: Folder{Path: path, Kind: Movies}, files: map[string]File{}}
+		l.folders = append(l.folders, f)
+		l.look(f)
+		l.foldersChanged()
+	}
+	return nil
+}
+
+// Remove forgets a folder. Its files stay as they are.
+func (l *Library) Remove(path string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f := l.folder(path); f != nil {
+		if f.stop != nil {
+			f.stop()
+		}
+		l.folders = slices.DeleteFunc(l.folders, func(g *folder) bool { return g == f })
+		l.unsaved = true
+		l.foldersChanged()
+	}
+}
+
+// SetKind says how the files of a folder are matched.
+func (l *Library) SetKind(path string, k Kind) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f := l.folder(path); f != nil {
+		f.Kind = k
+		for p, file := range f.files {
+			file.name = identify(k, f.Path, p)
+			f.files[p] = file
+		}
+		l.foldersChanged()
+	}
+}
+
+// SetMain makes a folder the main library, or no longer.
+func (l *Library) SetMain(path string, on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, f := range l.folders {
+		f.Main = on && f.Path == path || f.Main && !on && f.Path != path
+	}
+	l.foldersChanged()
+}
+
+func (l *Library) folder(path string) *folder {
+	for _, f := range l.folders {
+		if f.Path == path {
+			return f
+		}
+	}
+	return nil
+}
+
+func (l *Library) foldersChanged() {
+	list := make([]Folder, len(l.folders))
+	for i, f := range l.folders {
+		list[i] = f.Folder
+	}
+	l.save(l.foldersPath(), list)
+	l.buildLocked()
+	l.changed()
+}
+
+// Seen notes that a title was opened.
+func (l *Library) Seen(key string) { l.mark(key, func(m *mark) { m.Seen = true }) }
+
+// ToggleDone marks a title as done, or no longer.
+func (l *Library) ToggleDone(key string) {
+	n := 0
+	for _, t := range l.View().Titles {
+		if t.Key == key {
+			n = len(t.Versions)
+		}
+	}
+	l.mark(key, func(m *mark) { m.Done, m.Of = !m.done(n), n })
+}
+
+func (l *Library) mark(key string, change func(*mark)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Another window may have marked titles since.
+	now := map[string]mark{}
+	l.load(l.marksPath(), &now)
+	maps.Copy(l.marks, now)
+	m := l.marks[key]
+	change(&m)
+	l.marks[key] = m
+	l.save(l.marksPath(), l.marks)
+	// Only the one title is new in the view.
+	v := *l.view.Load()
+	if i := slices.IndexFunc(v.Titles, func(f Title) bool { return f.Key == key }); i >= 0 {
+		v.Titles = slices.Clone(v.Titles)
+		v.Titles[i].Seen, v.Titles[i].Done = m.Seen, m.done(len(v.Titles[i].Versions))
+		l.view.Store(&v)
+	}
+}
+
+// keepView makes the view anew when something has changed, but not all the time.
+func (l *Library) keepView() {
+	saved := time.Now()
+	for {
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-l.wake:
+			l.build()
+		case <-time.After(saveEvery):
+		}
+		if time.Since(saved) > saveEvery {
+			l.saveFiles()
+			saved = time.Now()
+		}
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func (l *Library) saveFiles() {
+	l.mu.Lock()
+	if !l.unsaved {
+		l.mu.Unlock()
+		return
+	}
+	l.unsaved = false
+	c := cached{Form: cacheForm, Folders: map[string][]File{}}
+	for _, f := range l.folders {
+		c.Folders[f.Path] = slices.Collect(maps.Values(f.files))
+	}
+	l.mu.Unlock()
+	l.save(l.cachePath(), c)
+}
+
+func (l *Library) build() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buildLocked()
+}
+
+// buildLocked puts the files together into titles.
+func (l *Library) buildLocked() {
+	v := &View{}
+	// A file that is in two of the folders counts once, for the inner one.
+	inner := slices.Clone(l.folders)
+	slices.SortStableFunc(inner, func(a, b *folder) int { return cmp.Compare(len(b.Path), len(a.Path)) })
+	nested := false
+	for i, f := range inner {
+		for _, g := range inner[i+1:] {
+			nested = nested || strings.HasPrefix(f.Path, g.Path+string(filepath.Separator))
+		}
+	}
+	type group struct {
+		files []File
+		main  []bool
+	}
+	groups := map[string]*group{}
+	ids := map[string]string{} // The IMDb ID that goes with a title and year; "" if there are several.
+	each := func(do func(f *folder, file File)) {
+		seen := map[string]bool{}
+		for _, f := range inner {
+			for _, file := range f.files {
+				if nested {
+					if seen[file.Path] {
+						continue
+					}
+					seen[file.Path] = true
+				}
+				do(f, file)
+			}
+		}
+	}
+	each(func(_ *folder, file File) {
+		if n := file.name; n.id != "" {
+			if id, ok := ids[n.key]; ok && id != n.id {
+				ids[n.key] = ""
+			} else {
+				ids[n.key] = n.id
+			}
+		}
+	})
+	each(func(f *folder, file File) {
+		key := cmp.Or(file.name.id, ids[file.name.key], file.name.key)
+		g := groups[key]
+		if g == nil {
+			g = &group{}
+			groups[key] = g
+		}
+		g.files, g.main = append(g.files, file), append(g.main, f.Main)
+	})
+	v.Total = len(groups)
+	for key, g := range groups {
+		if len(g.files) < 2 {
+			continue
+		}
+		// The one in the main library first, then the largest.
+		order := make([]int, len(g.files))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortFunc(order, func(a, b int) int {
+			if g.main[a] != g.main[b] {
+				if g.main[a] {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Or(cmp.Compare(g.files[b].Size, g.files[a].Size), strings.Compare(g.files[a].Path, g.files[b].Path))
+		})
+		title := Title{Key: key, Versions: make([]File, len(order)), Seen: l.marks[key].Seen, Done: l.marks[key].done(len(order))}
+		for i, at := range order {
+			title.Versions[i] = g.files[at]
+			title.Size += g.files[at].Size
+			if n := g.files[at].name; title.Name == "" || title.Year == 0 && n.year != 0 {
+				title.Name, title.Year = n.title, n.year
+			}
+			facts, look := title.needs(i)
+			if facts || look {
+				v.Reading++
+			}
+		}
+		title.Easy = easy(title.Versions)
+		title.match = strings.ToLower(title.Name)
+		if title.Year > 0 {
+			title.match += fmt.Sprintf(" %d", title.Year)
+		}
+		v.Titles = append(v.Titles, title)
+	}
+	slices.SortFunc(v.Titles, func(a, b Title) int {
+		return cmp.Or(strings.Compare(a.match, b.match), strings.Compare(a.Key, b.Key))
+	})
+	for _, f := range l.folders {
+		v.Folders = append(v.Folders, FolderState{f.Folder, len(f.files), f.looking, f.problem})
+	}
+	l.view.Store(v)
+}
+
+// needs reports what is still to be read of a version: its facts, and its look if
+// another one has the same size.
+func (f *Title) needs(i int) (facts, look bool) {
+	a := &f.Versions[i]
+	if a.failed {
+		return false, false
+	}
+	return a.Facts == nil, a.Look == "" && slices.ContainsFunc(f.Versions, func(b File) bool { return b.Path != a.Path && b.Size == a.Size })
+}

@@ -91,6 +91,8 @@ forward_state forward_read(void);
 void measurement_focus(int focused);
 
 void set_test_input(int);
+void set_typing(int on);      // window thread: keys are text, but for those that are none
+const char *clipboard(void);  // window thread: the text in it, "" for none
 int input_held(void); // the key event held down for longer than a tap, 0 for none
 int input_down(void); // the one that is down at all; from any thread
 

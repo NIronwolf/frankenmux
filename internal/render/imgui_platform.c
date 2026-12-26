@@ -14,6 +14,7 @@ extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double
 extern void frankenmuxOverlayGeometry(uintptr_t);
 extern int on_startup_thread(void);
 extern int edge_press(double x, double y);
+extern int char_is_text(void);
 extern bool frankenmuxOverlayPlatform(void *, int, float *, float *, char *);
 
 static uintptr_t window_id(GLFWwindow *w) {
@@ -25,6 +26,7 @@ static void key(GLFWwindow *w, int k, int scan, int action, int mods) {
     frankenmuxOverlayEvent(window_id(w), ov_key, k, action, mods, 0, 0);
 }
 static void character(GLFWwindow *w, unsigned c) {
+  if (window_id(w) == 1 && !char_is_text()) return;
   frankenmuxOverlayEvent(window_id(w), ov_char, c, 0, 0, 0, 0);
 }
 static void point(GLFWwindow *w, double x, double y) {

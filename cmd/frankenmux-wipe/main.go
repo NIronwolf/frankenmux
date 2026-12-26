@@ -4,13 +4,17 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/opening"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/render"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/store"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/testmedia"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 	"math"
 	"os"
 	"path/filepath"
@@ -261,7 +265,7 @@ func run() error {
 			o.Duration = 60
 		}
 	} else if !o.Measure || len(files) == 2 {
-		// With one file it is shown alone, and with none the window waits for files.
+		// With one file it is shown alone, and with none the window has the list of titles.
 		if n := copy(o.Paths[:], files); n == 2 {
 			o.More = files[2:]
 		} else if alignmentRequested || offsetRequested {
@@ -273,13 +277,24 @@ func run() error {
 		if !o.Measure {
 			// Real files: remember their measured timing between runs. A failure
 			// to open the cache only costs the re-measuring.
-			if dir, err := cache.ResolveDir(""); err == nil {
-				if c, err := cache.Open(context.Background(), dir, cache.Options{Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux-wipe: cache:", m) }}); err == nil {
+			var c *cache.Cache
+			dir, err := cache.ResolveDir("")
+			if err == nil {
+				if c, err = cache.Open(context.Background(), dir, cache.Options{Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux-wipe: cache:", m) }}); err == nil {
 					defer c.Close()
 					o.Timings = render.NewCacheTimings(c)
 				} else {
 					fmt.Fprintln(os.Stderr, "frankenmux-wipe: timing cache off:", err)
+					c = nil
 				}
+			}
+			config, configErr := settings.ResolveDir(configDir)
+			data, dataErr := store.ResolveDir("")
+			if err := errors.Join(err, configErr, dataErr); err == nil {
+				o.Titles = titles.Open(titles.WithCache(c, titles.Options{Config: config, Data: data, Cache: dir, Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux-wipe: titles:", m) }}))
+				defer o.Titles.Close()
+			} else {
+				fmt.Fprintln(os.Stderr, "frankenmux-wipe: no list of titles:", err)
 			}
 		}
 		if o.Measure && o.Duration == 0 {

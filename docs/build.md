@@ -102,7 +102,7 @@ the display (black bars at the sides; the size keys undo that).
 
 **Opening files.** Files and folders can be given on the command line or dropped on the window. A folder stands for
 the videos in it (`.mkv`, `.mp4`, `.m2ts` and the like, not in folders inside it). Without any file the window opens
-and waits for some. One file is shown alone until there is a second; the keys and buttons that need two say so. What is
+with the list of titles (below), and files dropped there are opened right away. One file is shown alone until there is a second; the keys and buttons that need two say so. What is
 dropped is added to the list of releases and disturbs nothing that plays. A single file dropped on the left or right half of
 the film goes to that side too. A file that is in the list already is not added again, and one that is no video is
 refused with a line over the picture.
@@ -111,6 +111,40 @@ refused with a line over the picture.
 `make uninstall-desktop` takes that back. The program must stay where it is. The default player stays the same: where the
 desktop would take the new program because none was chosen by hand, the one it used before is written down as the choice.
 Windows: see [below](#open-with-on-windows).
+
+**The list of titles.** Without files the program shows the titles that have more than one version, in the folders that
+you added. Drop a folder on the list, or press A and type or paste its path (Ctrl+V). The folders are at the right. Each is
+one of two types: *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
+goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
+are one title. The versions of a title can be in different folders of the same type. One folder can be the main library; its version is
+then the first one, on the left. Otherwise the largest is.
+
+The folders are looked through in the background at each start, while the list from the last time is already there. The media information is
+read only for titles with several versions, and only for new or changed files. Nothing is synced ahead of time.
+
+A title is called easy, with the reason in its row, if
+
+- two versions look the same: the same size, and the same content in the few places that were compared (not in all of it), or
+- one version is lower in resolution and in bit rate than another, and has no sound or subtitle track (by language, type and
+  channels) that the other lacks. A track without a language never counts as covered. Subtitles in files of their own are not looked at.
+
+The program chooses nothing by itself. Keys in the list:
+
+| Key | |
+| --- | --- |
+| Up / Down, PgUp / PgDn, Home / End | another title; the mouse wheel scrolls |
+| Enter, or a click | open the title |
+| D | mark it as done, or not |
+| F | find by title or year |
+| S | sort: easy ones first, most versions, most space |
+| V | show all titles, those not looked at yet, or those done |
+| A | add a folder |
+| Escape | leave the text, show all again |
+
+B, or the button `Titles` in the row under the film, goes back from a title to the same place in the list. A title that was
+opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at or done in `titles.json` in
+the data directory, and what was read from the files in the cache directory; that one can be deleted. The
+list needs the `imgui` tag.
 
 **Several releases.** Give two or more files of one film:
 

@@ -96,11 +96,14 @@ func rowButtons(b barState) (left, right []barButton) {
 	if b.full {
 		full = glyphWindow
 	}
-	left = []barButton{
+	if b.titles {
+		left = append(left, barButton{label: "Titles", shortcut: "B", key: keyBack, off: b.manual})
+	}
+	left = append(left, []barButton{
 		{glyph: glyphStepBack, shortcut: ",", key: keyStepBack, off: b.manual},
 		{glyph: play, shortcut: "Space", key: 32, off: b.manual},
 		{glyph: glyphStep, shortcut: ".", key: keyForward, off: b.manual},
-	}
+	}...)
 	if !b.sound {
 		// In the mode the button locks the pair, as Enter does.
 		sync := barButton{label: "Sync", glyph: lockGlyph(b.locked), shortcut: "Y", key: keyManualSync, room: "Enter"}

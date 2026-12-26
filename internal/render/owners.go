@@ -274,15 +274,24 @@ func (r *renderOwner) publish(cs *[2]core) {
 	})
 }
 
-func (r *renderOwner) close() {
-	// Both render contexts are gone before either client is terminated.
+// clear takes the pictures of a title away, so that another one can be opened. Both render
+// contexts are gone before either client is terminated.
+func (r *renderOwner) clear() {
 	r.call(func() {
 		r.published = false // A later ticker must never composite deleted panel textures.
 		for i := range r.panels {
 			C.panel_close(r.panels[i])
-			r.active[i] = false
+			r.panels[i] = new(C.panel)
 		}
+		r.active = [2]bool{}
+		r.serial, r.renders, r.ids = [2]int{}, [2]int{}, [2]int{}
+		r.images, r.err = [2]*image.RGBA{}, nil
+		forgetTitle()
 	})
+}
+
+func (r *renderOwner) close() {
+	r.clear()
 	close(r.tasks)
 	<-r.done
 }
@@ -457,3 +466,6 @@ func heldKey() int {
 var holdInject bool
 
 var ownerFailure string
+
+// shows reports whether the window shows a film, for GUI tests.
+func (r *renderOwner) shows() (on bool) { r.call(func() { on = r.published }); return }

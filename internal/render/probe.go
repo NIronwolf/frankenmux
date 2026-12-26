@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 	"math"
 	"os/exec"
 	"path/filepath"
@@ -125,7 +126,8 @@ type Options struct {
 	IdentityCorrespondence                          bool                     // Measurement oracle: equal encoded content IDs, independent of PTS mapping.
 	HWDec                                           string                   // Empty/no: software baseline; auto: opt-in with mpv fallback.
 	Paths                                           [2]string
-	More                                            []string // Other releases of the film. The list has Paths first, which are the ones on the left and right at the start.
+	More                                            []string        // Other releases of the film. The list has Paths first, which are the ones on the left and right at the start.
+	Titles                                          *titles.Library // The list of titles that the window starts with when there are no paths, and that B goes back to; nil for none.
 	ContentOffsets                                  [2]float64
 	IdentityOrigins                                 [2]int
 	Measure, Diag, Debug                            bool

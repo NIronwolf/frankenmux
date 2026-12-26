@@ -271,7 +271,11 @@ func (o *overlay) buildRow(x, y, w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
-	k = min(k, w/rowWide)
+	least := float32(rowWide)
+	if o.bar.titles {
+		least += 60
+	}
+	k = min(k, w/least)
 	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(7*k, 4*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(4*k, 0))

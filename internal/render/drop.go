@@ -78,6 +78,28 @@ type arrived struct {
 	no    string // What to say about the files that are no videos, "" if all are.
 }
 
+// dropReader has the files that were dropped on the window read in the background, one
+// drop at each call of take. A folder on a slow disk takes a while, so the board says so.
+func dropReader(ctx context.Context, jobs *gosync.WaitGroup) (take func(*noticeBoard), arrivals chan arrived) {
+	arrivals = make(chan arrived)
+	return func(board *noticeBoard) {
+		select {
+		case d := <-drops:
+			board.hold("READING THE FILES")
+			jobs.Go(func() { sendDrop(ctx, d, arrivals) })
+		default:
+		}
+	}, arrivals
+}
+
+func sendDrop(ctx context.Context, d dropped, arrivals chan<- arrived) {
+	a := readDrop(ctx, d)
+	select {
+	case arrivals <- a:
+	case <-ctx.Done():
+	}
+}
+
 // readDrop finds the videos in a drop, up to eight at a time.
 func readDrop(ctx context.Context, d dropped) arrived {
 	paths := opening.Expand(d.paths)

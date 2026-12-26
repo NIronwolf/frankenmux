@@ -104,7 +104,10 @@ var ov = overlay{pos: position{aim: -1}}
 
 func overlayMode() string { return "" }
 
-func (o *overlay) closed() { ov = overlay{pos: position{aim: -1}} }
+func (o *overlay) closed() {
+	ov = overlay{pos: position{aim: -1}}
+	titlesShown.fresh = true
+}
 
 // showBar sets what the next frame shows. It runs on the render owner.
 func showBar(b barState) {
@@ -151,6 +154,11 @@ func overlayWants(e overlayEvent) bool {
 	o := &ov
 	want := false
 	switch e.kind {
+	case C.ov_char:
+		select {
+		case typedText <- rune(e.a):
+		default:
+		}
 	case C.ov_cursor:
 		if x, y := float64(e.x), float64(e.y); x != o.x || y != o.y {
 			o.x, o.y = x, y
@@ -264,7 +272,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.full {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && !o.bar.empty && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.fade == 0 && panel == 0 {
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -292,6 +300,12 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	unit := io.DisplayFramebufferScale().X
 	o.placed, o.items, o.stepAt = nil, nil, nil
 	x, y, wide, high := float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit
+	if o.bar.browse {
+		// All of the window is the list's.
+		x, y, wide, high = 0, 0, float32(w)/unit, float32(h)/unit
+		panel = 0
+		o.buildBrowse(wide, high, scale/unit)
+	}
 	if panel > 0 {
 		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
 	}

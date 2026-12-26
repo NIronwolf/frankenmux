@@ -19,3 +19,13 @@ func pointerActive() bool { return false }
 func showPanel(panelState) {}
 
 func cancelDrag() bool { return false }
+
+// forgetTitle drops what was shown of a title that is closed. There is nothing here.
+func forgetTitle() {}
+
+// The list of titles needs the drawing.
+func showTitles(browseState) {}
+
+func clickedTitle() string { return "" }
+
+func titlesInPage() int { return 1 }

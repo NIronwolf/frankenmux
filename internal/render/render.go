@@ -444,6 +444,81 @@ func run(o Options, startupOnly bool) error {
 	if o.Measure && len(releases) < 2 {
 		return fmt.Errorf("measurement needs two files")
 	}
+	visible := 1
+	if o.Measure && !o.Visible {
+		visible = 0
+	}
+	vsync, e := vsyncMode(o.VSync)
+	if e != nil {
+		return e
+	}
+	vsyncSource, e := vsyncSourceCode(o.VSyncSource)
+	if e != nil {
+		return e
+	}
+	onMain(func() { C.set_vsync(C.int(vsync), C.int(vsyncSource)) })
+	onMain(func() { C.set_measurement(0) })
+	if o.Measure {
+		onMain(func() { C.set_measurement(1) })
+	}
+	onMain(func() {
+		if holdInject {
+			C.set_test_input(1)
+		}
+	})
+	defer onMain(func() { C.set_measurement(0); C.set_test_input(0) })
+	if e := mainInt(func() C.int { return C.window_open(C.int(o.Width), C.int(o.Height), C.int(visible)) }); e != 0 {
+		return fmt.Errorf("GLFW/GL initialization: %d", e)
+	}
+	onMain(func() { mainWindow = true; C.context_detach(); C.enable_refresh() })
+	defer onMainTop(func() { mainWindow = false; C.window_close() })
+	s := session{renderer: startRenderer(o.Measure), releases: releases, startup: startup, volume: 100, shown: o.Width != 0}
+	defer s.renderer.close()
+	stamp("window-open")
+	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
+	fmt.Println(holdPathStartup())
+	var list *browser
+	if o.Titles != nil && barBuilt && !o.Measure {
+		list = newBrowser(o.Titles)
+		s.list = true
+	}
+	for {
+		listed := false
+		if len(s.releases) == 0 {
+			var e error
+			if list != nil {
+				listed = true
+				e = s.browse(&o, list)
+			} else {
+				e = s.waitForFiles(o)
+			}
+			if e != nil || len(s.releases) == 0 {
+				return e
+			}
+			s.startup = time.Now()
+		}
+		s.back = false
+		e := showTitle(o, &s, startupOnly)
+		if e != nil && listed {
+			// One title that does not open is no reason to end.
+			fmt.Println("title warning:", e)
+			list.say(time.Now(), "This title could not be opened. Are the files there, and are they videos?")
+		} else if e != nil || !s.back {
+			return e
+		}
+		s.releases = nil
+		// What the command line said was for the first title.
+		o.Fullscreen, o.FrameAlignment, o.ContentOffsets, o.AutoSync = false, nil, [2]float64{}, o.AutoSyncOthers
+	}
+}
+
+// showTitle shows the versions of one title until the person quits or goes back to the list
+// (s.back). It leaves no player, picture or process behind.
+func showTitle(o Options, s *session, startupOnly bool) error {
+	releases, renderer, startup := s.releases, s.renderer, s.startup // Every release in the list; o.Paths is the pair shown.
+	stamp := func(phase string) {
+		fmt.Printf("startup phase=%s elapsed_ms=%.3f\n", phase, time.Since(startup).Seconds()*1000)
+	}
 	sides, picked := [2]int{0, 1}, -1 // The releases on the left and right, and the picked one.
 	// alone is that there is one release only. It is on both sides then, so that everything
 	// goes on as with a pair, and the left picture is shown.
@@ -454,9 +529,7 @@ func run(o Options, startupOnly bool) error {
 		}
 		o.Paths = [2]string{releases[sides[0]], releases[sides[1]]}
 	}
-	if len(releases) > 0 {
-		open()
-	}
+	open()
 	var cs [2]core
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -486,8 +559,8 @@ func run(o Options, startupOnly bool) error {
 	// control notice on screen, the file being probed (read from the render
 	// goroutine, written by the indexer) and when probing began.
 	var notices noticeBoard
-	var onPicture noticeBoard // The automatic sync's result, shown over the picture.
-	var onSide noticeBoard    // Which release came to a side, while the panel does not show it.
+	onPicture := s.notice  // The automatic sync's result, shown over the picture.
+	var onSide noticeBoard // Which release came to a side, while the panel does not show it.
 	buildIndex := func(ctx context.Context, paths [2]string, side *atomic.Int32, index chan<- indexed) {
 		t := time.Now()
 		var r indexed
@@ -508,23 +581,7 @@ func run(o Options, startupOnly bool) error {
 
 	natural := [2]int{o.CanvasWidth, o.CanvasHeight}
 	sizes := make([][2]int, len(releases)) // Shown sizes; zero until read.
-	arrivals := make(chan arrived)
-	// takeDrops has the files that were dropped on the window read in the background. A
-	// folder on a slow disk takes a while, so the board says so.
-	takeDrops := func(board *noticeBoard) {
-		select {
-		case d := <-drops:
-			board.hold("READING THE FILES")
-			jobs.Go(func() {
-				a := readDrop(ctx, d)
-				select {
-				case arrivals <- a:
-				case <-ctx.Done():
-				}
-			})
-		default:
-		}
-	}
+	takeDrops, arrivals := dropReader(ctx, &jobs)
 	// fitCanvas sets the comparison canvas, and its size at 100%, for the pair shown.
 	fitCanvas := func() {
 		best := 0
@@ -541,36 +598,10 @@ func run(o Options, startupOnly bool) error {
 		}
 		natural = naturalSize(sizes[sides[0]], [2]int{o.CanvasWidth, o.CanvasHeight})
 	}
-	if !o.Measure && len(releases) > 0 {
+	if !o.Measure {
 		fitCanvas()
 	}
-	visible := 1
-	if o.Measure && !o.Visible {
-		visible = 0
-	}
-	vsync, e := vsyncMode(o.VSync)
-	if e != nil {
-		return e
-	}
-	vsyncSource, e := vsyncSourceCode(o.VSyncSource)
-	if e != nil {
-		return e
-	}
-	onMain(func() { C.set_vsync(C.int(vsync), C.int(vsyncSource)) })
-	onMain(func() { C.set_measurement(0) })
-	if o.Measure {
-		onMain(func() { C.set_measurement(1) })
-	}
-	onMain(func() {
-		if holdInject {
-			C.set_test_input(1)
-		}
-	})
-	defer onMain(func() { C.set_measurement(0); C.set_test_input(0) })
-	if e := mainInt(func() C.int { return C.window_open(C.int(o.Width), C.int(o.Height), C.int(visible)) }); e != 0 {
-		return fmt.Errorf("GLFW/GL initialization: %d", e)
-	}
-	panelOn := barBuilt && !o.Measure
+	panelOn := barBuilt && !o.Measure && !s.noPanel
 	// sizeWindow runs on the window thread.
 	sizeWindow := func(scale float64, center C.int) {
 		var w, h C.int
@@ -586,95 +617,41 @@ func run(o Options, startupOnly bool) error {
 			lines := C.CString(strings.Repeat("\n", stripLines-1))
 			C.status_readout(lines)
 			C.free(unsafe.Pointer(lines))
-			if panelOn {
-				C.show_panel(1)
+			if barBuilt {
 				C.show_row()
 			}
+			if panelOn {
+				C.show_panel(1)
+			}
 		}
-		if o.Width == 0 {
+		if o.Width == 0 && !s.sized {
 			sizeWindow(1, center)
 		}
 	}
 	onMain(func() {
-		mainWindow = true
-		C.context_detach()
-		C.enable_refresh()
-		if len(releases) > 0 {
-			dress(1)
-		} else if o.Width == 0 {
-			C.size_window(1280, 720, 1)
+		if s.shown {
+			dress(0)
+			return
 		}
-		if o.Width == 0 && visible != 0 {
-			C.show_window()
-		}
+		dress(1)
+		C.show_window()
 	})
-	defer onMainTop(func() { mainWindow = false; C.window_close() })
-	renderer := startRenderer(o.Measure)
+	s.shown = true
 	defer func() {
+		cancel()
 		onMain(func() { C.forward_detach() })
-		renderer.close()
+		renderer.clear()
 		for i := range cs {
 			if cs[i].p != nil && cs[i].p.mpv != nil {
 				C.mpv_terminate_destroy(cs[i].p.mpv)
 			}
 		}
 	}()
-	stamp("window-open")
-	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
-	fmt.Println(holdPathStartup())
-	if len(releases) == 0 {
-		// The window waits for files.
-		renderer.call(func() { C.show_single(1); showBar(barState{empty: true}) })
-		title := C.CString("frankenmux")
-		onMain(func() { C.title(title) })
-		C.free(unsafe.Pointer(title))
-		var board noticeBoard
-		for len(releases) == 0 {
-			switch key, _ := decodeInput(nextInput()); key {
-			case keyQuit:
-				return nil
-			case keyFullscreen:
-				onMainTop(func() { C.fullscreen() })
-			}
-			if o.Duration > 0 && time.Since(startup).Seconds() > o.Duration {
-				return nil
-			}
-			takeDrops(&board)
-			select {
-			case a := <-arrivals:
-				board = noticeBoard{}
-				board.post(time.Now(), a.no)
-				onPicture = board
-				for _, f := range a.files {
-					releases = append(releases, f.path)
-				}
-			default:
-			}
-			picture := board.active(time.Now())
-			if picture == "" && !barBuilt {
-				picture = "DROP FILES OR A FOLDER HERE"
-			}
-			if pictureHook != nil {
-				pictureHook(picture)
-			}
-			text := C.CString(picture)
-			renderer.call(func() {
-				C.picture_readout(text)
-				C.composite(renderer.panels[0], renderer.panels[1])
-			})
-			C.free(unsafe.Pointer(text))
-			time.Sleep(5 * time.Millisecond)
-		}
-		open()
-		sizes = make([][2]int, len(releases))
-		fitCanvas()
-		onMain(func() { dress(0) })
-		renderer.call(func() { C.show_single(0); showBar(barState{}) })
-		startup = time.Now()
-	}
+	on := C.int(0)
 	if alone {
-		renderer.call(func() { C.show_single(1) })
+		on = 1
 	}
+	renderer.call(func() { C.show_single(on); showBar(barState{}) })
 	for i := range cs {
 		c := &cs[i]
 		c.coreIndex, c.hwRequested = i, o.HWDec
@@ -965,6 +942,9 @@ func run(o Options, startupOnly bool) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("load timeout")
 		}
+		if mainInt(func() C.int { return C.poll_events() }) != 0 {
+			return nil // The window was closed meanwhile.
+		}
 		if e := pump(); e != nil {
 			return e
 		}
@@ -1046,6 +1026,7 @@ func run(o Options, startupOnly bool) error {
 		})
 	}
 	board := newSoundBoard()
+	board.volume, board.muted = s.volume, s.muted
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
 	listReleases := func() {
@@ -1066,7 +1047,8 @@ func run(o Options, startupOnly bool) error {
 		}
 	}
 	var help peek
-	infoOn := false
+	infoOn := s.info
+	defer func() { s.volume, s.muted, s.info, s.noPanel = board.volume, board.muted, infoOn, !panelOn }()
 	// info is what I shows: of the one picture in the sound panel, or of both.
 	info := func() (out [2]releaseInfo) {
 		for i, r := range sides {
@@ -2859,8 +2841,8 @@ func run(o Options, startupOnly bool) error {
 		return s + " - NOT HEARD"
 	}
 	pairWaiting := false
-	shown := false // The last step's picture is on screen.
-	lastStatus, lastPicture := "", ""
+	shown := false                        // The last step's picture is on screen.
+	lastStatus, lastPicture := "", "\x00" // Something from before may still be there.
 	lastPercent, percentUntil := 0, time.Time{}
 	present := func() {
 		renderer.present(&cs, func() {
@@ -2937,7 +2919,7 @@ func run(o Options, startupOnly bool) error {
 			}
 			status += statusNote + "\n" + readout
 			full := C.window_full() != 0
-			bar := barState{manual: hand.on, sound: solo}
+			bar := barState{manual: hand.on, sound: solo, titles: s.list}
 			if !o.Measure {
 				bar.full, bar.help = full, help.on
 				bar.row = !full || help.on || pointerActive()
@@ -3841,6 +3823,10 @@ func run(o Options, startupOnly bool) error {
 			}
 		}
 		if key == keyQuit {
+			break
+		}
+		if key == keyBack && s.list && !hand.on {
+			s.back = true
 			break
 		}
 		if key != 0 {

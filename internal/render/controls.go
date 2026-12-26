@@ -278,7 +278,22 @@ var (
 		{keys: "Enter / Escape", action: "lock the pair shown for the whole film / cancel"},
 		{keys: "Shift", edge: "with A D J L: one second"},
 	}}
+	browserKeys = keySection{"List of titles", []hotkey{
+		{keys: "Up / Down", action: "previous / next title", edge: "previous / next title"},
+		{keys: "PgUp / PgDn", action: "a page up / down", edge: "a page up / down"},
+		{keys: "Home / End", action: "first / last title", edge: "first / last title"},
+		{keys: "Enter", action: "open the title's versions (or click it)", edge: "open the title"},
+		{keys: "D", action: "mark the title as done, or take the mark away", edge: "done, or not"},
+		{keys: "F", action: "find: type a part of the title or the year; Enter opens, Escape shows all again", edge: "find by title or year"},
+		{keys: "S", action: "sort another way: easy ones, number of versions, space"},
+		{keys: "V", action: "show all titles, those not looked at yet, or those that are done"},
+		{keys: "A", action: "add a folder by its path (or drop it on the list)", edge: "add a folder"},
+		{keys: "Escape", action: "get out of typing, and show all again", edge: "show all again"},
+		{keys: "Files dropped", action: "opened right away; a folder is added to the list's folders", edge: "opened; a folder is added"},
+		{keys: "Q", edge: "quit"},
+	}}
 	commonKeys = keySection{"Everywhere", []hotkey{
+		{keys: "B", action: "back to the list of titles (not in manual sync)"},
 		{keys: "Tab", action: "change between the picture panel and the sound panel", edge: "picture / sound panel", panel: true},
 		{keys: "Space", action: "pause / resume"},
 		{keys: "Left / Right", action: "back / forward 5 seconds (left film alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
@@ -307,6 +322,15 @@ var (
 // buttons are missing where it is not shown.
 func keysWithoutButton(b barState, panel bool) []hotkey {
 	first := pictureKeys
+	if b.browse {
+		var out []hotkey
+		for _, k := range browserKeys.keys {
+			if k.edge != "" {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
 	switch {
 	case b.manual:
 		first = manualKeys
@@ -332,11 +356,11 @@ func keysWithoutButton(b barState, panel bool) []hotkey {
 func keySections(manual, sound bool) []keySection {
 	switch {
 	case manual:
-		return []keySection{manualKeys, commonKeys, pictureKeys, soundKeys}
+		return []keySection{manualKeys, commonKeys, pictureKeys, soundKeys, browserKeys}
 	case sound:
-		return []keySection{soundKeys, commonKeys, pictureKeys, manualKeys}
+		return []keySection{soundKeys, commonKeys, pictureKeys, manualKeys, browserKeys}
 	}
-	return []keySection{pictureKeys, commonKeys, soundKeys, manualKeys}
+	return []keySection{pictureKeys, commonKeys, soundKeys, manualKeys, browserKeys}
 }
 
 // helpText is printed to stdout by the help key where the window cannot show the keys.

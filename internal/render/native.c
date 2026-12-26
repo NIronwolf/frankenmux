@@ -652,6 +652,13 @@ static void on_focus(GLFWwindow *w,int focused) {
   apply_focus(focused);
 }
 void measurement_focus(int focused) {if(measuring || test_input) apply_focus(focused);}
+static int typing;
+void set_typing(int on) { typing = on; }
+// Whether the characters that come now were typed as text. Windows brings the one of a key
+// press later, when the press, as a shortcut, may have begun the typing.
+static int char_text = 1;
+int char_is_text(void) { return char_text; }
+const char *clipboard(void) { const char *s = glfwGetClipboardString(window); return s ? s : ""; }
 static int last_key, last_action, last_mods, last_injected;
 const char *measurement_input_state(void) {
   static char state[256];
@@ -660,6 +667,7 @@ const char *measurement_input_state(void) {
 }
 static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   last_key = key; last_action = action; last_mods = mods; last_injected = injecting_key;
+  if (action != GLFW_REPEAT) char_text = typing || action == GLFW_RELEASE;
   if (measuring && !injecting_key) fprintf(stderr, "measurement ignores physical callback: key=%d scancode=%d action=%d mods=%d queue=%d/%d\n", key, scancode, action, mods, key_head, key_tail);
   (void)scancode;
 #ifdef FRANKENMUX_IMGUI_SPIKE
@@ -670,6 +678,14 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   // Automated measurements own their inputs. Physical events still poll for
   // window/configure responsiveness but cannot alter the scripted queue.
   if (measuring && !injecting_key) return;
+  if (typing) { // The letters come as characters.
+    int text = key < GLFW_KEY_ESCAPE || (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_EQUAL && key != GLFW_KEY_KP_ENTER);
+    if (key == GLFW_KEY_V && (mods & GLFW_MOD_CONTROL) && action != GLFW_RELEASE) enqueue_key(PASTE, 0);
+    if (text) return;
+    track_held(key, action, mods, glfwGetTime());
+    if (action == GLFW_PRESS || (action == GLFW_REPEAT && key == GLFW_KEY_BACKSPACE)) enqueue_key(key, mods);
+    return;
+  }
   track_held(key, action, mods, glfwGetTime());
   if (key==GLFW_KEY_PERIOD) {forward_event(action,mods,glfwGetTime());if(action==GLFW_RELEASE) {int head=forward_head,tail=forward_tail;forward_pause();forward_head=head;forward_tail=tail;}return;}
   if (key == GLFW_KEY_SLASH && action == GLFW_RELEASE) { enqueue_key(HELP_UP, 0); return; }
