@@ -3,10 +3,24 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, reopened, synchronize, edited]
+# A newer push to a PR replaces its older run. Every push to main keeps its own run: the
+# group has the commit in it, because a shared group would drop a waiting run.
+# The title check is in pr-title.yml, so that editing a PR does not build anything.
+concurrency:
+  group: check-build-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Go's caches are unpacked again for every job, so they go to RAM instead of the disk.
+    # So does /tmp, where the packed caches and the test videos are written.
+    # exec: Go runs programs from its build cache and from /tmp.
+    container:
+      image: docker.gitea.com/runner-images:ubuntu-latest
+      options: --tmpfs /root/go:rw,exec,size=4g --tmpfs /root/.cache:rw,exec,size=6g --tmpfs /tmp:rw,exec,size=6g
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -23,6 +37,13 @@ jobs:
   # MSYS2 mpv/GLFW import libraries. Compile and link only: nothing Windows is executed.
   windows-native:
     runs-on: ubuntu-latest
+    # Caches in RAM, as in the check job. This includes the Windows cross dependencies.
+    container:
+      image: docker.gitea.com/runner-images:ubuntu-latest
+      options: --tmpfs /root/go:rw,exec,size=4g --tmpfs /root/.cache:rw,exec,size=6g --tmpfs /tmp:rw,exec,size=6g
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -36,17 +57,3 @@ jobs:
           path: ~/.cache/frankenmux/windows-cross
           key: windows-cross-${{ hashFiles('scripts/windows-cross-deps.sh') }}
       - run: make app-windows-cross
-  pr-title:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Validate PR title
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        shell: bash
-        run: |
-          pattern='^(feat|fix|perf|refactor|test|docs|build|ci|chore)(\((render|color|media|inventory|merge|ui|settings|integrations|build|docs|ci|deps)\))?!?: [^[:space:]].*$'
-          if [[ ! "$PR_TITLE" =~ $pattern ]]; then
-            echo 'PR title must follow Conventional Commits with an allowed type and scope.' >&2
-            exit 1
-          fi
