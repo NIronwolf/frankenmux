@@ -264,7 +264,8 @@ A track of another version is placed by the sync of the two pictures and nothing
 of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
 as for any pair, and until then the track is silent and says `Not lined up yet: 40%`. A track
 that cannot be played, or whose version cannot be lined up, says why. One whose version runs at
-another speed than the picture says that using it means re-encoding; it cannot be heard yet.
+another speed than the picture says that the picture takes on its speed
+if it is the default sound; it cannot be heard yet.
 The picture panel plays the same track, which is the left version's default one until you
 choose. In a build without the `imgui` tag the keys work, with a line over the picture.
 

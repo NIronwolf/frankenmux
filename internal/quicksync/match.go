@@ -114,7 +114,7 @@ func compare(a, b *clip, scale, at, length, lo, hi float64) Spot {
 			s.RunnerUp = math.Max(s.RunnerUp, v)
 		}
 	}
-	shift, picture, sure := exact(a, b, scale, lo+float64(best)*scale/tick)
+	shift, picture, sure := exact(a, b, scale, nearby(a, b, scale, lo+float64(best)*scale/tick))
 	s.B, s.Picture = scale*s.At+shift, picture
 	s.OK = sure && s.Change >= minChange && s.Change >= s.RunnerUp+minLead && s.Picture >= minPicture
 	return s
@@ -144,6 +144,22 @@ func likeness(a, b *clip, i int, scale, shift float64) (float64, bool) {
 		any = any || v != 0
 	}
 	return dot, any
+}
+
+// nearby is the shift within a second of around at which the pictures are most alike.
+// Text that rolls by, as in end credits, changes the picture at so even a beat that the
+// change signals also line up a few pictures off, and RunnerUp does not look that close.
+func nearby(a, b *clip, scale, around float64) float64 {
+	const better = .002 // Less says nothing: a still scene is as good everywhere.
+	first, _ := alike(a, b, scale, around)
+	top, shift := first+better, around
+	for i := -int(1 / b.step); i <= int(1/b.step); i++ {
+		at := around + float64(i)*b.step
+		if v, n := alike(a, b, scale, at); n >= 24 && v > top {
+			top, shift = v, at
+		}
+	}
+	return shift
 }
 
 // exact finds the shift to the picture, by looking at the pictures themselves

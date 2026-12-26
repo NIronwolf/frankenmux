@@ -297,3 +297,44 @@ func TestUnrelated(t *testing.T) {
 		t.Fatalf("err %v, early %v", err, early)
 	}
 }
+
+// Text that rolls by changes the picture at an even beat, so the change signals also line
+// up some pictures off. The pictures then say which it is.
+func TestRollingText(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 1))
+	lines := make([][cols]float64, 200)
+	for i := range lines {
+		for k := range lines[i] {
+			lines[i][k] = r.Float64()
+		}
+	}
+	rolling := func(from, n int) *clip {
+		c := &clip{step: 1 / ntsc}
+		for i := range n {
+			var p [cols * rows]float64
+			at, mean, size := float64(from+i)/4, 0., 0.
+			for k := range p {
+				y := at + float64(k/cols)
+				up := y - math.Floor(y)
+				p[k] = (1-up)*lines[int(y)][k%cols] + up*lines[int(y)+1][k%cols]
+				mean += p[k] / float64(len(p))
+			}
+			for k := range p {
+				p[k] -= mean
+				size += p[k] * p[k]
+			}
+			for k := range p {
+				p[k] /= math.Sqrt(size)
+			}
+			c.at, c.pics = append(c.at, float64(i)/ntsc), append(c.pics, p)
+		}
+		return c
+	}
+	a, b := rolling(100, 300), rolling(40, 420) // The same picture comes 60 later in b.
+	for _, off := range []float64{0, 5, -5, 20} {
+		got, _, sure := exact(a, b, 1, nearby(a, b, 1, (60+off)/ntsc))
+		if !sure || math.Abs(got-60/ntsc) > 1e-6 {
+			t.Errorf("%g pictures off: %.4f s (%t), want %.4f", off, got, sure, 60/ntsc)
+		}
+	}
+}

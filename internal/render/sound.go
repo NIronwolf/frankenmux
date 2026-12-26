@@ -344,7 +344,7 @@ func (l lineup) placing(at float64, nudge int) (delay float64, heard bool) {
 
 var sameFile = lineup{known: true, m: timeline.TimeMap{Scale: 1, Segments: []timeline.Segment{{}}}}
 
-const otherSpeedText = "Runs at another speed than this picture: using it means re-encoding it. It cannot be heard here yet."
+const otherSpeedText = "Runs at another speed than this picture: if it is the default sound, the final file's picture takes on its speed, without re-encoding. It cannot be heard here yet."
 
 const undoneText = "Not lined up: the sync of these two was undone. Shift+Y in the picture panel finds it again."
 

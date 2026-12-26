@@ -3,6 +3,7 @@
 package merge
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -31,7 +32,8 @@ type reading struct {
 	ends    []float64 // Where each stream is over so far, from the start of the file.
 	last    []float64 // The same by the decoding times, which only go up. -1 before the first packet.
 	line    []byte    // What ffmpeg has said of a line so far.
-	found   string    // The first damage.
+	said    string    // The first damage that ffmpeg tells of. It writes while the packets are read,
+	found   string    // so that is apart from the first in the packets.
 }
 
 func newReading(f *file, streams []stream) *reading {
@@ -53,8 +55,8 @@ func (r *reading) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		if r.found == "" && r.isDamage(string(r.line)) {
-			r.found = "ffmpeg says " + strconv.Quote(saysLevel.FindStringSubmatch(string(r.line))[3])
+		if r.said == "" && r.isDamage(string(r.line)) {
+			r.said = "ffmpeg says " + strconv.Quote(saysLevel.FindStringSubmatch(string(r.line))[3])
 		}
 		r.line = r.line[:0]
 	}
@@ -69,6 +71,9 @@ func (r *reading) isDamage(line string) bool {
 		return false
 	}
 	who, level, what := m[1], m[2], m[3]
+	if what == "Referenced QT chapter track not found" {
+		return false // Many whole MP4 files name a track of chapter titles that they do not have.
+	}
 	if strings.HasPrefix(who, "in#") || strings.HasPrefix(who, r.file.media.Container.Format.Or("?")) {
 		return level == "error" || level == "fatal" || strings.Contains(strings.ToLower(what), "corrupt")
 	}
@@ -89,11 +94,11 @@ func (r *reading) packet(n int, tick float64, c copied) {
 	r.ends[n] = max(r.ends[n], float64(c.pts+c.long)*tick-r.file.start)
 }
 
-// whole is called at the end, and returns what is wrong with the file.
+// whole is called once ffmpeg has ended, and returns what is wrong with the file.
 func (r *reading) whole() error {
 	why := func(s string) error { return damaged{filepath.Base(r.file.Path), s} }
-	if r.found != "" {
-		return why(r.found)
+	if first := cmp.Or(r.said, r.found); first != "" {
+		return why(first)
 	}
 	if r.file.separate {
 		return nil // Those state no length.
