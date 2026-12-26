@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,6 +78,13 @@ func TestHDR(t *testing.T) {
 		}
 		plan, out := b.build(Job{Picture: a})
 		b.same(c.word, out, "0", a, "0", moved(0, -1, plan))
+		// At another speed nothing of it may change either, which the check looks at.
+		sound := b.make("sound.mkv", join(soundOf(12, 300), []string{"-c:a", "ac3"})...)
+		slow, slowed := b.build(Job{Picture: a, Sound: []Track{{File: sound, Sync: at(1.001, 0)}}})
+		b.same(c.word+" slower", slowed, "0", a, "0", func(t float64) (float64, bool) { return t * 1.001, true })
+		if now, err := media.Probe(context.Background(), slowed); err != nil || math.Abs(slow.pace-1.001) > 1e-12 || samePicture(slow.files[0].media.Video[0], now.Video[0]) != nil {
+			t.Errorf("%s: slower, the colors are %+v, %v", c.word, now.Video[0].Color, err)
+		}
 		if !strings.Contains(plan.Name, c.word) || !strings.Contains(plan.Name, "[x265]") {
 			t.Errorf("%s: %s", c.word, plan.Name)
 		}

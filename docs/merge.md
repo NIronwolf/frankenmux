@@ -17,7 +17,26 @@ picture; a hand-made nudge is added.
 - **The same, subtitles:** each line moves by the offset at its time. Lines in a scene that the picture
   lacks are left out. PGS and DVB packets there are put at the cut instead: each stays on the
   screen until the next, so the one that clears it must not get lost.
-- **Another speed:** subtitles are stretched, their duration too. Sound is refused.
+- **Another speed:** subtitles are stretched, their duration too. For sound see the next part.
+
+### Another speed
+
+Sound at another speed would have to be encoded again. The picture does not: only its time stamps change. So it
+is stretched to the speed of the **default sound**, with its subtitles and chapters, and the plan says so. Other sound at
+another speed than the default one is refused, also that of the picture's own file.
+
+- A speed within 0.001% of the ratio of two usual frame rates (1001/1000, 25/24, ...) is taken for that
+  ratio, as files state their rate rounded. The offset is then kept in the middle of the film.
+- The new frame rate is written into the container. In a synthetic film of 2.5 hours slowed from 24 to 23.976, no
+  picture was more than **1.3 ms** from its exact place.
+- **The stream inside can still state the old rate** (H.264 and HEVC have a field for it), as no byte of it is changed.
+  ffprobe and mpv 0.41 and 0.42 go by the container. A player that goes by the stream was not found, but no TV or
+  other device was tried. One that does would play with the wrong rate, or drop or repeat a picture now and then.
+- **HDR:** the data of HDR10, HDR10+ and Dolby Vision belongs to pictures and not to times, and comes along
+  unchanged. Dolby Vision also states a level, which stands for a size *and* a rate: sped up from 24 to 25, a 4K film is above
+  the level that it states (6, up to 24). Whether a device minds was not tried. Slowing down is no problem.
+- ffmpeg gets the speed as `-itsscale`, not in a filter: it writes together what it reads at the same time, by the times
+  before the filters. Otherwise sound and picture would be minutes apart in the file at the end.
 
 ### Cutting sound without encoding
 
@@ -35,10 +54,29 @@ Nobody listened to it.
 Up to one packet can be missing at the cut (32 ms for AC-3, 85 ms for FLAC). mpv has picture and
 sound within 2 ms of each other again a second later. **Longer holes do not work**: mpv plays what comes
 after the hole at once, and picture and sound come apart. So a gap of more than 95 ms in the
-middle is refused. A track that only begins late is fine.
+middle is filled. A track that only begins late is fine.
 
 DTS-HD is refused for cuts because ffmpeg cannot make a file to try it with. Dolby Atmos and passing
 the sound on to a receiver were not tried either.
+
+### Filling holes with silence
+
+Where the version has nothing for the picture, silent packets are put in. ffmpeg's encoder makes them with the format,
+layout, sample rate, packet length and (AC-3, E-AC-3, DTS) bit rate of the track. All packets of the original stay as
+they are. Less than one packet stays empty. The plan warns with the place and length, and also if a track would be silent for more
+than 5% of the film.
+
+Tried with AC-3, E-AC-3, DTS (core), TrueHD, AAC and FLAC in stereo and 5.1, by decoding (ffmpeg 9.1 and 8.0.1) and in mpv 0.42
+(`vo=null`, `ao=null`): the decoders do not complain, there is silence in the hole and the same samples before it, and
+mpv has picture and sound up to 24 ms apart at the seams and less than 0.5 ms before and after. Nobody listened to it, and no
+receiver was tried.
+
+Before planning it, a piece of silence is made and compared with the track, since encoders quietly take the
+nearest form that they can do. **Refused** is what cannot be made alike: Dolby Atmos, 7.1 (but for AAC and FLAC), DTS-HD, HE-AAC,
+AAC from `.ts`, and the formats that cannot be cut.
+
+ffmpeg cannot join packets of two streams into one track. So a first ffmpeg writes both as tracks of a Matroska stream, `renumber`
+gives the silent blocks the number of the other track, and the ffmpeg that builds the file reads that from a pipe.
 
 ## The check
 
@@ -53,6 +91,7 @@ the new one from the disk where the system allows that (Linux).
 3. **Times:** every packet is within **2 ms** of where the plan has it, worked out from the original's time
    without the filters that built the file. Matroska counts whole milliseconds, and up to three
    roundings add up. The duration of text subtitles is checked the same way.
+   Silence that was put in is made a second time, and has to be the same, in its place, and nowhere else.
 4. **Decoding:** three seconds at the start, middle and end of the picture, and around each cut in
    the sound. A complaint of a decoder counts unless it has the same one about the original, there or at its end.
 
@@ -83,7 +122,7 @@ Matroska stores some streams in another form. The check brings both to the same 
 
 ## What is refused before building
 
-Speed changes of sound, holes in sound, cuts in formats other than the six above, formats that MKV cannot take
+Sound at another speed than the default sound, holes in sound that cannot be filled, cuts in formats other than the six above, formats that MKV cannot take
 (such as `mov_text` from MP4), and text subtitles that are not UTF-8. A damaged original is only found by the check, after
 the file was written, which is then deleted.
 

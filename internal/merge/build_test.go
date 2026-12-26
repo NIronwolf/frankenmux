@@ -401,22 +401,6 @@ func TestChangingOffset(t *testing.T) {
 	}
 }
 
-func TestSpeed(t *testing.T) {
-	b := newBench(t)
-	a := b.make("a.mkv", join(pictureOf(12), x264)...)
-	srt := b.write("b.srt", "1\n00:00:01,000 --> 00:00:03,000\nOne\n\n2\n00:00:09,590 --> 00:00:10,549\nTwo\n")
-	pal := timeline.TimeMap{Scale: .959, Segments: []timeline.Segment{{Shift: 0}}}
-	_, out := b.build(Job{Picture: a, Subtitles: []Track{{File: a, Separate: srt, Sync: pal}}})
-	got := b.packets(out, "1")
-	for i, want := range []seen{{at: 1.0428, long: 2.0855}, {at: 10, long: 1}} {
-		if len(got) != 2 || math.Abs(got[i].at-want.at) > .0021 || math.Abs(got[i].long-want.long) > .0021 {
-			t.Fatalf("%+v", got)
-		}
-	}
-	s := b.make("b.mkv", join(soundOf(12, 300), []string{"-c:a", "ac3"})...)
-	b.refused(Job{Picture: a, Sound: []Track{{File: s, Sync: pal}}}, "runs at another speed than the picture")
-}
-
 // refused checks that a plan says why it cannot be done, and that nothing is built from it.
 func (b bench) refused(j Job, want string) {
 	b.Helper()
@@ -440,9 +424,6 @@ func TestRefused(t *testing.T) {
 	mp4 := b.make("d.mp4", "-i", srt, "-c:s", "mov_text")
 	latin := b.write("e.srt", "1\n00:00:01,000 --> 00:00:03,000\n\xe9t\xe9\n")
 	adpcm := b.make("f.wav", join(soundOf(12, 300), []string{"-c:a", "adpcm_ms"})...)
-	// From 4 to 7 seconds the picture has something that the other version has not.
-	gap := timeline.TimeMap{Scale: 1, Segments: []timeline.Segment{{}, {From: 7, Shift: -3}}}
-	b.refused(Job{Picture: a, Sound: []Track{{File: ac3, Sync: gap}}}, "has nothing for the picture at 0:00:0")
 	b.refused(Job{Picture: a, Sound: []Track{{File: mp3, Sync: cutMap}}}, "sound in this format (MP3) cannot be cut there")
 	b.refused(Job{Picture: a, Sound: []Track{{File: ac3, Sync: offset(20)}}}, "no sound for any of the picture")
 	b.refused(Job{Picture: a, Sound: []Track{{File: adpcm}}}, "cannot take its format (adpcm_ms)")

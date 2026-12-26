@@ -3,7 +3,6 @@
 package merge
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -33,18 +32,9 @@ func (s shift) at(t float64) float64 { return max(s.from, (t-s.shift)/s.scale) }
 
 func (s shift) has(t float64) bool { return t >= s.lo-slack && t < s.hi-slack }
 
-func (ss shifts) at(t float64) (float64, bool) {
-	for _, s := range ss {
-		if s.has(t) {
-			return s.at(t), true
-		}
-	}
-	return 0, false
-}
-
-// filter is the ffmpeg filter that does the same to packets, for a file that is read with
-// lead added to its times. The check does not trust it.
-func (ss shifts) filter(lead float64) string {
+// filter is the ffmpeg filter that does the same to packets, for a file whose times are multiplied
+// by pace when it is read, and then have lead added. The check does not trust it.
+func (ss shifts) filter(lead, pace float64) string {
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
 	var keep []string
 	place := ""
@@ -52,13 +42,13 @@ func (ss shifts) filter(lead float64) string {
 		s := ss[i]
 		in := "1"
 		if !math.IsInf(s.lo, 0) {
-			in += "*gte(pts*tb," + num(s.lo+lead-slack) + ")"
+			in += "*gte(pts*tb," + num((s.lo-slack)*pace+lead) + ")"
 		}
 		if !math.IsInf(s.hi, 0) {
-			in += "*lt(pts*tb," + num(s.hi+lead-slack) + ")"
+			in += "*lt(pts*tb," + num((s.hi-slack)*pace+lead) + ")"
 		}
 		keep = append(keep, in)
-		to := fmt.Sprintf("(PTS*TB-(%s))/%s", num(s.shift+lead), strconv.FormatFloat(s.scale, 'f', 12, 64))
+		to := fmt.Sprintf("(PTS*TB-(%s))/%s", num(s.shift*pace+lead), strconv.FormatFloat(s.scale*pace, 'f', 12, 64))
 		if !math.IsInf(s.from, 0) {
 			to = fmt.Sprintf("max(%s,%s)", num(s.from), to)
 		}
@@ -66,7 +56,7 @@ func (ss shifts) filter(lead float64) string {
 		if place == "" {
 			place = to
 		} else {
-			place = fmt.Sprintf("if(lt(PTS*TB,%s),%s,%s)", num(s.hi+lead-slack), to, place)
+			place = fmt.Sprintf("if(lt(PTS*TB,%s),%s,%s)", num((s.hi-slack)*pace+lead), to, place)
 		}
 	}
 	if len(ss) == 0 {
@@ -128,7 +118,8 @@ const hole = .095
 
 // soundShifts places a sound track. Where the offset changes, the new stretch begins with the
 // packet nearest to that moment, and the old one ends with the last that is over by then.
-func soundShifts(ctx context.Context, f *file, s stream, m timeline.TimeMap, length float64) (shifts, string, error) {
+// The holes that this leaves are filled with silence.
+func soundShifts(ctx context.Context, f *file, s stream, m timeline.TimeMap, length float64) (shifts, []silence, string, error) {
 	end := length
 	if end == 0 {
 		end = math.Inf(1)
@@ -137,32 +128,33 @@ func soundShifts(ctx context.Context, f *file, s stream, m timeline.TimeMap, len
 	out := fromMap(m, -s.padding(), end)
 	has := f.media.Container.Duration.Or(math.Inf(1))
 	if len(out) == 0 || out[0].lo >= has || out[len(out)-1].hi <= 0 {
-		return nil, "This version has no sound for any of the picture.", nil
+		return nil, nil, "This version has no sound for any of the picture.", nil
 	}
 	if s.Codec == "truehd" || s.Codec == "mlp" { // Only some of its packets can be the first.
 		if ps, err := f.packetsAround(ctx, s, out[0].lo); err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		} else if i := slices.IndexFunc(ps, func(p packet) bool { return p.first && p.at >= out[0].lo-slack }); i >= 0 {
 			out[0].lo = ps[i].at
 		}
 	}
 	if len(out) == 1 {
-		return out, "", nil
+		return out, nil, "", nil
 	}
 	if !slices.Contains(cuttable, s.Codec) || strings.HasPrefix(s.Profile, "DTS-HD") || strings.HasPrefix(s.Profile, "DTS Express") {
-		return nil, fmt.Sprintf("Its offset changes partway through, and sound in this format (%s) cannot be cut there without encoding it again.",
-			cmp.Or(s.Profile, strings.ToUpper(s.Codec))), nil
+		return nil, nil, fmt.Sprintf("Its offset changes partway through, and sound in this format (%s) cannot be cut there without encoding it again.",
+			formatName(s)), nil
 	}
+	var holes []silence
 	for i := 1; i < len(out); i++ {
 		a, b := &out[i-1], &out[i]
 		boundary := b.at(b.lo)
 		old, err := f.packetsAround(ctx, s, a.hi)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		fresh, err := f.packetsAround(ctx, s, b.lo)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		first := -1
 		for k, p := range fresh {
@@ -184,13 +176,38 @@ func soundShifts(ctx context.Context, f *file, s stream, m timeline.TimeMap, len
 				}
 			}
 		}
-		if joint-stops > hole {
-			return nil, fmt.Sprintf("This version has nothing for the picture at %s, and a gap in the sound cannot be filled without encoding it again.",
-				clock(min(boundary, a.at(a.hi)))), nil
+		if gap := joint - stops; gap > hole {
+			var fill silence
+			ok := false
+			// AAC from .ts has the description that Matroska begins with only in its packets, too late for the pipe.
+			if n := len(old) - 1; n > 0 && !math.IsInf(gap, 0) && !(s.Codec == "aac" && f.loose()) {
+				if fill, ok, err = silent(ctx, s, (old[n].at-old[0].at)/float64(n)); err != nil {
+					return nil, nil, "", err
+				}
+			}
+			if ok {
+				// The last one has to begin a millisecond before what comes next, or they could change places.
+				fill.at, fill.packets = stops, 1+int((gap-max(.0012, fill.long-.0015))/fill.long)
+			}
+			if !ok || joint-fill.end() > hole {
+				return nil, nil, fmt.Sprintf("This version has nothing for the picture at %s, and silence cannot be made for sound like this (%s).",
+					clock(min(boundary, a.at(a.hi))), strings.TrimSpace(formatName(s)+" "+s.Layout)), nil
+			}
+			holes = append(holes, fill)
 		}
 	}
-	return out, "", nil
+	return out, holes, "", nil
 }
+
+func formatName(s stream) string {
+	if s.Profile == "" || s.Profile == "unknown" || s.Codec == "aac" {
+		return strings.ToUpper(s.Codec)
+	}
+	return s.Profile
+}
+
+// tenth is what comes after clock's seconds, for what is shorter than one.
+func tenth(t float64) string { return fmt.Sprintf(".%d", int(t*10)%10) }
 
 // clock is a time as people write it.
 func clock(t float64) string {

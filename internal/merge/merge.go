@@ -77,6 +77,7 @@ type Planned struct {
 	file    *file // The same, or the separate one.
 	stream  stream
 	shifts  shifts
+	holes   []silence
 	// What the name of a separate file says about it, since the file cannot.
 	said subfiles.Track
 }
@@ -89,7 +90,8 @@ type Plan struct {
 	Tracks   []Planned // The picture first.
 
 	files  []*file // The picture's first. A version is also in it if only a file beside it is used.
-	length float64 // Of the picture's file, 0 if unknown.
+	length float64 // Of the picture at its new speed, 0 if unknown.
+	pace   float64 // How many times as long the picture takes as in its file.
 }
 
 // file is one of the originals.
@@ -98,7 +100,7 @@ type file struct {
 	media  media.Source
 	raw    rawProbe
 	start  float64 // The first time stamp in it. All times here count from it.
-	lead   float64 // What ffmpeg adds to its times when it reads it, besides taking off start.
+	lead   float64 // What ffmpeg adds to its times when it reads it, besides taking off start and changing the speed.
 	groups []string
 
 	separate bool // It has subtitles for the version it lies beside.
@@ -138,6 +140,7 @@ func Make(ctx context.Context, job Job) (*Plan, error) {
 		return nil, fmt.Errorf("There is no picture in %s", filepath.Base(job.Picture))
 	}
 	p.length = pic.media.Container.Duration.Or(0)
+	p.settle(job)
 	video := Planned{Track: Track{File: job.Picture, Default: true}, Kind: Picture, version: pic, file: pic}
 	video.stream, _ = pic.raw.nth("video", 0)
 	video.Group = strings.Join(video.groups(), "+")
@@ -240,24 +243,21 @@ func (p *Plan) track(ctx context.Context, kind Kind, t Track) (Planned, error) {
 		return out, nil
 	}
 
-	m := t.Sync
-	if len(m.Segments) == 0 {
-		m = timeline.TimeMap{Scale: 1, Segments: []timeline.Segment{{}}}
-	}
-	if err := m.Validate(); err != nil {
+	m, err := t.sync(p.length / p.pace)
+	if err != nil {
 		return out, fmt.Errorf("The sync of %s cannot be used: %w", filepath.Base(t.File), err)
 	}
+	m = stretched(m, p.pace)
 	m = m.Shifted(-m.Scale * float64(t.Nudge) / 1000)
 	if kind == Subtitles {
 		out.shifts = subtitleShifts(m, p.length, holdsUntilNext[s.Codec])
 		return out, nil
 	}
-	if math.Abs(m.Scale-1) > 1e-6 {
-		out.Refused = "This sound runs at another speed than the picture, and that cannot be changed without encoding it again."
+	if m.Scale != 1 {
+		out.Refused = "This sound runs at another speed than the default sound, and that cannot be changed without encoding it again."
 		return out, nil
 	}
-	m.Scale = 1
-	out.shifts, out.Refused, err = soundShifts(ctx, f, s, m, p.length)
+	out.shifts, out.holes, out.Refused, err = soundShifts(ctx, f, s, m, p.length)
 	if err == nil && out.Refused == "" {
 		p.reach(&out)
 	}
@@ -272,11 +272,26 @@ func (p *Plan) reach(t *Planned) {
 		return
 	}
 	first, last := t.shifts[0], t.shifts[len(t.shifts)-1]
-	if begins := first.at(max(first.lo, t.stream.start-t.file.start)); begins > much {
+	begins := first.at(max(first.lo, t.stream.start-t.file.start))
+	if begins > much {
 		p.warn("The %s from %s begins %.0f seconds after the picture", t.Kind, filepath.Base(t.File), begins)
 	}
-	if missing := p.length - last.at(long); missing > much {
+	missing := p.length - last.at(min(long, last.hi))
+	if missing > much {
 		p.warn("The %s from %s ends %.0f seconds before the picture", t.Kind, filepath.Base(t.File), missing)
+	}
+	quiet := max(0, begins) + max(0, missing)
+	for _, s := range t.holes {
+		long := s.end() - s.at
+		quiet += long
+		if long < 1 {
+			p.warn("No sound for %.1f seconds at %s%s (%s from %s)", long, clock(s.at), tenth(s.at), t.Kind, filepath.Base(t.File))
+		} else {
+			p.warn("No sound from %s to %s (%s from %s)", clock(s.at+.5), clock(s.end()+.5), t.Kind, filepath.Base(t.File))
+		}
+	}
+	if part := quiet / p.length; part > .05 {
+		p.warn("The %s from %s would be silent for %.0f%% of the film", t.Kind, filepath.Base(t.File), part*100)
 	}
 }
 
@@ -287,7 +302,7 @@ func (p *Plan) leads() {
 	for _, f := range p.files[1:] {
 		for _, t := range p.Tracks {
 			if t.file == f && len(t.shifts) > 0 {
-				f.lead = math.Round(-t.shifts[0].shift*1e3) / 1e3
+				f.lead = math.Round(-t.shifts[0].shift/t.shifts[0].scale*1e3) / 1e3
 				break
 			}
 		}

@@ -3,9 +3,11 @@
 package merge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -167,8 +169,35 @@ func (p *Plan) write(ctx context.Context, path string, progress func(Progress)) 
 			return fmt.Errorf("The cover could not be copied: %w", err)
 		}
 	}
-	args := append(p.arguments(fonts, covers, coverFiles), "-y", "file:"+path)
-	err := lines(ctx, args, nil, func(line string) error {
+	chapters := ""
+	if p.pace != 1 && len(p.files[0].raw.Chapters) > 0 {
+		chapters = path + ".chapters"
+		defer os.Remove(chapters)
+		if err := os.WriteFile(chapters, []byte(p.chapters()), 0o600); err != nil {
+			return fmt.Errorf("The chapters could not be written: %w", err)
+		}
+	}
+	args := append(p.arguments(fonts, covers, coverFiles, chapters), "-y", "file:"+path)
+	var in io.Reader
+	filled := make(chan error, 1)
+	if len(p.filled()) > 0 {
+		r, w := io.Pipe()
+		in = r
+		ctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			err := p.fill(ctx, w)
+			filled <- err
+			w.CloseWithError(err)
+		}()
+		defer func() {
+			stop()
+			r.Close()
+			<-done
+		}()
+	}
+	err := lines(ctx, args, in, nil, func(line string) error {
 		if us, ok := strings.CutPrefix(line, "out_time_us="); ok && p.length > 0 {
 			if n, err := strconv.ParseFloat(us, 64); err == nil {
 				progress(Progress{false, min(1, max(0, n/1e6/p.length))})
@@ -176,6 +205,13 @@ func (p *Plan) write(ctx context.Context, path string, progress func(Progress)) 
 		}
 		return nil
 	})
+	if err != nil {
+		select {
+		case cause := <-filled:
+			err = cmp.Or(cause, err) // Without its input the other ffmpeg only says that it had none.
+		default:
+		}
+	}
 	if err != nil && strings.Contains(err.Error(), "No space left") {
 		return errors.New("The disk of the staging folder is full")
 	}
@@ -196,28 +232,58 @@ func (p *Plan) inputs() (out []*file) {
 	return out
 }
 
-// arguments is everything for ffmpeg but the name of the new file.
-func (p *Plan) arguments(fonts, covers []attachment, coverFiles []string) []string {
+// offset is what ffmpeg adds to the times of a file, before it multiplies them by its pace.
+func (p *Plan) offset(f *file) float64 { return f.lead/p.paceOf(f) - f.start }
+
+// input has ffmpeg read a file with its times where they belong, as near as one number can do that.
+func (p *Plan) input(f *file) []string {
+	args := []string{"-itsoffset", strconv.FormatFloat(p.offset(f), 'f', 6, 64)}
+	if k := p.paceOf(f); k != 1 {
+		args = append(args, "-itsscale", strconv.FormatFloat(k, 'g', -1, 64))
+	}
+	return append(args, "-i", "file:"+f.Path)
+}
+
+// arguments is everything for ffmpeg but the name of the new file. Tracks with silence in them come
+// from the pipe, and chapters at another speed from a file.
+func (p *Plan) arguments(fonts, covers []attachment, coverFiles []string, chapters string) []string {
 	args := []string{"-nostats", "-progress", "pipe:1", "-stats_period", "0.5", "-copyts"}
 	inputs := p.inputs()
 	for _, f := range inputs {
-		args = append(args, "-itsoffset", strconv.FormatFloat(f.lead-f.start, 'f', 6, 64), "-i", "file:"+f.Path)
+		args = append(args, p.input(f)...)
+	}
+	extra, chaptersFrom := len(inputs), 0
+	if chapters != "" {
+		args = append(args, "-f", "ffmetadata", "-i", "file:"+chapters)
+		chaptersFrom, extra = extra, extra+1
+	}
+	ready := 0
+	if len(p.filled()) > 0 {
+		args = append(args, "-f", "matroska", "-i", "pipe:0")
 	}
 	pick := func(f *file, s stream) {
 		args = append(args, "-map", fmt.Sprintf("%d:%d", slices.Index(inputs, f), s.Index))
 	}
 	for _, t := range p.Tracks {
+		if len(t.holes) > 0 {
+			args = append(args, "-map", fmt.Sprintf("%d:%d", extra, ready))
+			ready++
+			continue
+		}
 		pick(t.file, t.stream)
 	}
 	for _, a := range fonts {
 		pick(a.file, a.stream)
 	}
-	args = append(args, "-c", "copy", "-copyinkf", "-copypriorss", "1", "-map_chapters", "0", "-map_metadata", "0",
+	args = append(args, "-c", "copy", "-copyinkf", "-copypriorss", "1", "-map_chapters", strconv.Itoa(chaptersFrom), "-map_metadata", "0",
 		"-metadata", "major_brand=", "-metadata", "minor_version=", "-metadata", "compatible_brands=")
+	if r := p.rate(); p.pace != 1 && r > 0 {
+		args = append(args, "-r:0", strconv.FormatFloat(r/p.pace, 'f', -1, 64))
+	}
 	for i, t := range p.Tracks {
 		n := strconv.Itoa(i)
-		if t.Kind != Picture {
-			args = append(args, "-bsf:"+n, t.shifts.filter(t.file.lead))
+		if t.Kind != Picture && len(t.holes) == 0 {
+			args = append(args, "-bsf:"+n, t.shifts.filter(t.file.lead, p.paceOf(t.file)))
 		}
 		for _, tag := range t.tags() {
 			args = append(args, "-metadata:s:"+n, tag[0]+"="+tag[1])

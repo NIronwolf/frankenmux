@@ -4,6 +4,7 @@ package merge
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/binary"
@@ -73,6 +74,9 @@ func (p *Plan) checkLayout(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("It cannot be read: %w", err)
 	}
+	if was, r := p.rate(), now.Video[0].AvgFrameRate.Or(media.Rational{Den: 1}); p.pace != 1 && was > 0 && math.Abs(float64(r.Num)/float64(r.Den)*p.pace/was-1) > 1e-5 {
+		return errors.New("It does not say the right number of pictures per second")
+	}
 	return samePicture(p.files[0].media.Video[0], now.Video[0])
 }
 
@@ -119,9 +123,13 @@ func (p *Plan) checkChapters(got rawProbe) error {
 		return fmt.Errorf("It has %d chapters instead of %d", len(got.Chapters), len(want))
 	}
 	for i, c := range want {
-		a, _ := strconv.ParseFloat(c.Start, 64)
-		b, _ := strconv.ParseFloat(got.Chapters[i].Start, 64)
-		if math.Abs(max(0, a-p.files[0].start)-b) > tolerance || c.Tags["title"] != got.Chapters[i].Tags["title"] {
+		now := got.Chapters[i]
+		moved := func(from, to string) bool {
+			a, _ := strconv.ParseFloat(from, 64)
+			b, _ := strconv.ParseFloat(to, 64)
+			return math.Abs(max(0, a-p.files[0].start)*p.pace-b) > tolerance
+		}
+		if moved(c.Start, now.Start) || moved(cmp.Or(c.End, c.Start), now.End) || c.Tags["title"] != now.Tags["title"] {
 			return fmt.Errorf("Chapter %d is not the same", i+1)
 		}
 	}
@@ -177,8 +185,13 @@ func frames(ctx context.Context, path string, streams []stream, annexB bool, hea
 			args = append(args, "-bsf:"+strconv.Itoa(i), "aac_adtstoasc")
 		}
 	}
-	ticks := make([]float64, len(streams))
-	return lines(ctx, append(args, "-f", "framemd5", "-"), heard, func(line string) error {
+	return md5s(ctx, args, len(streams), heard, each)
+}
+
+// md5s has ffmpeg give the MD5 of each packet that it makes of some arguments.
+func md5s(ctx context.Context, args []string, streams int, heard io.Writer, each func(n int, tick float64, c copied) error) error {
+	ticks := make([]float64, streams)
+	return lines(ctx, append(args, "-f", "framemd5", "-"), nil, heard, func(line string) error {
 		if tb, ok := strings.CutPrefix(line, "#tb "); ok {
 			var n int
 			var num, den float64
@@ -220,9 +233,17 @@ func (f *file) loose() bool {
 // has four million in an hour, so they are kept in blocks, each forgotten when it was compared.
 type expected struct {
 	t      Planned
+	pace   float64 // Of its file.
 	tick   float64
+	filled []filled // The silence that was put in and is not compared yet.
 	blocks [][]copied
 	next   int // In the first block.
+}
+
+// filled is a packet of silence.
+type filled struct {
+	at   float64
+	hash [md5.Size]byte
 }
 
 func (e *expected) add(c copied) {
@@ -234,12 +255,19 @@ func (e *expected) add(c copied) {
 	*last = append(*last, c)
 }
 
-// take is the next packet, if there is one.
-func (e *expected) take() (c copied, ok bool) {
+// peek is the next packet, if there is one.
+func (e *expected) peek() (c copied, ok bool) {
 	if len(e.blocks) == 0 {
 		return c, false
 	}
-	c = e.blocks[0][e.next]
+	return e.blocks[0][e.next], true
+}
+
+// take is the same, and goes on to the one after it.
+func (e *expected) take() (c copied, ok bool) {
+	if c, ok = e.peek(); !ok {
+		return c, false
+	}
 	if e.next++; e.next == len(e.blocks[0]) {
 		e.blocks[0] = nil
 		e.blocks, e.next = e.blocks[1:], 0
@@ -273,14 +301,23 @@ func (p *Plan) checkPackets(ctx context.Context, path string, progress func(floa
 		}
 		for i, t := range p.Tracks {
 			if t.file == f {
-				want[i].t = t
+				want[i].t, want[i].pace = t, p.paceOf(f)
+				for _, s := range t.holes {
+					hashes, err := s.hashes(ctx)
+					if err != nil {
+						return 0, fmt.Errorf("The silence cannot be compared: %w", err)
+					}
+					for k, h := range hashes {
+						want[i].filled = append(want[i].filled, filled{s.at + float64(k)*s.long, h})
+					}
+				}
 				add(t.stream, i)
 			}
 		}
 		for _, c := range covers {
 			if c.file == f {
 				add(c.stream, len(want))
-				want = append(want, expected{t: Planned{Track: Track{File: f.Path}, Kind: Picture, file: f, stream: c.stream}})
+				want = append(want, expected{pace: 1, t: Planned{Track: Track{File: f.Path}, Kind: Picture, file: f, stream: c.stream}})
 			}
 		}
 		// The others are only read to see how far the file goes.
@@ -292,11 +329,11 @@ func (p *Plan) checkPackets(ctx context.Context, path string, progress func(floa
 		}
 		read := newReading(f, streams)
 		// The times as they are in ffmpeg after the offset that the plan gives it.
-		offset := math.Round((f.lead-f.start)*1e6) / 1e6
+		offset := math.Round(p.offset(f)*1e6) / 1e6
 		err := frames(ctx, f.Path, streams, f.loose(), read, func(n int, tick float64, c copied) error {
 			read.packet(n, tick, c)
 			c.pts += int64(math.Round(offset / tick))
-			t := float64(c.pts)*tick - f.lead
+			t := float64(c.pts) * tick
 			for _, i := range tracks[n] {
 				e := &want[i]
 				e.tick = tick
@@ -340,6 +377,9 @@ func (p *Plan) checkPackets(ctx context.Context, path string, progress func(floa
 			t, _ := e.when(c)
 			return 0, fmt.Errorf("%s ends at %s, too early", e.t.where(), clock(t))
 		}
+		if len(e.filled) > 0 {
+			return 0, fmt.Errorf("%s has too little silence at %s", e.t.where(), clock(e.filled[0].at))
+		}
 	}
 	if units {
 		err = p.checkUnits(ctx, path)
@@ -349,16 +389,38 @@ func (p *Plan) checkPackets(ctx context.Context, path string, progress func(floa
 
 // when is where a packet of an original belongs in the new file, if it does.
 func (e *expected) when(c copied) (float64, bool) {
-	t := float64(c.pts)*e.tick - e.t.file.lead
+	lead := e.t.file.lead / e.pace
+	t := float64(c.pts)*e.tick - lead
 	if e.t.Kind == Picture {
-		return t, true
+		return t * e.pace, true
 	}
-	return e.t.shifts.at(t)
+	// At another speed ffmpeg cuts the times to whole ticks before the plan's limits are looked at.
+	seen := t
+	if e.pace != 1 {
+		seen = math.Trunc(float64(c.pts)*e.pace)*e.tick/e.pace - lead
+	}
+	for _, s := range e.t.shifts {
+		if s.has(seen) {
+			return s.at(t), true
+		}
+	}
+	return 0, false
 }
 
 // compare checks the next packet of the new file.
 func (e *expected) compare(tick float64, got copied, timeOnly bool) error {
 	now := float64(got.pts) * tick
+	if len(e.filled) > 0 {
+		next, more := e.peek()
+		if at, _ := e.when(next); !more || at > e.filled[0].at {
+			f := e.filled[0]
+			e.filled = e.filled[1:]
+			if f.hash != got.hash || math.Abs(now-f.at) > tolerance {
+				return fmt.Errorf("%s does not have the silence that it should have at %s", e.t.where(), clock(f.at))
+			}
+			return nil
+		}
+	}
 	c, ok := e.take()
 	if !ok {
 		return fmt.Errorf("%s has more at %s than its original", e.t.where(), clock(now))
@@ -385,7 +447,7 @@ func (e *expected) compare(tick float64, got copied, timeOnly bool) error {
 // before each unit of it instead of a start code, so the hashes of whole packets differ. The units are the same.
 func (p *Plan) checkUnits(ctx context.Context, path string) error {
 	read := func(path string, index int, split func(io.Reader, func([]byte) error) error, each func([md5.Size]byte) error) error {
-		return piped(ctx, []string{"-i", "file:" + path, "-map", "0:" + strconv.Itoa(index), "-c", "copy", "-copyinkf", "-copypriorss", "1", "-f", "data", "-"}, nil, func(r io.Reader) error {
+		return piped(ctx, []string{"-i", "file:" + path, "-map", "0:" + strconv.Itoa(index), "-c", "copy", "-copyinkf", "-copypriorss", "1", "-f", "data", "-"}, nil, nil, func(r io.Reader) error {
 			return split(bufio.NewReaderSize(r, 1<<20), func(unit []byte) error {
 				return each(md5.Sum(trimZeros(unit)))
 			})
@@ -498,6 +560,9 @@ func (p *Plan) checkDecoding(ctx context.Context, path string, end float64) erro
 		for _, s := range t.shifts[1:] {
 			places = append(places, s.at(s.lo)-1)
 		}
+		for _, s := range t.holes {
+			places = append(places, s.at-1)
+		}
 	}
 	for _, at := range places {
 		pictures, said, err := decode(ctx, path, at, 0, len(sounds)+1)
@@ -519,7 +584,7 @@ func (p *Plan) checkDecoding(ctx context.Context, path string, end float64) erro
 			}
 			var usual []string
 			places := []float64{t.file.media.Container.Duration.Or(0) - decoded}
-			if from, ok := t.original(at); ok {
+			if from, ok := t.original(at, p.pace); ok {
 				places = append(places, from)
 			}
 			for _, from := range places {
@@ -547,9 +612,9 @@ func complaints(said string) (out []string) {
 }
 
 // original is the time in the track's file for a moment of the new one.
-func (t Planned) original(at float64) (float64, bool) {
+func (t Planned) original(at, pace float64) (float64, bool) {
 	if t.Kind == Picture {
-		return at, true
+		return at / pace, true
 	}
 	for _, s := range t.shifts {
 		if from := at*s.scale + s.shift; from >= s.lo && from < s.hi {

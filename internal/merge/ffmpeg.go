@@ -26,22 +26,27 @@ type rawProbe struct {
 	Streams  []stream
 	Chapters []struct {
 		Start string `json:"start_time"`
+		End   string `json:"end_time"`
 		Tags  map[string]string
 	}
 }
 
 type stream struct {
-	Index       int
-	Type        string `json:"codec_type"`
-	Codec       string `json:"codec_name"`
-	Profile     string
-	Padding     int    `json:"initial_padding"` // In samples.
-	SampleRate  string `json:"sample_rate"`
-	Start       string `json:"start_time"`
-	Duration    string
-	Disposition map[string]int
-	Tags        map[string]string
-	Content     string `json:"extradata_hash"` // Of an attachment, or the header of a track.
+	Index        int
+	Type         string `json:"codec_type"`
+	Codec        string `json:"codec_name"`
+	Profile      string
+	Padding      int    `json:"initial_padding"` // In samples.
+	SampleRate   string `json:"sample_rate"`
+	SampleFormat string `json:"sample_fmt"`
+	Bits         string `json:"bits_per_raw_sample"`
+	BitRate      string `json:"bit_rate"`
+	Layout       string `json:"channel_layout"`
+	Start        string `json:"start_time"`
+	Duration     string
+	Disposition  map[string]int
+	Tags         map[string]string
+	Content      string `json:"extradata_hash"` // Of an attachment, or the header of a track.
 
 	start float64
 }
@@ -197,9 +202,9 @@ func sampledRate(ctx context.Context, f *file, s stream) float64 {
 }
 
 // lines runs ffmpeg and hands over what it writes, line by line. An error from each ends it. heard
-// gets what it says besides, down to warnings, each with its level; it can be nil.
-func lines(ctx context.Context, args []string, heard io.Writer, each func(string) error) error {
-	return piped(ctx, args, heard, func(r io.Reader) error {
+// gets what it says besides, down to warnings, each with its level, and it reads in; both can be nil.
+func lines(ctx context.Context, args []string, in io.Reader, heard io.Writer, each func(string) error) error {
+	return piped(ctx, args, in, heard, func(r io.Reader) error {
 		in := bufio.NewScanner(r)
 		in.Buffer(nil, 1<<20)
 		for in.Scan() {
@@ -212,7 +217,7 @@ func lines(ctx context.Context, args []string, heard io.Writer, each func(string
 }
 
 // piped runs ffmpeg and hands over what it writes.
-func piped(ctx context.Context, args []string, heard io.Writer, read func(io.Reader) error) error {
+func piped(ctx context.Context, args []string, in io.Reader, heard io.Writer, read func(io.Reader) error) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var said tail
@@ -221,7 +226,7 @@ func piped(ctx context.Context, args []string, heard io.Writer, read func(io.Rea
 		level, to = "level+warning", io.MultiWriter(&said, heard)
 	}
 	cmd := exec.CommandContext(ctx, ffmpegCommand, append([]string{"-hide_banner", "-nostdin", "-v", level}, args...)...)
-	cmd.Stderr = to
+	cmd.Stdin, cmd.Stderr = in, to
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -256,10 +261,11 @@ func decoding(ctx context.Context, args []string) (pictures int, said string, er
 		}
 	}
 	// What reading the file has to say is not about decoding: after a jump to the middle of a
-	// file with TrueHD it always finds packets that nothing can begin with.
+	// file with TrueHD it always finds packets that nothing can begin with. Nor is what the output
+	// says of times: it counts pictures by the frame rate, and two can round to the same one.
 	var decoders []string
 	for line := range strings.Lines(string(complaints.b)) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "[in#") && !strings.HasPrefix(line, "[matroska") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "[in#") && !strings.HasPrefix(line, "[matroska") && !strings.HasPrefix(line, "[null") {
 			decoders = append(decoders, line)
 		}
 	}
