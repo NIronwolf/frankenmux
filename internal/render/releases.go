@@ -11,6 +11,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
 // Choosing among several releases of one film (issue 113): a panel beside the film
@@ -70,8 +71,14 @@ type panelRow struct {
 	number int // Its place in the list, from 1. Everything else goes by the index.
 	weight
 	name  string
-	facts string // Two lines; empty until the file is read.
+	facts string // releaseFacts; empty until the file is read.
 	title string // The film's, if the file has it.
+
+	// What the card says (card.go).
+	file  string         // The whole name.
+	said  titles.Release // By that name,
+	is    measured       // and by the file.
+	named bool           // The short name is needed to tell it from the others.
 
 	marked bool // For deletion.
 	care   fileCare
@@ -121,6 +128,7 @@ func inOrder(rows []panelRow) []int {
 
 // panelState is what the panel shows.
 type panelState struct {
+	title  string // What is compared, with the year; "" if that is not known.
 	rows   []panelRow
 	sides  [2]int // The releases on the left and right.
 	picked int    // -1 for none.
@@ -186,32 +194,50 @@ var kindNames = map[media.Kind]string{
 	media.KindHDR10Plus: "HDR10+", media.KindDolbyVision: "Dolby Vision",
 }
 
-// releaseFacts are the two lines about a file in the list. What is not known is left out.
+// releaseFacts are the two lines about a file that I shows. What is not known is left out.
 func releaseFacts(s media.Source) string {
 	if len(s.Video) == 0 {
 		return "No picture found in this file"
 	}
 	v := s.Video[0]
-	var picture, data []string
-	if w, h := v.Width.Or(0), v.Height.Or(0); w > 0 && h > 0 {
-		picture = append(picture, fmt.Sprintf("%dx%d", w, h))
-	}
-	if c, ok := v.Codec.Get(); ok {
-		if n := codecNames[c]; n != "" {
-			c = n
+	var picture []string
+	for _, f := range []string{pictureSize(v), codecName(v), pictureRate(v)} {
+		if f != "" {
+			picture = append(picture, f)
 		}
-		picture = append(picture, strings.ToUpper(c))
 	}
+	var data []string
+	if k := kindNames[v.Color.Class.Kind]; k != "" {
+		data = append(data, k)
+	}
+	return strings.Join(picture, ", ") + "\n" + strings.Join(append(data, dataFacts(s)...), ", ")
+}
+
+func pictureSize(v media.VideoStream) string {
+	if w, h := v.Width.Or(0), v.Height.Or(0); w > 0 && h > 0 {
+		return fmt.Sprintf("%dx%d", w, h)
+	}
+	return ""
+}
+
+func codecName(v media.VideoStream) string {
+	c := v.Codec.Or("")
+	return strings.ToUpper(cmp.Or(codecNames[c], c))
+}
+
+func pictureRate(v media.VideoStream) string {
 	rate, ok := v.AvgFrameRate.Get()
 	if !ok {
 		rate, ok = v.RealFrameRate.Get()
 	}
-	if ok {
-		picture = append(picture, rateName(rate.Float())+" fps")
+	if !ok {
+		return ""
 	}
-	if k := kindNames[v.Color.Class.Kind]; k != "" {
-		data = append(data, k)
-	}
+	return rateName(rate.Float()) + " fps"
+}
+
+// dataFacts are the bit rate and the size of the file.
+func dataFacts(s media.Source) (data []string) {
 	if bits, whole := s.BitRate(); bits > 0 {
 		rate := fmt.Sprintf("%.1f Mb/s", float64(bits)/1e6)
 		if whole { // With the sound and all else.
@@ -226,5 +252,5 @@ func releaseFacts(s media.Source) string {
 			data = append(data, fmt.Sprintf("%.0f MB", math.Ceil(float64(size)/1e6)))
 		}
 	}
-	return strings.Join(picture, ", ") + "\n" + strings.Join(data, ", ")
+	return data
 }

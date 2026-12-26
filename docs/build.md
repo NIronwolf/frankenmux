@@ -149,7 +149,7 @@ opened counts as looked at. The folders are kept in `folders.json` in the config
 the data directory, and what was read from the files in the cache directory; that one can be deleted. The
 list needs the `imgui` tag.
 
-**Cleaning up.** In a comparison each version in the picture panel says whether it is in the main library, and has these buttons:
+**Cleaning up.** In a comparison the card of the version in the main library has a green edge, and each version has these buttons:
 
 - **Mark** marks it for deletion, and **Unmark** takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
   so the mark is there after a restart and in any file manager. Marked versions are dimmed and come last in the list. **Del** does the same for the version on the
@@ -177,8 +177,16 @@ bin/frankenmux 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 ```
 
 The first two are shown left and right (A and B in the sync messages). A panel beside the picture
-lists all of them with the part of the name that differs, the size, codec, picture rate, SDR or
-HDR, bit rate and file size, and which one is on the left and right. The bit rate is that of the video;
+lists all of them, with the title and year at the top: as the list of titles has it, else what the file names agree on. Each version has a card with
+
+- its number, whether it is on the left or right, and its running time;
+- colored tags. Picture size, SDR or the kind of HDR, codec and the first sound track (with how many more there are) are read from the file.
+  Source (Remux, Blu-ray, WEB-DL, WEBRip, HDTV, DVD), edition and group are only in the file's name, so they are as the name says; what it does not say has no tag;
+- picture rate, bit rate and file size;
+- a green edge and *Main library* in green if it is there, marked or not.
+
+The part of the name that differs is there only where the tags and the running time are the same as those of another version, and while a file is being read.
+Rest the mouse on a card for the whole name. The bit rate is that of the video;
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
 as soon as all files are read, and again after files are added. That changes the numbers, but not what is shown, picked or heard.
 The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside

@@ -157,3 +157,57 @@ func TestNumberRows(t *testing.T) {
 		t.Fatalf("the marked ones are not last: %v", inOrder(rows))
 	}
 }
+
+// What a card says: the names give source, edition and group, the file all else.
+func TestCard(t *testing.T) {
+	s, err := media.Parse([]byte(`{"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":3840,"height":1600,"pix_fmt":"yuv420p10le","avg_frame_rate":"24/1","color_transfer":"smpte2084","color_primaries":"bt2020","color_space":"bt2020nc"},
+		{"index":1,"codec_type":"audio","codec_name":"dts","profile":"DTS-HD MA","channels":6,"channel_layout":"5.1(side)"},{"index":2,"codec_type":"audio","codec_name":"ac3","channels":2,"channel_layout":"stereo"}],
+		"format":{"size":"14100000000","bit_rate":"12340000","duration":"6727.6"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]panelRow, 4)
+	paths := []string{"d/Film (2001) [Remux-2160p]-Grp.mkv", "d/Film (2001) {edition-Extended} [WEBDL-1080p].mkv", "d/Film (2001) a.mkv", "d/Film (2001) b.mkv"}
+	nameRows(rows, paths)
+	for i := range rows[:3] {
+		rows[i].is = measure(s)
+	}
+	texts := func(r panelRow) (out []string) {
+		for _, tag := range r.tags() {
+			out = append(out, tag.text)
+		}
+		return
+	}
+	hdr := kindNames[s.Video[0].Color.Class.Kind]
+	if got, want := texts(rows[0]), []string{"Remux", "3840x1600", hdr, "HEVC", "DTS-HD MA 5.1 +1 more", "Grp"}; hdr == "" || !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := texts(rows[1])[:2]; !slices.Equal(got, []string{"WEB-DL", "Extended"}) {
+		t.Errorf("by the name: %q", got)
+	}
+	if m := rows[0].is; m.time != "1:52:07" || m.rest != "24 fps, 12.3 Mb/s total, 14.1 GB" {
+		t.Errorf("got %+v", m)
+	}
+	named := func() (out []bool) {
+		tellApart(rows)
+		for _, r := range rows {
+			out = append(out, r.named)
+		}
+		return
+	}
+	if got := named(); !slices.Equal(got, []bool{false, false, false, true}) {
+		t.Errorf("the one that is not read shows its name: %v", got)
+	}
+	rows[3].is = rows[2].is
+	rows[3].is.rest = "a little larger"
+	if got := named(); !slices.Equal(got, []bool{false, false, true, true}) {
+		t.Errorf("two that look the same show their names: %v", got)
+	}
+	s.Container.Duration, s.Audio = media.Opt[float64]{}, nil
+	if m := measure(s); m.time != "" || m.sound != "No sound" {
+		t.Errorf("no running time, no sound: %+v", m)
+	}
+	if m := measure(media.Source{}); m != (measured{}) {
+		t.Errorf("nothing known: %+v", m)
+	}
+}

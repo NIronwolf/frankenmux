@@ -1031,8 +1031,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			reads <- releaseRead{i, r}
 		})
 	}
-	for i, name := range shortNames(releases) {
-		rows[i].name, rows[i].number, rows[i].marked = name, i+1, cleanup.IsMarked(releases[i])
+	nameRows(rows, releases)
+	for i := range releases {
+		rows[i].number, rows[i].marked = i+1, cleanup.IsMarked(releases[i])
 		if o.Measure && !soundInTest {
 			continue
 		}
@@ -1043,8 +1044,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	board.volume, board.muted = s.volume, s.muted
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
+	var known, heard *libraryState   // What the list of titles says, and that as it came from there.
 	listReleases := func() {
-		p := panelState{rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo, volume: board.volume, muted: board.muted}
+		tellApart(rows)
+		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo, volume: board.volume, muted: board.muted}
 		for i := range p.rows {
 			p.rows[i].kept = keepOf(i, picked, &board).Reason()
 		}
@@ -1078,7 +1081,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	listReleases()
 	// takeIn puts what was read about a file into the list.
 	takeIn := func(i int, r readRelease) {
-		rows[i].facts, rows[i].title, rows[i].weight = r.facts, r.title, weightOf(r.media)
+		rows[i].facts, rows[i].title, rows[i].weight, rows[i].is = r.facts, r.title, weightOf(r.media), measure(r.media)
 		board.add(soundTracks(i, r.media))
 		if r.size != [2]int{} {
 			sizes[i] = r.size
@@ -3334,9 +3337,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if len(a.files) == 0 {
 			return nil
 		}
-		for i, name := range shortNames(releases) {
-			rows[i].name = name
-		}
+		nameRows(rows, releases)
 		arrange()
 		watchFiles()
 		onSide.post(time.Now(), fmt.Sprintf("%d ADDED - %d IN THE LIST", added, len(releases)))
@@ -3411,7 +3412,6 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			toUnmark = append(toUnmark, i)
 		}
 	}
-	var known, heard *libraryState // What the list says, and that as it came from there.
 	endSearchOf := func(i int) {
 		if slices.Contains(searching[:], i) {
 			endSearch()
@@ -3466,9 +3466,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		from := releases[i]
 		releases[i] = f.Path
 		rows[i].marked = cleanup.IsMarked(f.Path)
-		for i, name := range shortNames(releases) {
-			rows[i].name = name
-		}
+		nameRows(rows, releases)
 		for i := range cs {
 			cs[i].renamed(from, f.Path)
 		}

@@ -78,14 +78,19 @@ func (o *overlay) careLine(i int, wide float32) {
 	o.button(mark, size)
 	imgui.EndDisabled()
 	tip(help)
+	if c.main { // Whatever else there is to say.
+		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
+		text(green, "Main library")
+		from.X = imgui.ItemRectMax().X + style.ItemSpacing().X
+	}
 	word := ""
 	switch {
+	case r.marked && c.main:
+		word = "Marked"
 	case r.marked:
 		word = "Marked for deletion"
 	case c.moving != "":
 		word = c.moving
-	case c.main:
-		word = "Main library"
 	case c.move:
 		move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i)}
 		if move.space().X+style.ItemSpacing().X+size > wide {
@@ -97,7 +102,7 @@ func (o *overlay) careLine(i int, wide float32) {
 		imgui.EndDisabled()
 		tip(c.off)
 	}
-	if word != "" {
+	if word != "" && (!c.main || from.X+imgui.CalcTextSize(word).X < at) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
 		text(amber, word)
 	}

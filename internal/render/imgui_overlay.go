@@ -491,6 +491,7 @@ var (
 	textDim    = imgui.NewVec4(.72, .72, .72, 1)
 	textDark   = imgui.NewVec4(0, 0, 0, 1)
 	amber      = imgui.NewVec4(1, .75, .2, 1)
+	green      = imgui.NewVec4(.35, .85, .45, 1) // The main library.
 )
 
 func text(color imgui.Vec4, s string) {
@@ -528,6 +529,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	defer imgui.End()
 	o.placed = append(o.placed, barRect{float64(left), 0, float64(left + w), float64(h)})
 
+	o.heading(h > 300*k)
 	o.panelTabs()
 	if o.panel.sound {
 		o.soundList(k, h <= 300*k)
@@ -576,24 +578,32 @@ var rowHook func(i int, at barRect, bottom float64)
 // row is one release: a click puts it on a side, a drag begins with it.
 func (o *overlay) row(i int, k float32) {
 	r := o.panel.rows[i]
-	facts := r.facts
-	if facts == "" {
-		facts = "Reading...\n "
+	rest := r.is.rest
+	switch {
+	case r.facts == "":
+		rest = "Reading..."
+	case rest == "": // There is no picture in it, or it could not be read.
+		rest = r.facts
 	}
 	imgui.PushIDInt(int32(i))
 	defer imgui.PopID()
 	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 7*k
 	inner := wide - 2*pad
 	line, gap := imgui.FrameHeight(), 3*k
-	name := imgui.CalcTextSizeV(r.name, false, inner).Y
-	high := line + name + imgui.CalcTextSizeV(facts, false, inner).Y + 2*gap + 2*pad
+	name := float32(0)
+	if r.named {
+		name = imgui.CalcTextSizeV(r.name, false, inner).Y + gap
+	}
+	tags := r.tags()
+	tagged := cardTags(nil, tags, 0, 0, inner, k, 1)
+	high := line + gap + name + tagged + imgui.CalcTextSizeV(rest, false, inner).Y + 2*pad
 	below := at.Y + high - pad + gap // Where the line about the file is, if there is one.
 	if r.care.shown {
 		high += line + gap
 	}
-	bright, dim := textBright, textDim
+	bright, dim, strong := textBright, textDim, float32(1)
 	if r.marked {
-		bright, dim = imgui.NewVec4(.55, .55, .55, 1), imgui.NewVec4(.45, .45, .45, 1)
+		bright, dim, strong = imgui.NewVec4(.55, .55, .55, 1), imgui.NewVec4(.45, .45, .45, 1), .45
 	}
 
 	if rowHook != nil {
@@ -603,6 +613,9 @@ func (o *overlay) row(i int, k float32) {
 	clicked := imgui.InvisibleButton("row", imgui.NewVec2(wide, high))
 	o.take(at, imgui.NewVec2(at.X+wide, at.Y+high))
 	hovered := imgui.IsItemHovered()
+	if hovered && o.drag == 0 {
+		o.nameTip(r.file)
+	}
 	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.cancelled.Load() {
 		o.drag = i + 1
 		o.dragging.Store(true)
@@ -629,6 +642,11 @@ func (o *overlay) row(i int, k float32) {
 		back = rowShown
 	}
 	imgui.WindowDrawList().AddRectFilledV(at, imgui.NewVec2(at.X+wide, at.Y+high), imgui.ColorU32Vec4(back), 4*k, 0)
+	if r.care.main {
+		draw, to := imgui.WindowDrawList(), imgui.NewVec2(at.X+wide, at.Y+high)
+		draw.AddRectFilledV(at, imgui.NewVec2(at.X+4*k, to.Y), imgui.ColorU32Vec4(green), 4*k, imgui.DrawFlagsRoundCornersLeft)
+		draw.AddRectV(at, to, imgui.ColorU32Vec4(green), 4*k, max(1, k), 0)
+	}
 
 	x, y := at.X+pad, at.Y+pad
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+imgui.CurrentStyle().FramePadding().Y))
@@ -654,13 +672,23 @@ func (o *overlay) row(i int, k float32) {
 		pick.shortcut = "Shift+G"
 	}
 	size := pick.space().X
+	// The running times are below each other, in all cards.
+	if time := imgui.CalcTextSize(r.is.time).X; imgui.ItemRectMax().X+8*k+time < at.X+wide-pad-size {
+		imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size-10*k-time, y+imgui.CurrentStyle().FramePadding().Y))
+		text(bright, r.is.time)
+	}
 	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, y))
 	o.button(pick, size)
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
-	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+line+gap))
-	text(bright, r.name)
-	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+line+name+2*gap))
-	text(dim, facts)
+	y += line + gap
+	if r.named {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
+		text(bright, r.name)
+		y += name
+	}
+	cardTags(imgui.WindowDrawList(), tags, x, y, inner, k, strong)
+	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+tagged))
+	text(dim, rest)
 	imgui.PopTextWrapPos()
 	if r.care.shown {
 		imgui.SetCursorScreenPos(imgui.NewVec2(x, below))

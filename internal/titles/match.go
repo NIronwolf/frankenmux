@@ -62,7 +62,7 @@ func identify(kind Kind, root, path string) name {
 	path = cleanup.Original(path)
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if kind != Movies {
-		t := cutQuality(base)
+		t, _ := cutQuality(base)
 		return name{title: t, key: "name:" + normal(t)}
 	}
 	var n name
@@ -72,7 +72,7 @@ func identify(kind Kind, root, path string) name {
 			n.id = strings.ToLower(m[1])
 		}
 		if n.year == 0 {
-			if t, y := titleYear(at); y > 0 {
+			if t, y, _ := titleYear(at); y > 0 {
 				n.title, n.year = t, y
 			}
 		}
@@ -82,7 +82,7 @@ func identify(kind Kind, root, path string) name {
 		at = filepath.Base(dir)
 	}
 	if n.year == 0 {
-		n.title = cutQuality(base)
+		n.title, _ = cutQuality(base)
 	}
 	n.key = normal(n.title) + "|" + strconv.Itoa(n.year)
 	return n
@@ -96,15 +96,14 @@ func (f File) identify(in Folder) name {
 func isGap(r rune) bool { return strings.ContainsRune(" ._-()[]{}", r) }
 
 // titleYear splits "Title (1999) ..." or "Title.1999.1080p...". The last year counts:
-// some titles are one themselves. The year is 0 if there is none.
-func titleYear(s string) (string, int) {
+// some titles are one themselves. The year is 0 if there is none. rest is what comes after it.
+func titleYear(s string) (title string, year int, rest string) {
 	for _, m := range yearInRow.FindAllStringSubmatchIndex(s, -1) {
 		if t := clean(s[:m[0]]); t != "" {
 			y, _ := strconv.Atoi(s[m[2]:m[3]])
-			return t, y
+			return t, y, s[m[1]:]
 		}
 	}
-	title, year := "", 0
 	for at := 0; at < len(s); {
 		end := strings.IndexFunc(s[at:], isGap)
 		if end < 0 {
@@ -114,15 +113,16 @@ func titleYear(s string) (string, int) {
 			if t := clean(s[:at]); t != "" {
 				title = t
 				year, _ = strconv.Atoi(word)
+				rest = s[at+end:]
 			}
 		}
 		at += end + 1
 	}
-	return title, year
+	return title, year, rest
 }
 
-// cutQuality is the name up to the first word about the version's quality.
-func cutQuality(s string) string {
+// cutQuality is the name up to the first word about the version's quality, and the rest.
+func cutQuality(s string) (title, rest string) {
 	for at := 0; at < len(s); {
 		end := strings.IndexFunc(s[at:], isGap)
 		if end < 0 {
@@ -130,12 +130,12 @@ func cutQuality(s string) string {
 		}
 		if at > 0 && quality.MatchString(s[at:at+end]) {
 			if t := clean(s[:at]); t != "" {
-				return t
+				return t, s[at:]
 			}
 		}
 		at += end + 1
 	}
-	return clean(s)
+	return clean(s), ""
 }
 
 // clean makes a title readable: dots and underscores are spaces in many names.

@@ -30,6 +30,20 @@ type libraryState struct {
 	moving titles.Moving
 }
 
+// heading is the title that is compared, as the list has it or by the names of the files.
+func heading(paths []string, known *libraryState) string {
+	files := make([]titles.File, len(paths))
+	for i, p := range paths {
+		if known != nil {
+			files[i] = known.places[p].File
+		}
+		if files[i].Path == "" {
+			files[i].Path = p
+		}
+	}
+	return headingText(titles.Heading(files))
+}
+
 // libraryWatch asks the list of titles about the open files. It has a goroutine of its
 // own: the list can be busy for a moment, and the playback loop must not wait for it.
 type libraryWatch struct {

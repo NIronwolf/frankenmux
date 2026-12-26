@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package titles
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestReadName(t *testing.T) {
+	for name, want := range map[string]Release{
+		"Amber Road (2001) {imdb-tt0000001} {edition-Extended} [Bluray-1080p][HDR][DTS 5.1][FR][x264]-Grp.mkv": {"Blu-ray", "Extended", "Grp"},
+		"Amber.Road.2001.Extended.1080p.WEB-DL.DDP5.1.H264-GRP.mkv":                                            {"WEB-DL", "Extended", "GRP"},
+		"Amber Road (2001) [Remux-2160p][DV HDR10][TrueHD 7.1]-Grp.mkv.deleteme":                               {"Remux", "", "Grp"},
+		"Amber.Road.2001.2160p.UHD.BluRay.REMUX.DTS-HD.MA.5.1-GRP (2).mkv":                                     {"Remux", "", "GRP"},
+		"Amber Road (2001) WEBDL-1080p.mkv":                                                                    {"WEB-DL", "", ""},
+		"Amber Road (2001) WEBRip-720p Proper.mkv":                                                             {"WEBRip", "", ""},
+		"Amber.Road.2001.1080p.WEB.H264-GRP.mkv":                                                               {"WEB", "", "GRP"},
+		"Amber Road (2001) HDTV-720p.mkv":                                                                      {"HDTV", "", ""},
+		"Amber Road (2001) DVD.mkv":                                                                            {"DVD", "", ""},
+		"Amber.Road.2001.DVDRip.x264.mkv":                                                                      {"DVD", "", ""},
+		"Amber.Road.2001.Directors.Cut.Remastered.1080p.Blu-Ray.mkv":                                           {"Blu-ray", "Director's Cut, Remastered", ""},
+		"Amber Road (2001) {edition-Director's Cut} [HDTV-1080p].mkv":                                          {"HDTV", "Director's Cut", ""},
+		"Amber.Road.1080p.BluRay-GRP.mkv":                                                                      {"Blu-ray", "", "GRP"},
+		// What looks like something and is not.
+		"Amber.Road.2001.1080p.WEB-DL.mkv":         {"WEB-DL", "", ""},
+		"Amber.Road.2001.1080p.BluRay.DTS-HD.mkv":  {"Blu-ray", "", ""},
+		"The Extended Web of Dvd (2001) 1080p.mkv": {},
+		"Amber Road (2001) - Part-Two.mkv":         {},
+		"Amber Road (2001) 1080p 2024-05-12.mkv":   {},
+		"harbor-live crf18.mkv":                    {},
+		"clip.mkv":                                 {},
+	} {
+		if got := ReadName(filepath.Join("d", name)); got != want {
+			t.Errorf("%s: got %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+func TestHeading(t *testing.T) {
+	listed := File{Path: "x/a.mkv", name: name{title: "Cold River", year: 2003}}
+	for _, c := range []struct {
+		files []File
+		title string
+		year  int
+	}{
+		{[]File{{Path: "d/Amber.Road.2001.1080p.mkv"}, {Path: "d/amber road (2001) DVD.mkv"}}, "Amber Road", 2001},
+		{[]File{{Path: "d/Amber Road 1080p.mkv"}, {Path: "d/Amber Road (2001).mkv"}}, "Amber Road", 2001},
+		{[]File{{Path: "d/Amber Road (2001).mkv"}, listed}, "Cold River", 2003},
+		{[]File{{Path: "d/Amber Road (2001).mkv"}, {Path: "d/Amber Road (2004).mkv"}}, "", 0},
+		{[]File{{Path: "Folder 2001/one.mkv"}, {Path: "Folder 2001/two.mkv"}}, "", 0},
+		{[]File{{Path: "d/clip.mkv"}}, "clip", 0},
+		{nil, "", 0},
+	} {
+		if title, year := Heading(c.files); title != c.title || year != c.year {
+			t.Errorf("%+v: got %q, %d", c.files, title, year)
+		}
+	}
+}

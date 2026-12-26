@@ -316,28 +316,9 @@ func soundTracks(release int, s media.Source) []soundTrack {
 		if title := strings.TrimSpace(a.Title.Or("")); title != "" {
 			t.name += " - " + title
 		}
-		var facts []string
-		codec, ok := a.Codec.Get()
-		if !ok || codec == "unknown" || codec == "none" {
+		facts := soundFormat(a)
+		if !knownCodec(a) {
 			t.broken = "Cannot be played: its format is not known."
-		} else {
-			name := soundCodecs[codec]
-			switch profile := a.Profile.Or(""); {
-			case codec == "dts" && profile != "":
-				name = profile
-			case strings.HasPrefix(codec, "pcm_"):
-				name = "PCM"
-			case name == "":
-				name = strings.ToUpper(codec)
-			}
-			facts = append(facts, name)
-		}
-		if layout, _, _ := strings.Cut(a.ChannelLayout.Or(""), "("); layout == "mono" || layout == "stereo" {
-			facts = append(facts, strings.ToUpper(layout[:1])+layout[1:])
-		} else if layout != "" && !strings.Contains(layout, " ") {
-			facts = append(facts, layout)
-		} else if n := a.Channels.Or(0); n > 0 {
-			facts = append(facts, fmt.Sprintf("%d channels", n))
 		}
 		if bits := a.BitRate.Value; bits > 0 {
 			facts = append(facts, fmt.Sprintf("%.0f kb/s", float64(bits)/1000))
@@ -346,4 +327,34 @@ func soundTracks(release int, s media.Source) []soundTrack {
 		out[i] = t
 	}
 	return out
+}
+
+func knownCodec(a media.AudioStream) bool {
+	codec := a.Codec.Or("none")
+	return codec != "unknown" && codec != "none"
+}
+
+// soundFormat is the format and the channels of a track, as far as they are known.
+func soundFormat(a media.AudioStream) (facts []string) {
+	if knownCodec(a) {
+		codec := a.Codec.Or("")
+		name := soundCodecs[codec]
+		switch profile := a.Profile.Or(""); {
+		case codec == "dts" && profile != "":
+			name = profile
+		case strings.HasPrefix(codec, "pcm_"):
+			name = "PCM"
+		case name == "":
+			name = strings.ToUpper(codec)
+		}
+		facts = append(facts, name)
+	}
+	if layout, _, _ := strings.Cut(a.ChannelLayout.Or(""), "("); layout == "mono" || layout == "stereo" {
+		facts = append(facts, strings.ToUpper(layout[:1])+layout[1:])
+	} else if layout != "" && !strings.Contains(layout, " ") {
+		facts = append(facts, layout)
+	} else if n := a.Channels.Or(0); n > 0 {
+		facts = append(facts, fmt.Sprintf("%d channels", n))
+	}
+	return facts
 }
