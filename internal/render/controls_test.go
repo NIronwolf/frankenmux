@@ -223,7 +223,7 @@ func TestHelpKeys(t *testing.T) {
 
 func TestHelpText(t *testing.T) {
 	for first, text := range map[string]string{
-		"Picture panel": helpText(false, false), "Sound panel": helpText(false, true), "Manual sync": helpText(true, false),
+		"Picture panel": helpText(false, false, false), "Sound panel": helpText(false, true, false), "Subtitles panel": helpText(false, false, true), "Manual sync": helpText(true, false, false),
 	} {
 		if !strings.Contains(text, glossaryPath) {
 			t.Fatal("help does not point to the glossary")

@@ -219,7 +219,7 @@ func TestSplitFollows(t *testing.T) {
 	if line() != 0 {
 		t.Error("a line in the sound panel")
 	}
-	injectKey(keyTab, 1, 0)
+	injectKey(keyTab, 1, 1)
 	rest()
 	rest()
 	move(x(.6), y)

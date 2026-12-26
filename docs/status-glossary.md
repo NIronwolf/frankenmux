@@ -31,6 +31,7 @@ The third reads like
 | SYNC ANCHORED SAME CADENCE | A and B share one declared rate and are tied together at the two anchor pictures. |
 | SYNC ANCHORED UNEQUAL CADENCE | A and B have different declared rates (for example 23.976 and 25, a PAL speed-up) and are tied together at the two anchor pictures; B plays at the speed that makes the pictures line up. |
 | SOUND 3 OF 11 FROM VERSION 1 - DELAY 20.510 S | (Second line, in the sound panel.) The selected sound track, and how much later than its own file's time it is played, in seconds, nudge included. Negative is earlier. `NOT HEARD` means it is silent at the moment; the panel says why. |
+| SUBTITLES 4 OF 5 FROM VERSION 2 - DELAY -3.000 S, SUBTITLES OFF | (Second line, in the subtitles panel.) The same for the selected subtitles. `NOT SHOWN` means there are none over the picture at the moment; the panel says why. |
 | ANCHORS A x B y | The local timestamps of the two pictures declared to be the same moment. Set with Enter, by resuming or seeking after stepping, or with the `--aligned-frame-*` flags. |
 | (OVERRIDE A), (OVERRIDE B) | That side's rate was set by hand (an `--aligned-fps*` flag) instead of read from its picture list. |
 | INDEX | The picture's number counted from the start of the file, like a frame counter. `?` means no number could be worked out. |
@@ -72,6 +73,7 @@ than expected replaces it for 5 seconds.
 | RIGHT: 3 OF 8, LEFT: 3 OF 8, SWAPPED - RIGHT: 3 OF 8 | (Over the picture, only while the panel with the versions is hidden.) What is on that side now, or that the two changed places. |
 | PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that version with G, or took the mark away. |
 | SOUND 3 OF 11: VERSION 1 FRENCH - 10 MS LATER - KEPT | (Same, in the sound panel.) The sound track you selected, its nudge if it has one, and whether you keep it. |
+| SUBTITLES 4 OF 5: VERSION 2 GERMAN - KEPT, SUBTITLES OFF | (Same, in the subtitles panel.) The subtitles you selected, or none. |
 | SOUND OFF, SOUND ON, VOLUME 80% | (Over the picture.) M, - or = was pressed. |
 | COULD NOT OPEN VERSION 3 | (Over the picture.) The file did not open, so the side shows what it showed before. |
 | SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync, or the one you locked. |

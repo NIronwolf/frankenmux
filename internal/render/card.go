@@ -32,6 +32,10 @@ const (
 	tagObjectsSaid // also where only a name says so,
 	tagChannels
 	tagRate
+	tagCommentary
+	tagForced
+	tagSDH
+	tagSeparate
 )
 
 type cardTag struct {

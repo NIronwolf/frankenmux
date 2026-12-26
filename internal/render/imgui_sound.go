@@ -11,7 +11,7 @@ import (
 )
 
 // What the panel has besides the list of releases (imgui_overlay.go): the names of the
-// two panels at the top, and the sound tracks.
+// three panels at the top, and the tracks of the sound and the subtitles.
 
 // placeHook receives where a button or a track of the panel is in the window.
 // Internal GUI regression seam; nil in the executable.
@@ -40,34 +40,54 @@ func (o *overlay) flowButton(b barButton) {
 	o.button(b, 0)
 }
 
-// panelTabs are the names of the two panels. The one in use is marked.
+// panelTabs are the names of the panels. The one in use is marked, and Tab goes to the next.
 func (o *overlay) panelTabs() {
-	for i, name := range []string{"Picture", "Sound"} {
+	now := panelPicture
+	switch {
+	case o.panel.sound:
+		now = panelSound
+	case o.panel.subtitles:
+		now = panelSubtitles
+	}
+	for i, name := range []string{"Picture", "Sound", "Subtitles"} {
 		if i > 0 {
 			imgui.SameLine()
 		}
-		b := barButton{label: name, name: name, on: o.panel.sound == (i == 1)}
-		if !b.on {
-			b.shortcut, b.key = "Tab", keyTab
+		b := barButton{label: name, name: name, on: now == i, key: keyOpenPanel + i, room: "Tab"}
+		if i == (now+1)%panelCount {
+			b.shortcut = "Tab"
 		}
 		o.button(b, 0)
 	}
 }
 
-// soundList is the list of sound tracks with the buttons below it. In a low window they
-// are at the end of the list and scroll with it.
-func (o *overlay) soundList(k float32, low bool) {
+// trackList is the list of the sound or subtitle tracks with the buttons below it. In a low
+// window they are at the end of the list and scroll with it.
+func (o *overlay) trackList(k float32, low bool) {
 	p := &o.panel
+	buttons, none := o.soundButtons, "No sound tracks found yet"
+	if p.subtitles {
+		buttons, none = o.subtitleButtons, "No subtitles found yet"
+		o.button(barButton{label: "Off", shortcut: "O", key: keyNoSubtitles, name: "Off", on: p.noSubtitles}, 0)
+		imgui.SameLine()
+		text(textDim, "The picture without subtitles")
+	}
 	below := max(o.below, imgui.FrameHeight())
 	if low {
 		below = 0
 	}
 	imgui.BeginChildStrV("tracks", imgui.NewVec2(0, -below), 0, 0)
 	if len(p.tracks) == 0 {
-		text(textDim, "No sound tracks found yet")
+		text(textDim, none)
 	}
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, k))
 	for i := 0; i < len(p.tracks); {
+		if t := p.tracks[i]; t.commentary && (i == 0 || !p.tracks[i-1].commentary) {
+			imgui.Dummy(imgui.NewVec2(0, 4*k))
+			text(textBright, "Commentary")
+			placed("commentary", imgui.ItemRectMin(), imgui.ItemRectMax())
+			imgui.Dummy(imgui.NewVec2(0, 2*k))
+		}
 		o.versionGroup(p.tracks[i].release, k, func() {
 			for first := i; i < len(p.tracks) && (i == first || !p.tracks[i].first); i++ {
 				o.track(i, k)
@@ -76,15 +96,21 @@ func (o *overlay) soundList(k float32, low bool) {
 	}
 	imgui.PopStyleVar()
 	if low {
-		o.soundButtons(k)
+		buttons(k)
 	}
 	o.takeScrollBar()
 	imgui.EndChild()
 	if !low {
 		top := imgui.CursorPosY()
-		o.soundButtons(k)
+		buttons(k)
 		o.below = imgui.CursorPosY() - top + imgui.CurrentStyle().ItemSpacing().Y
 	}
+}
+
+func (o *overlay) subtitleButtons(k float32) {
+	o.button(barButton{label: "Last two", shortcut: "T", key: keyFlip}, 0)
+	o.flowButton(barHide)
+	o.nudgeButtons(k)
 }
 
 func (o *overlay) soundButtons(k float32) {
@@ -121,7 +147,7 @@ func (o *overlay) nudgeButtons(k float32) {
 	o.flowButton(barButton{label: "None", shortcut: "Backspace", key: keyUndo})
 }
 
-// What a version's tracks are listed with. The subtitles can use it too: versionGroup has the
+// What a version's tracks are listed with: versionGroup has the
 // ground and the head, trackItem is one track.
 
 var groupBack = imgui.NewVec4(.205, .205, .205, 1)
@@ -199,7 +225,9 @@ type trackLook struct {
 	note    string // What is in the way, or to know.
 	more    string
 	now     bool        // It is the one in use.
+	sign    glyph       // Before the name then.
 	buttons []barButton // Below each other at the right.
+	below   *barButton  // Below all else.
 }
 
 // trackItem draws it as id and returns whether it was clicked, and how high it is.
@@ -212,8 +240,8 @@ func (o *overlay) trackItem(id string, t trackLook, k float32) (clicked bool, at
 		side = max(side, b.space().X)
 	}
 	buttons := float32(len(t.buttons))*(line+gap) - gap
-	sign := float32(0) // The room for the loudspeaker.
-	if t.now {
+	sign := float32(0) // The room for it.
+	if t.now && t.sign != noGlyph {
 		sign = 1.5 * imgui.FontSize()
 	}
 	inner := wide - 3*padX - side
@@ -234,6 +262,9 @@ func (o *overlay) trackItem(id string, t trackLook, k float32) (clicked bool, at
 		if p.s != "" {
 			high += imgui.CalcTextSizeV(p.s, false, room).Y + gap
 		}
+	}
+	if t.below != nil {
+		high += line + gap
 	}
 	high = max(high-gap, buttons) + 2*padY
 	imgui.SetNextItemAllowOverlap()
@@ -256,7 +287,9 @@ func (o *overlay) trackItem(id string, t trackLook, k float32) (clicked bool, at
 	x, y := at.X+padX, at.Y+padY
 	if t.now {
 		draw.AddRectFilled(at, imgui.NewVec2(at.X+3*k, to.Y), imgui.ColorU32Vec4(textBright))
-		glyphSound.draw(draw, x+.65*imgui.FontSize(), y+line/2, imgui.FontSize(), imgui.ColorU32Vec4(textBright))
+		if t.sign != noGlyph {
+			t.sign.draw(draw, x+.65*imgui.FontSize(), y+line/2, imgui.FontSize(), imgui.ColorU32Vec4(textBright))
+		}
 	}
 	write := func(p part, x, y, room float32) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
@@ -278,28 +311,45 @@ func (o *overlay) trackItem(id string, t trackLook, k float32) (clicked bool, at
 		imgui.SetCursorScreenPos(imgui.NewVec2(to.X-padX-side, at.Y+padY+float32(i)*(line+gap)))
 		o.button(b, side)
 	}
+	if t.below != nil {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
+		o.button(*t.below, 0)
+	}
 	imgui.SetCursorScreenPos(end)
 	imgui.Dummy(imgui.NewVec2(0, 0))
 	return
 }
 
-// track is one sound track: a click on it plays it.
+// track is one sound or subtitle track: a click on it plays or shows it.
 func (o *overlay) track(i int, k float32) {
 	t := o.panel.tracks[i]
 	imgui.PushIDInt(int32(i))
 	defer imgui.PopID()
-	// The keys act on the track that is heard.
+	// The keys act on the track in use.
 	keep := barButton{label: "Keep", key: keyMarkTrack + i, on: t.kept, kept: true, room: "Kept", name: fmt.Sprint("Keep ", i)}
 	first := barButton{label: "Default", key: keyDefaultTrack + i, on: t.isFirst, kept: true, room: "Shift+G", name: fmt.Sprint("Default ", i)}
 	if t.now {
 		keep.shortcut, first.shortcut = "G", "Shift+G"
 	}
-	look := trackLook{name: t.name, tags: t.format.tags(), note: t.note, more: t.nudge, now: t.now}
+	look := trackLook{name: t.name, tags: t.format.tags(), note: t.note, more: t.nudge, now: t.now, sign: glyphSound}
 	if t.kept {
 		keep.label = "Kept"
-		look.buttons = []barButton{keep, first}
-	} else {
-		look.buttons = []barButton{keep}
+	}
+	if look.buttons = []barButton{keep}; t.kept && !t.commentary {
+		look.buttons = append(look.buttons, first)
+	}
+	switch {
+	case o.panel.subtitles:
+		look.tags, look.sign = t.sub.tags(), noGlyph
+	case t.commentary:
+		look.tags = append([]cardTag{{kind: tagCommentary, text: "Commentary"}}, look.tags...)
+	}
+	// Only on the one that is heard: that is how to know, and the others stay short.
+	if t.now && o.panel.sound {
+		look.below = &barButton{label: "This is a commentary", key: keyCommentaryTrack + i, name: fmt.Sprint("Commentary ", i)}
+		if t.commentary {
+			look.below.label = "Not a commentary"
+		}
 	}
 	clicked, at, to := o.trackItem(fmt.Sprintf("track %d", i), look, k)
 	if clicked {

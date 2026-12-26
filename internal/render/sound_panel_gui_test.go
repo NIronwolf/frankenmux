@@ -31,14 +31,14 @@ func soundPanelFiles(t *testing.T) (files [3]string) {
 			a = p
 		}
 	}
-	files[0] = guiFixture(t, "sound-panel-a", func(dir string) (string, error) {
+	files[0] = guiFixture(t, "sound-panel-long-name", func(dir string) (string, error) {
 		out := filepath.Join(dir, "sound-panel-a.mkv")
 		args := []string{"-v", "error", "-y", "-i", a, "-map", "0:v"}
 		for range 9 {
 			args = append(args, "-map", "0:a:0")
 		}
 		args = append(args, "-c", "copy", "-disposition:a", "0", "-disposition:a:1", "default",
-			"-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Commentary with the director and the editor", "-metadata:s:a:1", "language=eng",
+			"-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Restored with the director and the editor", "-metadata:s:a:1", "language=eng",
 			"-metadata:s:a:2", "language=fre", out)
 		if b, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("%w: %s", err, b)
@@ -148,7 +148,7 @@ func TestSoundPanel(t *testing.T) {
 	until("the sound panel with every track", func() bool { p := panel(); return p.sound && len(p.tracks) == 11 })
 	same("Tab")
 	for i, want := range []trackRow{
-		{first: true, name: "English - Commentary with the director and the editor"}, {name: "English"}, {name: "French"},
+		{first: true, name: "English - Restored with the director and the editor"}, {name: "English"}, {name: "French"},
 	} {
 		if r := row(i); r.name != want.name || r.first != want.first || r.format.short == "" {
 			t.Errorf("track %d is listed as %+v, want %+v", i, r, want)
@@ -269,7 +269,7 @@ func TestSoundPanel(t *testing.T) {
 	until("with the chosen track of the other one", func() bool {
 		return row(0).note == "" && strings.Contains(status.last(), "SOUND 1 OF 11 FROM VERSION 1 - DELAY")
 	})
-	press(keyTab, 0)
+	press(keyTab, 1)
 	until("the sides as before", func() bool { p := panel(); return !p.sound && p.sides == [2]int{0, 2} })
 	same("the end")
 

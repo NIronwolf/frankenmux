@@ -278,8 +278,18 @@ var (
 		{keys: "Down / Up", action: "hear the next / previous sound track (or click it)", edge: "other sound track"},
 		{keys: "T", action: "flip between the last two tracks", edge: "last two tracks", panel: true},
 		{keys: "G", action: "keep the track, or let it go", edge: "keep the track", panel: true},
-		{keys: "Shift+G", action: "make the track the default", edge: "make it the default", panel: true},
+		{keys: "Shift+G", action: "make the track the default (not a commentary)", edge: "make it the default", panel: true},
 		{keys: "F / H", action: "nudge the track 10 ms earlier / later (Shift: 100 ms, Alt: 1 ms)", edge: "sound 10 ms earlier / later"},
+		{keys: "Backspace", action: "remove the nudge", edge: "remove the nudge", panel: true},
+		{keys: "Shift / Alt", edge: "with F H: 100 / 1 ms instead"},
+	}}
+	subtitleKeys = keySection{"Subtitles panel", []hotkey{
+		{keys: "Down / Up", action: "show the next / previous subtitle track (or click it)", edge: "other subtitles"},
+		{keys: "O", action: "off: the picture without subtitles", edge: "subtitles off", panel: true},
+		{keys: "T", action: "flip between the last two, off included", edge: "last two", panel: true},
+		{keys: "G", action: "keep the track, or let it go", edge: "keep the track", panel: true},
+		{keys: "Shift+G", action: "make the track the default, or not any more", edge: "make it the default", panel: true},
+		{keys: "F / H", action: "nudge the track 10 ms earlier / later (Shift: 100 ms, Alt: 1 ms)", edge: "10 ms earlier / later"},
 		{keys: "Backspace", action: "remove the nudge", edge: "remove the nudge", panel: true},
 		{keys: "Shift / Alt", edge: "with F H: 100 / 1 ms instead"},
 	}}
@@ -304,7 +314,7 @@ var (
 	}}
 	commonKeys = keySection{"Everywhere", []hotkey{
 		{keys: "B", action: "back to the list of titles (not in manual sync)"},
-		{keys: "Tab", action: "change between the picture panel and the sound panel", edge: "picture / sound panel", panel: true},
+		{keys: "Tab", action: "next panel: picture, sound, subtitles (Shift: back)", edge: "next panel", panel: true},
 		{keys: "Space", action: "pause / resume"},
 		{keys: "Left / Right", action: "back / forward 5 seconds (left video alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
 		{keys: "Shift+Left / Shift+Right", action: "the same by 1 minute"},
@@ -347,6 +357,8 @@ func keysWithoutButton(b barState, panel bool) []hotkey {
 		first = manualKeys
 	case b.sound:
 		first = soundKeys
+	case b.subtitles:
+		first = subtitleKeys
 	}
 	var out []hotkey
 	for i, s := range []keySection{first, commonKeys} {
@@ -364,21 +376,23 @@ func keysWithoutButton(b barState, panel bool) []hotkey {
 }
 
 // keySections is the list of keys with those in use first.
-func keySections(manual, sound bool) []keySection {
+func keySections(manual, sound, subtitles bool) []keySection {
 	switch {
 	case manual:
-		return []keySection{manualKeys, commonKeys, pictureKeys, soundKeys, browserKeys}
+		return []keySection{manualKeys, commonKeys, pictureKeys, soundKeys, subtitleKeys, browserKeys}
 	case sound:
-		return []keySection{soundKeys, commonKeys, pictureKeys, manualKeys, browserKeys}
+		return []keySection{soundKeys, commonKeys, pictureKeys, subtitleKeys, manualKeys, browserKeys}
+	case subtitles:
+		return []keySection{subtitleKeys, commonKeys, pictureKeys, soundKeys, manualKeys, browserKeys}
 	}
-	return []keySection{pictureKeys, commonKeys, soundKeys, manualKeys, browserKeys}
+	return []keySection{pictureKeys, commonKeys, soundKeys, subtitleKeys, manualKeys, browserKeys}
 }
 
 // helpText is printed to stdout by the help key where the window cannot show the keys.
-func helpText(manual, sound bool) string {
+func helpText(manual, sound, subtitles bool) string {
 	var b strings.Builder
 	b.WriteString("frankenmux hotkeys\n")
-	for _, s := range keySections(manual, sound) {
+	for _, s := range keySections(manual, sound, subtitles) {
 		fmt.Fprintf(&b, "%s\n", s.title)
 		for _, h := range s.keys {
 			if h.action == "" {

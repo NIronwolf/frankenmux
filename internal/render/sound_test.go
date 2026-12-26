@@ -26,11 +26,11 @@ func soundBoardOf(tracks ...trackID) soundBoard {
 // What is kept comes back as it was, before the tracks are read. What was chosen meanwhile stays.
 func TestKeepAndRestore(t *testing.T) {
 	a0, b0, b1 := trackID{0, 0}, trackID{1, 0}, trackID{1, 1}
-	b := soundBoardOf(a0, b0, b1)
+	b, none := soundBoardOf(a0, b0, b1), newSubtitleBoard()
 	b.keep(b1)
 	b.keep(a0)
 	b.nudge[b1], b.nudge[b0] = -30, 5
-	keeps := []titles.Keep{keepOf(0, 1, &b), keepOf(1, 1, &b)}
+	keeps := []titles.Keep{keepOf(0, 1, &b, &none), keepOf(1, 1, &b, &none)}
 	if want := []titles.Keep{
 		{Sounds: []titles.Sound{{Index: 0}}},
 		{Picture: true, Sounds: []titles.Sound{{Index: 1, Nudge: -30, Default: true}}},
@@ -42,7 +42,7 @@ func TestKeepAndRestore(t *testing.T) {
 		again.restore(i, k)
 	}
 	for i, k := range keeps {
-		if got := keepOf(i, 1, &again); !reflect.DeepEqual(got, k) {
+		if got := keepOf(i, 1, &again, &none); !reflect.DeepEqual(got, k) {
 			t.Errorf("%d: %+v, want %+v", i, got, k)
 		}
 	}

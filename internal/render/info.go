@@ -18,7 +18,8 @@ type releaseInfo struct {
 	title        string // The film's, as the file has it.
 	file, folder string
 	facts        string // releaseFacts.
-	sound        string // The track that is heard, on the left side only.
+	sound        string // The track that is heard, on the left side only,
+	subtitles    string // and the one that is shown, in the panel of the subtitles.
 
 	place string // Where it is and how it is synced, for the lower corner. Not in lines.
 }
@@ -58,7 +59,7 @@ func soundInfo(b soundBoard, rows []panelRow, silent bool) string {
 // lines are those that are not empty.
 func (r releaseInfo) lines() []string {
 	var out []string
-	for _, s := range []string{r.number, r.title, r.file, r.folder, r.facts, r.sound} {
+	for _, s := range []string{r.number, r.title, r.file, r.folder, r.facts, r.sound, r.subtitles} {
 		if s != "" {
 			out = append(out, s)
 		}

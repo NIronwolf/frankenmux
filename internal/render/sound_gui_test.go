@@ -218,7 +218,7 @@ func TestSoundPlacing(t *testing.T) {
 			choose(3), jump(5), check("back from silence", 3, 20.5),
 			r.dispatch(keyMute, 0), r.drive(50*time.Millisecond), jump(5), silent("sound off"),
 			r.dispatch(keyMute, 0), r.drive(50*time.Millisecond), jump(5), check("sound on", 3, 20.5),
-			r.dispatch(keyTab, 0), r.drive(100*time.Millisecond), jump(5), check("picture panel, chosen track", 3, 20.5)); e != nil {
+			r.dispatch(keyTab, 1), r.drive(100*time.Millisecond), jump(5), check("picture panel, chosen track", 3, 20.5)); e != nil {
 			return e
 		}
 		if d := r.cs[1].framePTS() - r.cs[0].framePTS() + 20.5; math.Abs(d) > .03 {

@@ -13,8 +13,8 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"reflect"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -188,9 +188,7 @@ func (c *choiceSaver) known(path string, k titles.Keep) {
 
 // set reports whether there is something to save, which flush does.
 func (c *choiceSaver) set(now map[string]titles.Keep) bool {
-	if maps.EqualFunc(c.last, now, func(a, b titles.Keep) bool {
-		return a.Picture == b.Picture && slices.Equal(a.Sounds, b.Sounds)
-	}) {
+	if reflect.DeepEqual(c.last, now) {
 		return false
 	}
 	c.last = now

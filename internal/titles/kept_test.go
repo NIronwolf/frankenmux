@@ -21,6 +21,8 @@ func TestReason(t *testing.T) {
 		"Its picture is kept for":        {Picture: true},
 		"Its sound is kept for":          {Sounds: sound},
 		"Its picture and sound are kept": {Picture: true, Sounds: sound},
+		"Its subtitles are kept":         {Subtitles: []Subtitle{{}}},
+		"Its picture, sound and subtitles are kept": {Picture: true, Sounds: sound, Subtitles: []Subtitle{{}}},
 	} {
 		if got := k.Reason(); !strings.HasPrefix(got, want) || want == "" && got != "" {
 			t.Errorf("%+v: %q", k, got)
@@ -144,7 +146,17 @@ func TestKept(t *testing.T) {
 	refused(b, "Its sound is kept")
 	l.SetKept(map[string]Keep{b: {}})
 	is(picture, Keep{}, Keep{})
-	l.SetKept(map[string]Keep{b: sound})
+
+	// Subtitles, and what was said about a track, which alone keeps nothing. There is one
+	// default subtitle track.
+	english, said := Subtitle{Index: 1, File: "x.en.srt", Default: true}, Keep{Commentary: map[int]bool{2: true}}
+	l.SetKept(map[string]Keep{b: {Subtitles: []Subtitle{english}}, c: said})
+	is(picture, Keep{Subtitles: []Subtitle{english}}, said)
+	refused(b, "Its subtitles are kept")
+	l.SetKept(map[string]Keep{c: {Subtitles: []Subtitle{{Default: true}}}})
+	english.Default = false
+	is(picture, Keep{Subtitles: []Subtitle{english}}, Keep{Subtitles: []Subtitle{{Default: true}}})
+	l.SetKept(map[string]Keep{b: sound, c: {}})
 
 	// Changed or gone: not kept any more.
 	if err := os.Chtimes(a, time.Time{}, time.Now().Add(time.Hour)); err != nil {

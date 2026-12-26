@@ -20,6 +20,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/opening"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/subfiles"
 )
 
 // Files dropped on the window (issue 121). The window thread only notes them; the
@@ -59,13 +60,15 @@ type readRelease struct {
 	title string
 	size  [2]int
 	media media.Source
+
+	separate []subfiles.Track // Next to it.
 }
 
 func readFile(ctx context.Context, path string) (readRelease, error) {
 	r := readRelease{path: path, facts: "Could not be read"}
 	s, err := media.Probe(ctx, path)
 	if err == nil {
-		r.facts, r.media = releaseFacts(s), s
+		r.facts, r.media, r.separate = releaseFacts(s), s, subfiles.Beside(path)
 		r.size[0], r.size[1], r.title = displaySize(ctx, path)
 	}
 	return r, err

@@ -132,7 +132,7 @@ func TestInfoOverFilm(t *testing.T) {
 	if l, r := where(); l == (barRect{}) || r != (barRect{}) {
 		t.Errorf("the sound panel: left %v, right %v", l, r)
 	}
-	injectKey(keyTab, 1, 0)
+	injectKey(keyTab, 1, 1)
 	until("both again", func() bool { return shown()[1].file != "" })
 	injectKey(keyFullscreen, 1, 0)
 	until("full screen", func() bool { _, _, _, full := windowState(); return full })

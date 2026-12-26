@@ -73,7 +73,7 @@ type overlay struct {
 	show  int // The release to scroll to, plus one; 0 for none.
 	drag  int // The release being dragged, plus one; 0 for none.
 
-	shownTrack int     // The sound track last scrolled to, plus one.
+	shownTrack int     // The track last scrolled to, plus one.
 	shownHigh  float32 // How high its row was then.
 	below      float32 // The height of what is below the list of tracks, in the last frame.
 
@@ -141,7 +141,7 @@ func showPanel(p panelState) {
 			o.show = at + 1
 		}
 	}
-	if p.sound != o.panel.sound {
+	if p.sound != o.panel.sound || p.subtitles != o.panel.subtitles {
 		o.shownTrack = 0
 	}
 	o.panel, o.settle = p, 4
@@ -547,8 +547,8 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 
 	o.heading(h > 300*k)
 	o.panelTabs()
-	if o.panel.sound {
-		o.soundList(k, h <= 300*k)
+	if o.panel.sound || o.panel.subtitles {
+		o.trackList(k, h <= 300*k)
 		return
 	}
 	imgui.PushTextWrapPosV(0)

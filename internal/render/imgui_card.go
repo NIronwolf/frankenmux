@@ -27,6 +27,10 @@ var tagColors = map[tagKind]imgui.Vec4{
 	tagLossy:    imgui.NewVec4(.13, .31, .34, 1),
 	tagObjects:  imgui.NewVec4(.76, .63, 1, 1), // And on this one.
 	tagChannels: imgui.NewVec4(.33, .37, .43, 1),
+
+	tagCommentary: imgui.NewVec4(.44, .25, .62, 1),
+	tagForced:     imgui.NewVec4(.44, .25, .62, 1),
+	tagSDH:        imgui.NewVec4(.13, .33, .60, 1),
 }
 
 // tagPlace is a tag as it is drawn, from the upper left corner of all of them.
@@ -76,7 +80,7 @@ func drawTags(tags []tagPlace, x, y, k, strong float32) {
 			ink = textDark
 		}
 		ground.W, ink.W = strong, .3+.7*strong
-		if t.kind == tagGroup || t.kind == tagRate || t.kind == tagObjectsSaid || t.text == kindNames[media.KindSDR] { // Only an outline.
+		if t.kind == tagGroup || t.kind == tagSeparate || t.kind == tagRate || t.kind == tagObjectsSaid || t.text == kindNames[media.KindSDR] { // Only an outline.
 			line := textDim
 			line.W = .6 * strong
 			if t.kind == tagObjectsSaid {

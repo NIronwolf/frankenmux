@@ -66,7 +66,7 @@ the display the window is on, and the window gets its size back afterwards. All 
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
 which is manual sync mode or the drag of a version; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
 
-**No border.** The window has no border and no title bar. Drag the picture to move it, from the sound panel too;
+**No border.** The window has no border and no title bar. Drag the picture to move it, from the panels of the sound and the subtitles too;
 the black around the picture and the open areas of the panel and the row work as well (beside and between the cards and buttons).
 A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
 On Wayland both need the GLFW that `make app` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
@@ -86,14 +86,14 @@ two seconds after it stops, unless the pointer is on it. The mouse in the panel 
 upper right, and hides it again: the title inside the file if it has one, the file's name and folder, picture size, codec,
 picture rate, SDR or HDR, bit rate and file size. The lower corners say where each side is (time and picture number), its speed if that is not its own, the size on screen, how the right side is
 synced to the left one, and warnings about a file's picture timing; not in manual sync mode, whose buttons are there. The left side also names the sound track that is selected and the version it
-comes from, with `(off)` or `(not heard)` while it is silent. The sound panel shows one picture, so it is that one alone. It works in full
+comes from, with `(off)` or `(not heard)` while it is silent. The panels of the sound and the subtitles show one picture, so it is that one alone; the latter also names the subtitles that are shown. It works in full
 screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
 A build without the `imgui` tag prints it to stdout instead.
 
 **Which black is in the file.** On a pause a thin outline shows what each file's own picture covers: light blue for the left file, pink for the right
 one, each on its side of the split. Black bars inside it are part of the file; black outside is only there because the two files or the window have different shapes.
 It is gone after 1.5 seconds, and stays while I is on, playing or paused. An outline around all of the picture area means that all black in it is in the file.
-Stepping does not bring it back. The place is the one that mpv reports for its video; the picture is not searched for bars. The sound panel has no outline,
+Stepping does not bring it back. The place is the one that mpv reports for its video; the picture is not searched for bars. The panels of the sound and the subtitles have no outline,
 nor has a build without the `imgui` tag.
 
 `?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
@@ -167,8 +167,8 @@ list needs the `imgui` tag.
   Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.
 
-A version that something is kept from cannot be marked or deleted until the final file is built: the picked one, and each with a kept sound track.
-Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a sound track of it takes its mark away. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
+A version that something is kept from cannot be marked or deleted until the final file is built: the picked one, and each with a kept sound or subtitle track, a separate subtitle file included.
+Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a track of it takes its mark away. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
 is saved in `titles.json` for files in your folders, and is there again when the title is opened. If such a file has changed or is gone, it no longer counts as kept.
 
 The last version of a title cannot be marked, nor the one in the main library while no other version is there. The reason is shown over the picture.
@@ -221,9 +221,9 @@ C hides the panel or shows it again. The window keeps its size through all of th
 keys go by the version that is on the left when they are pressed. The panel is 300 units wide, but never
 more than a third of the window. A build without the `imgui` tag has the keys but no panel.
 
-**Sound.** Tab changes from the picture panel to the sound panel in the same place, and back. The
-window and the picture keep their size. What is shown there is the picture you picked, alone, or
-the left one if none is picked; going back, both sides are as they were. The panel lists every sound track of
+**Sound.** The panel has three tabs: Picture, Sound and Subtitles. Click one, or go on with Tab and back with Shift+Tab. The
+window and the picture keep their size. What is shown in the last two is the picture you picked, alone, or
+the left one if none is picked; going back, both sides are as they were. The sound panel lists every sound track of
 every version with its language, title, format, channels and bit rate, as far as the file says. The tracks of a version lie on one ground below its number, whether it is
 on the left or right of the picture panel, and its tags. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) have a bright tag with the word *lossless*, the others a dark one, and
 Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what the format is. The track that is heard has a white edge and a loudspeaker;
@@ -232,10 +232,14 @@ what is kept is dark green.
 - Down, Up or a click selects a track, which is heard at once at the same moment of the video.
   T flips between the last two.
 - G keeps the track or lets it go, Shift+G makes it the default. The first one kept is the
-  default until then. The marks last as long as the window is open; no file is written.
+  default until then. What is kept is saved: see *Cleaning up*.
 - F and H move the track 10 ms earlier or later, with Shift 100 ms, with Alt 1 ms. Each track has
   its own nudge, and Backspace removes it. It is hardly ever needed.
-- M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in both panels.
+- M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in all panels.
+
+Commentaries are in a group of their own below all other tracks, again on a card per version, and have the tag *Commentary*. A track is one if the file marks it so or its
+title says so. Where that is wrong, select the track and use its button **This is a commentary** or **Not a commentary**; that is saved like what is kept.
+A commentary can be kept, but it cannot be the default.
 
 A track of another version is placed by the sync of the two pictures and nothing else, changes
 of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
@@ -251,6 +255,22 @@ only gradually in playback, every selection, nudge and change of offset is follo
 to the same place. The sound is off and the picture stands still while mpv decodes from
 the keyframe before that place: 10 to 60 ms with small test clips, and on a fast desktop, with keyframes 10 s apart,
 up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track of the left version is opened as a second file too, so its data is read twice.
+
+**Subtitles.** The third tab lists every subtitle track of every version in the same way: language, title, format (SRT, ASS, PGS, VobSub and others),
+whether it is text or pictures, and the tags *Forced* and *SDH* (for the hard of hearing). *Separate file* is one that lies next to the video and whose name begins with
+the video's name, such as `Film.en.forced.srt`; language, forced and SDH are as that name says. Files ending in .srt, .ass, .ssa, .vtt, .sup, and .sub with or without .idx are listed.
+
+- None are shown until you choose some. Down, Up or a click shows a track over the picture at once. **Off** or O shows the picture without; Up from the first track gets there too.
+- T flips between the last two, Off included.
+- G keeps a track or lets it go. None is the default by itself: Shift+G makes it so, and the same again takes that back.
+- F, H and Backspace nudge as for sound.
+
+Subtitles are shown in this panel only, not where pictures or sound are compared. The sound you selected goes on.
+A track of another version is placed by the sync of the two pictures, changes of offset included, and says on its card if it is not lined up yet, cannot be, or
+runs at another speed. At a change of offset a line can be cut short or left out.
+
+Tracks inside a video are copied by ffmpeg, for the time around the picture, to a small file in the temporary directory, which mpv then opens. So after a selection or a jump they can take
+a moment, longer with large files on a slow disk or share; the card says so. The videos are only read, and the small files are deleted when the title is closed.
 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both

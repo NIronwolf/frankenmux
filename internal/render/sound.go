@@ -18,12 +18,13 @@ import (
 
 // The sound (issue 119): one track of any of the releases is heard with the left
 // picture, and the sound panel is there to compare them and to mark the ones to keep.
+// The board of the subtitles is of the same kind (subtitles.go).
 // This file has the tracks, the marks and the words; soundplay.go has what the player
 // does, imgui_sound.go the drawing.
 
 // Keys as GLFW codes. F, G and H are what the panel in use makes of them.
 const (
-	keyTab     = 258 // The other panel.
+	keyTab     = 258 // The next panel; with Shift the one before.
 	keyEarlier = 70  // F
 	keyKeep    = 71  // G; with Shift the second meaning, such as the default track.
 	keyLater   = 72  // H
@@ -36,11 +37,12 @@ const (
 	keyEarlierFine = keyAltDigit + keyEarlier
 	keyLaterFine   = keyAltDigit + keyLater
 
-	// What the mouse asks for in the sound panel: these plus the row of a track. They
-	// are past those of the release list.
-	keyPutTrack     = 6000
-	keyMarkTrack    = 7000
-	keyDefaultTrack = 8000
+	// What the mouse asks for in the panel of the sound or the subtitles: these plus the row
+	// of a track. They are past those of the release list.
+	keyPutTrack        = 6000
+	keyMarkTrack       = 7000
+	keyDefaultTrack    = 8000
+	keyCommentaryTrack = 10000 // It is a commentary, or not.
 )
 
 // isSoundLevelKey reports whether a key only changes how loud the sound is.
@@ -68,23 +70,31 @@ func nudgeStep(key, shift int) (ms int, ok bool) {
 	return ms, true
 }
 
-// trackID names a sound track: the release, and which of its sound tracks, from 0.
+// trackID names a track: the release, and which of its sound or subtitle tracks, from 0. The
+// subtitles in separate files have numbers from separateTracks on.
 type trackID struct{ release, n int }
 
 var noTrack = trackID{-1, 0}
 
-// soundTrack is what is known of a track.
+// soundTrack is what is known of a sound or subtitle track.
 type soundTrack struct {
 	id      trackID
 	name    string // Language and title.
 	format  soundFormat
 	flagged bool   // The default track of its file.
 	broken  string // Why it cannot be played, "" if it can.
+
+	commentary bool       // By the file; the person may say otherwise.
+	sub        subtitleIs // In the panel of the subtitles.
 }
 
 // soundBoard is what is selected and marked. It belongs to the playback loop.
 type soundBoard struct {
-	tracks []soundTrack // By release as they are listed, in the order of the file.
+	// For the subtitles: none is shown until the person selects one, noTrack can be selected
+	// too, and none is the default until the person says so.
+	subtitles bool
+
+	tracks []soundTrack // By release as they are listed, in the order of the file; commentaries after all others.
 	now    trackID      // The one that is heard.
 	last   trackID      // The one before it.
 	chosen bool         // By the user; until then it is the left release's default.
@@ -93,23 +103,75 @@ type soundBoard struct {
 	first  trackID   // Chosen as the default; noTrack leaves it to the first one kept.
 	volume int
 	muted  bool
+	place  map[int]int      // Where a release is in the list, once that is known.
+	said   map[trackID]bool // Whether it is a commentary, by the person.
+	files  map[int][]string // The separate files of each release, of the subtitles.
 }
 
 func newSoundBoard() soundBoard {
-	return soundBoard{now: noTrack, last: noTrack, first: noTrack, nudge: map[trackID]int{}, volume: 100}
+	return soundBoard{now: noTrack, last: noTrack, first: noTrack, nudge: map[trackID]int{}, place: map[int]int{}, said: map[trackID]bool{}, files: map[int][]string{}, volume: 100}
 }
 
-// add takes in the tracks of a release.
+func newSubtitleBoard() soundBoard {
+	b := newSoundBoard()
+	b.subtitles = true
+	return b
+}
+
+// add takes in the tracks of a release, as far as they are not there yet.
 func (b *soundBoard) add(tracks []soundTrack) {
-	b.tracks = append(b.tracks, tracks...)
-	slices.SortStableFunc(b.tracks, func(x, y soundTrack) int { return cmp.Compare(x.id.release, y.id.release) })
+	for _, t := range tracks {
+		if b.at(t.id) < 0 {
+			b.tracks = append(b.tracks, t)
+		}
+	}
+	b.sort()
 }
 
 // arrange has the tracks in the order in which the releases are listed.
 func (b *soundBoard) arrange(rows []panelRow) {
+	for i, r := range rows {
+		b.place[i] = r.number
+	}
+	b.sort()
+}
+
+func (b *soundBoard) sort() {
+	last := func(t soundTrack) int {
+		if b.isCommentary(t) {
+			return 1
+		}
+		return 0
+	}
 	slices.SortStableFunc(b.tracks, func(x, y soundTrack) int {
-		return cmp.Compare(rows[x.id.release].number, rows[y.id.release].number)
+		return cmp.Or(cmp.Compare(last(x), last(y)), cmp.Compare(b.place[x.id.release], b.place[y.id.release]),
+			cmp.Compare(x.id.release, y.id.release), cmp.Compare(x.sub.file, y.sub.file), cmp.Compare(x.id.n, y.id.n))
 	})
+}
+
+// isCommentary is what the person said, or else the file.
+func (b *soundBoard) isCommentary(t soundTrack) bool {
+	if said, ok := b.said[t.id]; ok {
+		return said
+	}
+	return t.commentary
+}
+
+// changeCommentary makes a track a commentary, or not one any more. The one that is heard
+// stays so.
+func (b *soundBoard) changeCommentary(id trackID) {
+	i := b.at(id)
+	if i < 0 || b.subtitles {
+		return
+	}
+	t := b.tracks[i]
+	if on := !b.isCommentary(t); on == t.commentary {
+		delete(b.said, id)
+	} else {
+		b.said[id] = on
+	}
+	b.chosen = b.chosen || b.now != noTrack
+	b.sort()
 }
 
 func (b *soundBoard) at(id trackID) int {
@@ -130,7 +192,7 @@ func (b *soundBoard) start(left int) {
 }
 
 func (b *soundBoard) choose(id trackID) {
-	if b.at(id) < 0 {
+	if b.at(id) < 0 && !(b.subtitles && id == noTrack) {
 		return
 	}
 	if id != b.now {
@@ -139,9 +201,19 @@ func (b *soundBoard) choose(id trackID) {
 	b.chosen = true
 }
 
-// step selects the next or previous track of the list, going round at the ends.
+// step selects the next or previous track of the list, going round at the ends. For the
+// subtitles, none is above the first one.
 func (b *soundBoard) step(by int) {
-	if n := len(b.tracks); n > 0 {
+	n := len(b.tracks)
+	if b.subtitles {
+		if i := (b.at(b.now)+1+by+n+1)%(n+1) - 1; i >= 0 {
+			b.choose(b.tracks[i].id)
+		} else {
+			b.choose(noTrack)
+		}
+		return
+	}
+	if n > 0 {
 		b.choose(b.tracks[(max(b.at(b.now), 0)+by+n)%n].id)
 	}
 }
@@ -158,9 +230,15 @@ func (b *soundBoard) keep(id trackID) {
 	}
 }
 
-// makeFirst makes a track the default, which keeps it too.
+// makeFirst makes a track the default, which keeps it too. A commentary cannot be. A
+// subtitle track that is it already is only a kept one then: no subtitles need to be it.
 func (b *soundBoard) makeFirst(id trackID) {
-	if b.at(id) < 0 {
+	i := b.at(id)
+	if i < 0 || b.isCommentary(b.tracks[i]) {
+		return
+	}
+	if b.subtitles && b.first == id {
+		b.first = noTrack
 		return
 	}
 	if !slices.Contains(b.kept, id) {
@@ -169,12 +247,28 @@ func (b *soundBoard) makeFirst(id trackID) {
 	b.first = id
 }
 
-// keepOf is what is kept of release i for the final file, to be saved.
-func keepOf(i, picked int, b *soundBoard) titles.Keep {
+// keepOf is what is kept of release i for the final file, and what was said about its
+// tracks, to be saved.
+func keepOf(i, picked int, b, subs *soundBoard) titles.Keep {
 	k := titles.Keep{Picture: i == picked}
 	for _, id := range b.kept {
 		if id.release == i {
 			k.Sounds = append(k.Sounds, titles.Sound{Index: id.n, Nudge: b.nudge[id], Default: id == b.defaultTrack()})
+		}
+	}
+	for _, id := range subs.kept {
+		if id.release == i {
+			s := subs.saved(id)
+			s.Nudge, s.Default = subs.nudge[id], id == subs.defaultTrack()
+			k.Subtitles = append(k.Subtitles, s)
+		}
+	}
+	for id, is := range b.said {
+		if id.release == i {
+			if k.Commentary == nil {
+				k.Commentary = map[int]bool{}
+			}
+			k.Commentary[id.n] = is
 		}
 	}
 	return k
@@ -184,27 +278,43 @@ func keepOf(i, picked int, b *soundBoard) titles.Keep {
 // been read yet. What was chosen since stays.
 func (b *soundBoard) restore(i int, k titles.Keep) {
 	for _, s := range k.Sounds {
-		id := trackID{i, s.Index}
-		if slices.Contains(b.kept, id) {
-			continue
+		b.keepAgain(trackID{i, s.Index}, s.Nudge, s.Default)
+	}
+	for n, is := range k.Commentary {
+		if _, ok := b.said[trackID{i, n}]; !ok {
+			b.said[trackID{i, n}] = is
 		}
-		if s.Default && b.first == noTrack {
-			b.first = id
-		}
-		b.kept = append(b.kept, id)
-		if _, ok := b.nudge[id]; !ok && s.Nudge != 0 {
-			b.nudge[id] = s.Nudge
-		}
+	}
+	b.sort()
+}
+
+func (b *soundBoard) keepAgain(id trackID, nudge int, first bool) {
+	if slices.Contains(b.kept, id) {
+		return
+	}
+	if first && b.first == noTrack {
+		b.first = id
+	}
+	b.kept = append(b.kept, id)
+	if _, ok := b.nudge[id]; !ok && nudge != 0 {
+		b.nudge[id] = nudge
 	}
 }
 
-// defaultTrack is the kept track that is the default.
+// defaultTrack is the kept track that is the default: of the sound the first one kept that
+// is no commentary, unless the person has said which.
 func (b *soundBoard) defaultTrack() trackID {
-	switch {
-	case b.first != noTrack:
+	can := func(id trackID) bool {
+		i := b.at(id)
+		return i < 0 || !b.isCommentary(b.tracks[i])
+	}
+	if b.first != noTrack && can(b.first) {
 		return b.first
-	case len(b.kept) > 0:
-		return b.kept[0]
+	}
+	if !b.subtitles {
+		if i := slices.IndexFunc(b.kept, can); i >= 0 {
+			return b.kept[i]
+		}
 	}
 	return noTrack
 }
@@ -246,7 +356,7 @@ func searchFailedText(err error) string {
 	return "Cannot be lined up: a file could not be read."
 }
 
-// trackNote is what the panel says about a track besides its facts. percent is how far
+// trackNote is what the panel says about a sound track besides its facts. percent is how far
 // the search for this release is, or -1; inGap that its release has nothing at this
 // moment of the film.
 func trackNote(t soundTrack, l lineup, percent int, inGap bool) string {
@@ -280,18 +390,21 @@ func nudgeText(ms int) string {
 // trackRow is one track in the panel.
 type trackRow struct {
 	release            int  // The release's index,
-	first              bool // and whether this is the first of its tracks.
+	first              bool // and whether this is the first of its tracks, or of its commentaries.
 	name, note, nudge  string
 	format             soundFormat
+	sub                subtitleIs
 	now, kept, isFirst bool
+	commentary         bool
 }
 
 // soundRows is the list the panel shows. note gives trackNote for a track.
 func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 	rows := make([]trackRow, len(b.tracks))
 	for i, t := range b.tracks {
-		rows[i] = trackRow{release: t.id.release, first: i == 0 || b.tracks[i-1].id.release != t.id.release,
-			name: t.name, format: t.format, note: note(t), nudge: nudgeText(b.nudge[t.id]),
+		other := b.isCommentary(t)
+		rows[i] = trackRow{release: t.id.release, first: i == 0 || b.tracks[i-1].id.release != t.id.release || other != b.isCommentary(b.tracks[i-1]),
+			commentary: other, name: t.name, format: t.format, sub: t.sub, note: note(t), nudge: nudgeText(b.nudge[t.id]),
 			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: t.id == b.defaultTrack()}
 	}
 	return rows
@@ -301,16 +414,7 @@ func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 func soundTracks(release int, s media.Source) []soundTrack {
 	out := make([]soundTrack, len(s.Audio))
 	for i, a := range s.Audio {
-		t := soundTrack{id: trackID{release, i}, name: "Language not given", flagged: a.Default.Value}
-		if tag := a.Language.Or("und"); tag != "und" {
-			t.name = tag
-			if n, ok := settings.LanguageName(tag); ok {
-				t.name = n
-			}
-		}
-		if title := strings.TrimSpace(a.Title.Or("")); title != "" {
-			t.name += " - " + title
-		}
+		t := soundTrack{id: trackID{release, i}, name: trackName(a.Language.Or(""), a.Title.Or("")), flagged: a.Default.Value, commentary: a.Commentary.Value}
 		if !knownCodec(a) {
 			t.broken = "Cannot be played: its format is not known."
 		}
@@ -318,6 +422,21 @@ func soundTracks(release int, s media.Source) []soundTrack {
 		out[i] = t
 	}
 	return out
+}
+
+// trackName is the language and title of a track.
+func trackName(tag, title string) string {
+	name := "Language not given"
+	if tag != "" && tag != "und" {
+		name = tag
+		if n, ok := settings.LanguageName(tag); ok {
+			name = n
+		}
+	}
+	if title = strings.TrimSpace(title); title != "" {
+		name += " - " + title
+	}
+	return name
 }
 
 func knownCodec(a media.AudioStream) bool {

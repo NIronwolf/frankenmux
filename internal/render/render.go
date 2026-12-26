@@ -17,10 +17,12 @@ import (
 	"context"
 	"fmt"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/subfiles"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 	"maps"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -44,7 +46,7 @@ var commandBuilds int
 // Keep SDR peak automatic: a numeric peak is not a harmless display label.
 // On mpv 0.41, 100 inserts a brightness/tone transform even for SDR inputs.
 // See docs/issue6-color-followup.md for the controlled ramp evidence.
-var profile = [][2]string{{"config", "no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"pause", "yes"}, {"keep-open", "always"}, {"terminal", "no"}, {"osd-level", "0"}, {"sub", "no"}, {"hr-seek", "yes"}, {"target-prim", "bt.709"}, {"target-trc", "bt.1886"}, {"target-peak", "auto"}, {"hdr-compute-peak", "no"}, {"tone-mapping", "clip"}, {"scale", "bilinear"}, {"cscale", "bilinear"}, {"dscale", "bilinear"}, {"interpolation", "no"}, {"deband", "no"}, {"dither-depth", "no"}, {"audio-display", "no"}, {"mute", "yes"}, {"audio-pitch-correction", "yes"},
+var profile = [][2]string{{"config", "no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"pause", "yes"}, {"keep-open", "always"}, {"terminal", "no"}, {"osd-level", "0"}, {"sub", "no"}, {"sub-auto", "no"}, {"hr-seek", "yes"}, {"target-prim", "bt.709"}, {"target-trc", "bt.1886"}, {"target-peak", "auto"}, {"hdr-compute-peak", "no"}, {"tone-mapping", "clip"}, {"scale", "bilinear"}, {"cscale", "bilinear"}, {"dscale", "bilinear"}, {"interpolation", "no"}, {"deband", "no"}, {"dither-depth", "no"}, {"audio-display", "no"}, {"mute", "yes"}, {"audio-pitch-correction", "yes"},
 	// Look for the sound a little before the place jumped to: a file read for its sound
 	// alone otherwise starts up to 50 ms into it.
 	{"hr-seek-demuxer-offset", "0.25"}}
@@ -87,7 +89,8 @@ type core struct {
 	speedKnown                          bool
 	playing                             bool // last pause request was "no" (or a forward hold)
 	sound                               coreSound
-	soundRequests                       uint64
+	subs                                coreSubs
+	soundRequests                       uint64 // For opening files, of subtitles too.
 }
 
 func result(e C.int) error {
@@ -357,6 +360,10 @@ func (c *core) pump(measure, draw bool) error {
 		if e.event_id == C.MPV_EVENT_SET_PROPERTY_REPLY && e.error < 0 {
 			return result(e.error)
 		}
+		if e.event_id == C.MPV_EVENT_COMMAND_REPLY && e.reply_userdata >= subReply {
+			c.subsAdded(uint64(e.reply_userdata)-subReply, result(e.error))
+			continue
+		}
 		if e.event_id == C.MPV_EVENT_COMMAND_REPLY && e.reply_userdata >= soundReply {
 			c.soundAdded(uint64(e.reply_userdata)-soundReply, result(e.error))
 			continue
@@ -563,8 +570,16 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// pair has nowhere to arrive.
 	var jobs gosync.WaitGroup
 	endAuto, endTiming := func() {}, func() {}
-	endSearch := func() {}                                                        // The search for the release of a sound track.
-	defer func() { cancel(); endAuto(); endTiming(); endSearch(); jobs.Wait() }() // Leave no ffmpeg running.
+	endSearch := func() {} // The search for the release of a sound or subtitle track.
+	clips := newSubClips(ctx, &jobs)
+	defer func() {
+		cancel()
+		endAuto()
+		endTiming()
+		endSearch()
+		jobs.Wait()
+		clips.remove()
+	}() // Leave no ffmpeg running.
 	var index chan indexed
 	var sampledCh chan sampledMsg
 	var autoCh chan autoFound
@@ -750,10 +765,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	controlling := false
 	paused := true
 	aligning := false
-	// solo is the sound panel: the left picture alone, with B paused where it was. So no
-	// wait for a pair and no repair of one ever touches the sound there.
+	// solo is the panel of the sound or the subtitles: the left picture alone, with B paused
+	// where it was. So no wait for a pair and no repair of one ever touches the sound there.
 	solo := false
-	home := sides // The sides to go back to from it.
+	subbing := false // It is that of the subtitles.
+	home := sides    // The sides to go back to from it.
 	followerHeld := false
 	var reentry followerReentry // Release of a held follower, once its seek has landed.
 	var holdGeneration C.ulong
@@ -1086,26 +1102,32 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	}
 	board := newSoundBoard()
 	board.volume, board.muted = s.volume, s.muted
+	subs := newSubtitleBoard()
+	kept := func(i int) titles.Keep { return keepOf(i, picked, &board, &subs) }
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
 	var known, heard *libraryState   // What the list of titles says, and that as it came from there.
 	listReleases := func() {
 		tellApart(rows)
-		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo, volume: board.volume, muted: board.muted}
+		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo && !subbing, subtitles: solo && subbing, volume: board.volume, muted: board.muted}
 		for i := range p.rows {
-			p.rows[i].kept = keepOf(i, picked, &board).Reason()
+			p.rows[i].kept = kept(i).Reason()
 		}
 		p.pair = sides
 		if solo {
 			p.pair = home // What is on the left and right in the other panel.
 			listed = trackLines()
-			p.tracks = listed
+			p.tracks, p.noSubtitles = listed, subs.now == noTrack
 		}
 		renderer.call(func() { showPanel(p) })
 	}
 	// What the list of titles says about the files, for the panel.
 	watch := libraryWatch{wake: make(chan struct{}, 1)}
-	keptBefore := make(chan []titles.Keep) // What was kept of the releases, from the last time.
+	type keptOnce struct {
+		titles.Keep
+		files []subfiles.Track // The separate files among it.
+	}
+	keptBefore := make(chan []keptOnce) // What was kept of the releases, from the last time.
 	watchFiles := func() {
 		if s.lib == nil {
 			return
@@ -1115,8 +1137,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		go func() { // Not waited for at the end: a share that is away can take its time.
 			lib.Check(paths)
 			watch.look()
+			before := make([]keptOnce, len(paths))
+			for i, k := range lib.Kept(paths) {
+				k = followFiles(paths[i], k)
+				before[i] = keptOnce{k, keptFiles(paths[i], k)}
+			}
 			select {
-			case keptBefore <- lib.Kept(paths):
+			case keptBefore <- before:
 			case <-ctx.Done():
 			}
 		}()
@@ -1129,6 +1156,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	takeIn := func(i int, r readRelease) {
 		rows[i].facts, rows[i].title, rows[i].weight, rows[i].is = r.facts, r.title, weightOf(r.media), measure(r.media)
 		board.add(soundTracks(i, r.media))
+		subs.add(append(subtitleTracks(i, r.media), subs.separate(i, r.separate)...))
 		if r.size != [2]int{} {
 			sizes[i] = r.size
 		}
@@ -1148,6 +1176,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			numberRows(rows[:first])
 		}
 		board.arrange(rows)
+		subs.arrange(rows)
 	}
 	var help peek
 	infoOn := s.info
@@ -1160,6 +1189,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		}
 		out[0].sound = soundInfo(board, rows, cs[0].sound.silent)
+		if solo && subbing {
+			out[0].subtitles = subtitleInfo(subs, rows)
+		}
 		return
 	}
 	dumpOptions := func() {
@@ -1208,7 +1240,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			help.release(time.Now())
 		default:
 			if help.press(time.Now()); !barBuilt || o.Measure {
-				fmt.Print(helpText(hand.on, solo))
+				fmt.Print(helpText(hand.on, solo && !subbing, solo && subbing))
 			}
 		}
 	}
@@ -2297,9 +2329,26 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return at
 	}
+	// subNow is that for the subtitles, and clipFor the clip with a track for a moment of its
+	// own file.
+	subNow := func() float64 { return cs[0].framePTS() }
+	clipFor := func(t soundTrack, at float64) (subClip, bool) {
+		var how []string
+		for _, u := range subs.tracks {
+			if u.id.release == t.id.release && u.sub.file == "" { // They are in the order of the file.
+				how = append(how, u.sub.clip)
+			}
+		}
+		return clips.at(clipOf{t.id.release, t.sub.file}, releases[t.id.release], how, at)
+	}
+	subsReading := false // The clip for the selected track is not there yet.
 	trackLines = func() []trackRow {
 		at := soundNow()
-		return board.soundRows(func(t soundTrack) string {
+		b := &board
+		if subbing {
+			b, at = &subs, subNow()
+		}
+		return b.soundRows(func(t soundTrack) string {
 			percent := -1
 			switch pair := [2]int{sides[0], t.id.release}; {
 			case pair == searching:
@@ -2309,6 +2358,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			l := lineupOf(t.id.release)
 			_, heard := l.placing(at, 0)
+			if subbing {
+				return subtitleNote(t, l, percent, !heard, t.id == subs.now && subsReading)
+			}
 			return trackNote(t, l, percent, !heard)
 		})
 	}
@@ -2354,8 +2406,29 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		return nil
 	}
 	var soundListed, soundChecked time.Time
-	// pollSound keeps the selected track on the left picture: it finds out how the two
-	// releases lie to each other, places the track, and places it again where that changes.
+	var pollSubs func() error
+	// lineUp has the release of a track lined up with the picture, where that is not known.
+	// It reports whether there is something to find.
+	lineUp := func(b *soundBoard) bool {
+		if b.at(b.now) < 0 {
+			return false
+		}
+		pair, line := [2]int{sides[0], b.now.release}, lineupOf(b.now.release)
+		if _, asked := lineups[pair]; !asked || line.known || line.failed != "" {
+			return false
+		}
+		// The pair on screen finds its own; and in the picture panel it comes first.
+		if autoRunning && (!solo || pair == sides) {
+			return false
+		}
+		if pair != searching {
+			search(pair)
+		}
+		return true
+	}
+	// pollSound keeps the selected tracks of the sound and the subtitles on the left picture:
+	// it finds out how the two releases lie to each other, places the track, and places it
+	// again where that changes.
 	pollSound = func() error {
 		for drained := false; !drained; {
 			select {
@@ -2388,7 +2461,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if hand.on && board.muted {
 			return cs[0].mute(true)
 		}
-		if len(board.tracks) == 0 || hand.on || holdSide >= 0 {
+		if hand.on || holdSide >= 0 {
 			return nil
 		}
 		if now := time.Now(); solo && now.Sub(soundListed) > 100*time.Millisecond {
@@ -2398,9 +2471,16 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		}
 		board.start(sides[0])
+		// The panel in use comes first: there is one search at a time.
+		if !(solo && subbing && lineUp(&subs)) {
+			lineUp(&board)
+		}
 		c := &cs[0]
 		if c.commandPending || c.seeking || c.completionPending {
 			return nil
+		}
+		if e := pollSubs(); e != nil {
+			fmt.Printf("subtitles warning: %v\n", e)
 		}
 		if c.sound.volume != board.volume+1 {
 			c.sound.volume = board.volume + 1
@@ -2413,13 +2493,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return c.mute(true)
 		}
 		t := &board.tracks[i]
-		pair, line := [2]int{sides[0], t.id.release}, lineupOf(t.id.release)
-		if _, asked := lineups[pair]; asked && !line.known && line.failed == "" && pair != searching {
-			// The pair on screen finds its own; and in the picture panel it comes first.
-			if !autoRunning || solo && pair != sides {
-				search(pair)
-			}
-		}
+		line := lineupOf(t.id.release)
 		delay, heard := line.placing(soundNow(), board.nudge[t.id])
 		if !heard || t.broken != "" {
 			return c.mute(true)
@@ -2456,6 +2530,75 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		}
 		return c.mute(board.muted || c.sound.landing > 0)
+	}
+	// pollSubs shows the selected subtitles, in their panel only: nothing is over the pictures
+	// where these are compared.
+	var subsChecked time.Time
+	subsShown := noTrack
+	pollSubs = func() error {
+		c := &cs[0]
+		i := subs.at(subs.now)
+		if subsReading = false; !solo || !subbing || i < 0 {
+			return c.hideSubs()
+		}
+		t, at := &subs.tracks[i], subNow()
+		line := lineupOf(t.id.release)
+		delay, there := line.placing(at, subs.nudge[t.id])
+		if !there || t.broken != "" {
+			return c.hideSubs()
+		}
+		path, n := t.sub.file, t.sub.index
+		if path == "" || t.sub.kind == subtitlePicture {
+			clip, ok := clipFor(*t, at-delay)
+			if clip.err != nil {
+				fmt.Printf("subtitles warning: version %d: %v\n", rows[t.id.release].number, clip.err)
+				t.broken = "Cannot be shown: the file could not be read."
+				return c.hideSubs()
+			}
+			if subsReading = !ok; !ok || clip.path == "" {
+				return c.hideSubs()
+			}
+			path = clip.path
+			for _, u := range subs.tracks { // The clip has only those that can be shown.
+				if t.sub.file == "" && u.id.release == t.id.release && u.sub.file == "" && u.sub.index < t.sub.index && u.sub.clip == "" {
+					n--
+				}
+			}
+		}
+		ids, failed := c.subIDs(path)
+		switch {
+		case failed || ids != nil && n >= len(ids):
+			t.broken = "Cannot be shown: the player could not open it."
+			return c.hideSubs()
+		case ids == nil:
+			// Being opened. The clip before may stay for that moment, but no other track.
+			if subsReading = subsShown != t.id; subsReading {
+				return c.hideSubs()
+			}
+			return nil
+		case c.subs.sid != ids[n] || math.Abs(c.subs.delay-delay) > 1e-6:
+			subsChecked, subsShown = time.Now(), t.id
+			fmt.Printf("subtitles track=%d delay=%.6f at=%.6f\n", ids[n], delay, at)
+			if e := c.showSubs(ids[n], delay); e != nil {
+				return e
+			}
+			for old := range maps.Clone(c.subs.files) {
+				if !clips.used(old) {
+					if e := c.closeSubs(old); e != nil {
+						return e
+					}
+					os.Remove(old)
+				}
+			}
+		}
+		if since := time.Since(subsChecked); since > 500*time.Millisecond && since < time.Hour {
+			subsChecked = time.Now().Add(-time.Hour) // Once for each time it was selected.
+			if c.lostSubs() {
+				t.broken = "Cannot be shown: the player has no way to decode it."
+				c.subs.sid = 0
+			}
+		}
+		return nil
 	}
 	// setAnchor is the one-key anchor: the pair shown now becomes the anchor of
 	// the active mode. It refuses during playback or a hold rather than anchoring
@@ -2945,7 +3088,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		return nil
 	}
 
-	soundStatus := func() string {
+	trackStatus := func() string {
+		if subbing {
+			i := subs.at(subs.now)
+			if i < 0 {
+				return "SUBTITLES OFF"
+			}
+			s := fmt.Sprintf("SUBTITLES %d OF %d FROM VERSION %d", i+1, len(subs.tracks), rows[subs.now.release].number)
+			if cs[0].subs.sid != 0 {
+				return s + fmt.Sprintf(" - DELAY %.3f S", cs[0].subs.delay)
+			}
+			return s + " - NOT SHOWN"
+		}
 		i := board.at(board.now)
 		if i < 0 {
 			return "NO SOUND TRACK"
@@ -3042,7 +3196,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			bf, bm, bs, bk := rateOf(1)
 			second := displayStatus("B", cs[1].mapping(), frontPTS[1], bf, bm, bs, bk)
 			if solo {
-				second = soundStatus()
+				second = trackStatus()
 			} else if alone {
 				second = dropAnother
 			}
@@ -3067,7 +3221,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			status += statusNote + "\n" + readout
 			full := C.window_full() != 0
-			bar := barState{manual: hand.on, sound: solo, titles: s.list}
+			bar := barState{manual: hand.on, sound: solo && !subbing, subtitles: solo && subbing, titles: s.list}
 			if !o.Measure {
 				bar.moving, bar.asking, bar.message = moving, asking, word.active(time.Now())
 				bar.full, bar.help = full, help.on
@@ -3176,7 +3330,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		c := &cs[side]
 		c.loaded, c.eof, c.seeking, c.completionPending = false, false, false, false
 		serial := c.serial
-		if e := c.forgetSound(); e != nil {
+		if e := errFirst(c.forgetSound(), c.forgetSubs()); e != nil {
 			return e
 		}
 		if e := c.cmd("loadfile", o.Paths[side]); e != nil {
@@ -3449,20 +3603,23 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		now := map[string]titles.Keep{}
 		for i, p := range releases[:keptKnown] {
-			now[p] = keepOf(i, picked, &board)
+			now[p] = kept(i)
 		}
 		if choices.set(now) {
 			jobs.Go(choices.flush)
 		}
 	}
 	// takeChoices shows what was kept the last time. What the person chose since goes first.
-	takeChoices := func(before []titles.Keep) {
+	takeChoices := func(before []keptOnce) {
 		for i := keptKnown; i < len(before); i++ {
-			choices.known(releases[i], before[i])
+			choices.known(releases[i], before[i].Keep)
 			if before[i].Picture && picked < 0 {
 				picked = i
 			}
-			board.restore(i, before[i])
+			board.restore(i, before[i].Keep)
+			if gone := subs.restoreSubtitles(i, before[i].Keep, before[i].files); gone != "" {
+				word.post(time.Now(), "The kept subtitle file \""+gone+"\" is gone, so it is not kept any more.")
+			}
 			keptKnown = i + 1
 		}
 		saveChoices()
@@ -3487,6 +3644,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// with the name that the file has now.
 	letGo := func(i int) {
 		endSearchOf(i)
+		clips.letGo(i)
 		if slices.Contains(sides[:], i) {
 			endTiming()
 			endAuto()
@@ -3558,7 +3716,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			word.post(time.Now(), off+".")
 			return
 		}
-		if why := keepOf(i, picked, &board).Reason(); why != "" && !rows[i].marked {
+		if why := kept(i).Reason(); why != "" && !rows[i].marked {
 			word.post(time.Now(), why+".")
 			return
 		}
@@ -3611,7 +3769,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		text := "NOT MARKED ANY MORE"
 		if rows[m.at].marked {
 			text = "MARKED FOR DELETION"
-		} else if keepOf(m.at, picked, &board).Reason() != "" {
+		} else if kept(m.at).Reason() != "" {
 			text = "KEPT - NOT MARKED ANY MORE"
 		}
 		if !solo {
@@ -3635,7 +3793,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if known != nil && !marking && len(toUnmark) > 0 {
 			i := toUnmark[0]
 			toUnmark = toUnmark[1:]
-			if rows[i].marked && keepOf(i, picked, &board).Reason() != "" {
+			if rows[i].marked && kept(i).Reason() != "" {
 				markFile(i)
 			}
 		}
@@ -3741,12 +3899,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		startAuto(true, true)
 		return nil
 	}
-	// switchPanel changes between the panels. The sound panel shows the picked picture
-	// alone, or the left one; the sides are put back afterwards. The film goes on where it
-	// is, playing or paused.
-	switchPanel := func() error {
-		if hand.on {
+	// switchPanel changes to another panel. Those of the sound and the subtitles show the
+	// picked picture alone, or the left one; the sides are put back afterwards. The film goes
+	// on where it is, playing or paused.
+	switchPanel := func(to int) error {
+		if was := map[bool]int{true: panelSubtitles, false: panelSound}[subbing]; hand.on || solo && to == was || !solo && to == panelPicture {
 			return nil
+		}
+		if solo && to != panelPicture {
+			subbing = to == panelSubtitles
+			onSide = noticeBoard{}
+			listReleases()
+			return pollSound()
 		}
 		onMain(func() { C.forward_detach() })
 		if e := holdService(); e != nil {
@@ -3769,15 +3933,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					return e
 				}
 			}
-			solo, leftIsNew = true, false
+			solo, subbing, leftIsNew = true, to == panelSubtitles, false
 			followerHeld = false
 			reentry.reset()
 			if e := commitRelation(currentRelation()); e != nil {
 				return e
 			}
 		} else {
-			solo = false
-			if e := errFirst(commitRelation(currentRelation()), follow(), settle()); e != nil {
+			solo, subbing = false, false
+			if e := errFirst(cs[0].hideSubs(), commitRelation(currentRelation()), follow(), settle()); e != nil {
 				return e
 			}
 			if e := showSides(home); e != nil {
@@ -3806,43 +3970,58 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return nil
 	}
-	// soundControl is what a key or click does in the sound panel. It reports false for
-	// those that mean the same in both panels.
-	soundControl := func(key, side int) bool {
+	// trackControl is what a key or click does in the panel of the sound or the subtitles. It
+	// reports false for those that mean the same in all panels.
+	trackControl := func(key, side int) bool {
+		b, what := &board, "SOUND"
+		if subbing {
+			b, what = &subs, "SUBTITLES"
+		}
 		keep := func(id trackID, do func(trackID)) {
 			do(id)
-			if slices.Contains(board.kept, id) {
+			if slices.Contains(b.kept, id) {
 				letLive(id.release)
 			}
 		}
+		first := func(id trackID) {
+			if i := b.at(id); i >= 0 && b.isCommentary(b.tracks[i]) {
+				word.post(time.Now(), "A commentary can be kept, but it cannot be the default.")
+				return
+			}
+			keep(id, b.makeFirst)
+		}
 		if ms, ok := nudgeStep(key, side); ok {
-			if board.now != noTrack {
-				board.nudge[board.now] += ms
+			if b.now != noTrack {
+				b.nudge[b.now] += ms
 			}
 		} else {
 			switch {
 			case key == keyNextRelease:
-				board.step(1)
+				b.step(1)
 			case key == keyPrevRelease:
-				board.step(-1)
+				b.step(-1)
 			case key == keyFlip:
-				board.choose(board.last)
+				b.choose(b.last)
+			case key == keyNoSubtitles && subbing:
+				b.choose(noTrack)
 			case key == keyUndo:
-				delete(board.nudge, board.now)
+				delete(b.nudge, b.now)
 			case key == keyKeep && side == 0:
-				keep(board.now, board.keep)
+				keep(b.now, b.keep)
 			case key == keyKeep:
-				keep(board.now, board.makeFirst)
+				first(b.now)
 			case key >= keyPutTrack:
-				if i := key % 1000; i < len(board.tracks) {
-					id := board.tracks[i].id
+				if i := key % 1000; i < len(b.tracks) {
+					id := b.tracks[i].id
 					switch key - i {
 					case keyPutTrack:
-						board.choose(id)
+						b.choose(id)
 					case keyMarkTrack:
-						keep(id, board.keep)
+						keep(id, b.keep)
 					case keyDefaultTrack:
-						keep(id, board.makeFirst)
+						first(id)
+					case keyCommentaryTrack:
+						b.changeCommentary(id)
 					}
 				}
 			case isReleaseKey(key), isSyncKey(key):
@@ -3851,16 +4030,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				return false
 			}
 		}
-		if i := board.at(board.now); i >= 0 {
-			t := board.tracks[i]
-			text := fmt.Sprintf("SOUND %d OF %d: VERSION %d %s", i+1, len(board.tracks), rows[t.id.release].number, t.name)
-			if n := nudgeText(board.nudge[t.id]); n != "" {
+		if i := b.at(b.now); i >= 0 {
+			t := b.tracks[i]
+			text := fmt.Sprintf("%s %d OF %d: VERSION %d %s", what, i+1, len(b.tracks), rows[t.id.release].number, t.name)
+			if n := nudgeText(b.nudge[t.id]); n != "" {
 				text += " - " + n
 			}
-			if slices.Contains(board.kept, t.id) {
+			if slices.Contains(b.kept, t.id) {
 				text += " - KEPT"
 			}
 			onSide.post(time.Now(), fitNotice(text, noticeMax))
+		} else if subbing {
+			onSide.post(time.Now(), "SUBTITLES OFF")
 		}
 		saveChoices()
 		listReleases()
@@ -3901,7 +4082,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				return nil
 			}
 		}
-		if solo && soundControl(key, side) {
+		if solo && trackControl(key, side) {
 			return nil
 		}
 		if alone {
@@ -3972,7 +4153,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		case keySetAnchor:
 			e = setAnchor()
 		case keyTab:
-			e = switchPanel()
+			at := panelPicture
+			if solo {
+				at = map[bool]int{true: panelSubtitles, false: panelSound}[subbing]
+			}
+			e = switchPanel((at + 1 + side*(panelCount-2)) % panelCount)
+		case keyOpenPanel + panelPicture, keyOpenPanel + panelSound, keyOpenPanel + panelSubtitles:
+			e = switchPanel(key - keyOpenPanel)
 		case keyManualSync:
 			if side == 0 {
 				e = startManual()

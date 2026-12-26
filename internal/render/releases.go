@@ -131,11 +131,12 @@ type panelState struct {
 	picked int    // -1 for none.
 	alone  bool   // There is one release, and nothing to compare it with yet.
 
-	// The sound panel is there instead of the list of releases.
-	sound  bool
-	tracks []trackRow
-	volume int
-	muted  bool
+	// The panel of the sound or the subtitles is there instead of the list of releases.
+	sound, subtitles bool
+	tracks           []trackRow
+	noSubtitles      bool // None is selected.
+	volume           int
+	muted            bool
 }
 
 const (

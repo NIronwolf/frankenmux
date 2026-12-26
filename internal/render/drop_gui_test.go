@@ -101,7 +101,7 @@ func TestDropFiles(t *testing.T) {
 	until("a step", func() bool { return position() > at+.01 })
 	injectKey(keyTab, 1, 0)
 	until("the sound panel", func() bool { return strings.Contains(status.last(), "SOUND") })
-	injectKey(keyTab, 1, 0)
+	injectKey(keyTab, 1, 1)
 	until("back", func() bool { return strings.Contains(status.last(), dropAnother) })
 	at = position()
 

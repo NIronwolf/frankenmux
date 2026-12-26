@@ -45,11 +45,11 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestTransport|TestHeldSteps|TestSplitFollows|TestInfo|TestDropFiles|TestBrowseTitles|TestCleanUp' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestTransport|TestHeldSteps|TestSplitFollows|TestInfo|TestDropFiles|TestBrowseTitles|TestCleanUp' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestHeldSteps|TestSplitFollows|TestInfo|TestDropFiles|TestBrowseTitles|TestCleanUp' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestHeldSteps|TestSplitFollows|TestInfo|TestDropFiles|TestBrowseTitles|TestCleanUp' -v -count=1
 ```
 
-`TestReleasePanel`, `TestSoundPanel`, `TestTransportRow`, `TestSplitFollows` and `TestInfoOverFilm` move the pointer in a visible window, so a real mouse over it makes them
+`TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestSplitFollows` and `TestInfoOverFilm` move the pointer in a visible window, so a real mouse over it makes them
 fail. No test plays anything on the sound output: they run with `ao=null` or `ao=pcm`. On GNOME the tests can run on a display of their own, which also keeps windows away
 from the person at the machine:
 
@@ -98,7 +98,10 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   samples on, after selecting, jumps, nudges and a change of offset, in both panels. Every sample of
   its tracks says which one it is. The output goes to files, which mpv fills faster than real time, so
   this checks the place of each start and not how long the sound is off. `TestSoundPanel` (visible, about 15 seconds,
-  only with the `imgui` tag): the sound panel by keys and mouse. `TestTransportRow` (visible, about 20 seconds,
+  only with the `imgui` tag): the sound panel by keys and mouse.
+  And `TestSubtitlesPlacing` (hidden, about half a minute): which line is over the picture, read from what the player shows, for own tracks, other versions, separate files,
+  nudges and a change of offset. `TestSubtitlesPanel` (visible, about 20 seconds, only with the `imgui` tag): the subtitles panel and the group of
+  commentaries by keys and mouse, what is kept and saved, and that a version with a kept track cannot be marked. `TestTransportRow` (visible, about 20 seconds,
   only with the `imgui` tag): the row under the picture. Each button by mouse, the position bar by click
   and drag, the shortcuts by tap and by hold, and the row in full screen.
   And `TestHeldSteps` (visible, about 20 seconds): the step keys held down and tapped, with every picture
@@ -157,11 +160,12 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestTransportRow`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
 | `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestAutoSyncAgain`, `TestSoundPlacing` | hidden | composed picture identities; the samples written by the audio output |
+| `TestSubtitlesPlacing` | hidden | the text the player shows, and its screenshot for picture subtitles; not the composed window |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
 | `TestOwnerLifecycle` | hidden | initialization failure cleanup (already hidden before this change) |
 | `TestColorOutput`, `TestDecoderColor` | hidden | the C probe opens its own hidden window and reads the backbuffer before swap (already hidden before this change); not on-screen color |

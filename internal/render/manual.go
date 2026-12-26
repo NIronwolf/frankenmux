@@ -184,7 +184,9 @@ type barState struct {
 	pace   pace
 
 	help  bool // Every button shows its shortcut.
-	sound bool // The sound panel is the one in use.
+	sound bool // The sound panel is the one in use,
+
+	subtitles bool // or that of the subtitles.
 
 	empty  bool // There is no file yet: only a word about dropping some.
 	browse bool // The list of titles is shown.
