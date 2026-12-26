@@ -52,7 +52,7 @@ The fourth status line shows the work in progress (`CHECKING RATES 3 S`, then `F
 each: `A LABEL 23.81 IS 23.976`, `A ODD RATE 23.986 (LABEL 23.81)`, `B DROPPED PICTURES:
 20 - FIRST AT 240 S`, `A TIMING VARIABLE OR SPLICED`. The console prints the same in
 full (`timing-check ...`, `full-scan ...`). Notes that are not warnings (late first
-picture, drift of a few milliseconds over the film) are console-only.
+picture, drift of a few milliseconds over the video) are console-only.
 
 The sync line carries `(UNVERIFIED)` while the full scan runs, `(SAMPLED)` when none
 will (`--no-full-scan`, or it failed), and nothing once it agreed.

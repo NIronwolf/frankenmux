@@ -29,7 +29,7 @@ func newReleaseInfo(path string, r panelRow) releaseInfo {
 	if facts == "" {
 		facts = "Reading..."
 	}
-	return releaseInfo{number: fmt.Sprintf("Release %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
+	return releaseInfo{number: fmt.Sprintf("Version %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
 }
 
 // soundInfo names the selected sound track. silent is that the player has it off.
@@ -50,7 +50,7 @@ func soundInfo(b soundBoard, rows []panelRow, silent bool) string {
 	if t.facts != "" {
 		s += ", " + t.facts
 	}
-	return fmt.Sprintf("%s, from release %d", s, rows[t.id.release].number)
+	return fmt.Sprintf("%s, from version %d", s, rows[t.id.release].number)
 }
 
 // lines are those that are not empty.

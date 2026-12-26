@@ -22,11 +22,11 @@ The third reads like
 | PTS | Presentation timestamp: the time, in seconds from the start of that file, at which the picture on screen is meant to be shown. Think of the timecode on a reel, not a clock on the wall. |
 | N FPS | The source's own picture rate (its native frame rate), read from the file's picture list once that is ready and from the container before. `?` means unknown. `N MEAN FPS` means the file's pictures are not at one steady rate, so N is only the average. |
 | PLAYING Sx (= E) | The speed that side plays at as reported by the player, and the picture rate that works out to (native rate times speed). In the example, B is a 25 fps file played at 0.959x, so it shows 23.976 pictures a second, the same as A. `PLAYING ?` means the speed is not known yet. The window title shows the same readout as `B 25.000 fps · playing 0.959x (= 23.976)`. |
-| SYNCED B 21.563 S LATER | The two files were synced by themselves when you opened them: each moment comes 21.563 seconds later in file B, at the point of the film you are at. The number changes along the way when one release has something cut or added. `AT 0.959x SPEED` means B is played at that speed to run along with A. Backspace undoes it. |
+| SYNCED B 21.563 S LATER | The two files were synced by themselves when you opened them: each moment comes 21.563 seconds later in file B, at the point of the video you are at. The number changes along the way when one version has something cut or added. `AT 0.959x SPEED` means B is played at that speed to run along with A. Backspace undoes it. |
 | SYNC TIMESTAMP | B follows A by timestamp. `B OFFSET s` appears when the pair you last set moved B's timeline by `s` seconds. |
 | SYNC ANCHORED SAME CADENCE | A and B share one declared rate and are tied together at the two anchor pictures. |
 | SYNC ANCHORED UNEQUAL CADENCE | A and B have different declared rates (for example 23.976 and 25, a PAL speed-up) and are tied together at the two anchor pictures; B plays at the speed that makes the pictures line up. |
-| SOUND 3 OF 11 FROM RELEASE 1 - DELAY 20.510 S | (Second line, in the sound panel.) The selected sound track, and how much later than its own file's time it is played, in seconds, nudge included. Negative is earlier. `NOT HEARD` means it is silent at the moment; the panel says why. |
+| SOUND 3 OF 11 FROM VERSION 1 - DELAY 20.510 S | (Second line, in the sound panel.) The selected sound track, and how much later than its own file's time it is played, in seconds, nudge included. Negative is earlier. `NOT HEARD` means it is silent at the moment; the panel says why. |
 | ANCHORS A x B y | The local timestamps of the two pictures declared to be the same moment. Set with Enter, by resuming or seeking after stepping, or with the `--aligned-frame-*` flags. |
 | (OVERRIDE A), (OVERRIDE B) | That side's rate was set by hand (an `--aligned-fps*` flag) instead of read from its picture list. |
 | INDEX | The picture's number counted from the start of the file, like a frame counter. `?` means no number could be worked out. |
@@ -45,8 +45,8 @@ than expected replaces it for 5 seconds.
 | Message | What it means |
 | --- | --- |
 | SYNCING 40% (over the picture) | The program is comparing short stretches of both files to find out how they line up; 40% of the places are done. You can already play and jump. Once the third line says SYNCED, B is in place, but far from the start it can still be a few pictures out. |
-| SYNCED - B 21.6 S LATER (over the picture) (- CHANGES ONCE / 2 TIMES) | The whole film is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
-| NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same film after all. Shown over the picture until you press a key, as is the next one. |
+| SYNCED - B 21.6 S LATER (over the picture) (- CHANGES ONCE / 2 TIMES) | The whole video is checked. `CHANGES` means the offset is not the same throughout; B follows each change by itself. |
+| NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME VIDEO | The pictures did not agree at enough places. Nothing was changed; line the two up by hand if they are the same video after all. Shown over the picture until you press a key, as is the next one. |
 | NOT SYNCED - COULD NOT READ BOTH FILES | Reading or decoding one of the files in the background failed. Nothing was changed; the console says why. |
 | CHECKING RATES 3 S | The program is reading short stretches of each file's picture timestamps to measure its rate. This takes seconds, not a full read of the file. |
 | RATES MEASURED | The quick check finished. The full scan is still running to verify them. |
@@ -58,23 +58,23 @@ than expected replaces it for 5 seconds.
 | A ODD RATE 23.986 (LABEL 23.81) | File A runs at a steady rate that is not a standard one, so it drifts against a standard copy over the running time. The measured rate is used. |
 | B DROPPED PICTURES: 20 - FIRST AT 240 S | Whole pictures are missing from file B (about 20, the first at 240 seconds). Counting pictures from an anchor slips by one at each. |
 | A TIMING VARIABLE OR SPLICED | File A's pictures are not on one steady rate (a variable-rate or spliced file). Anchored sync is off for it unless you give its rate with `--aligned-fps`. |
-| DRIFT 11.5 MS OVER FILM VS 23.976 | (Console only.) A steady rate a hair off the standard one; the drift is under a quarter picture, so the file is usable. |
+| DRIFT 11.5 MS OVER VIDEO VS 23.976 | (Console only.) A steady rate a hair off the standard one; the drift is under a quarter picture, so the file is usable. |
 | (UNVERIFIED), (SAMPLED) on the sync line | The anchored mode runs on measured rates the full scan has not confirmed yet (UNVERIFIED), or will not confirm (SAMPLED). |
 | INDEXING PACKETS (A) 12 S | The picture list of file A (or B) has been read for 12 seconds so far. There is no percentage: the reader does not report one. |
 | INDEX UNAVAILABLE | Reading the picture list failed. Anchored modes stay unavailable. |
 | PACKET INDEX READY | The picture list finished loading. |
 | SYNC UNCHANGED - (mode): (reason) | No sync mode could be used, for example `A RATE UNKNOWN` or `RATE DOES NOT FIT PACKETS`. |
-| RIGHT: LOADING 3, LEFT: LOADING 3 | (Over the picture.) Release 3 of the list is being opened for that side. The old picture stays until it is there. |
-| RIGHT: 3 OF 8, LEFT: 3 OF 8, SWAPPED - RIGHT: 3 OF 8 | (Over the picture, only while the panel with the releases is hidden.) What is on that side now, or that the two changed places. |
-| PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that release with G, or took the mark away. |
-| SOUND 3 OF 11: RELEASE 1 FRENCH - 10 MS LATER - KEPT | (Same, in the sound panel.) The sound track you selected, its nudge if it has one, and whether you keep it. |
+| RIGHT: LOADING 3, LEFT: LOADING 3 | (Over the picture.) Version 3 of the list is being opened for that side. The old picture stays until it is there. |
+| RIGHT: 3 OF 8, LEFT: 3 OF 8, SWAPPED - RIGHT: 3 OF 8 | (Over the picture, only while the panel with the versions is hidden.) What is on that side now, or that the two changed places. |
+| PICKED: 3 OF 8, PICK REMOVED | (Same.) You marked that version with G, or took the mark away. |
+| SOUND 3 OF 11: VERSION 1 FRENCH - 10 MS LATER - KEPT | (Same, in the sound panel.) The sound track you selected, its nudge if it has one, and whether you keep it. |
 | SOUND OFF, SOUND ON, VOLUME 80% | (Over the picture.) M, - or = was pressed. |
-| COULD NOT OPEN RELEASE 3 | (Over the picture.) The file did not open, so the side shows what it showed before. |
+| COULD NOT OPEN VERSION 3 | (Over the picture.) The file did not open, so the side shows what it showed before. |
 | SYNC UNDONE - IT IS AS IT WAS BEFORE | (Over the picture.) Backspace took back the automatic sync, or the one you locked. |
-| SYNC LOCKED - B 3.042 S LATER | (Over the picture.) You locked the pair on screen in manual sync mode. It holds for the whole film and is used again next time. |
+| SYNC LOCKED - B 3.042 S LATER | (Over the picture.) You locked the pair on screen in manual sync mode. It holds for the whole video and is used again next time. |
 | SYNC LOCKED - BUT NOT STORED FOR NEXT TIME | (Over the picture.) The lock holds now, but could not be saved. |
 | B 3 pictures later (0.125 s) | (Between the manual sync buttons.) File B's picture is 3 pictures further on than the sync before would show. "Not moved" is that sync. |
-| Both at 23.976 fps - picture for picture | (Same place, when the two picture rates differ.) The films are matched picture by picture and both play at that rate, chosen with S or K. "Each film at its own speed" means they are matched by time instead. |
+| Both at 23.976 fps - picture for picture | (Same place, when the two picture rates differ.) The videos are matched picture by picture and both play at that rate, chosen with S or K. "Each video at its own speed" means they are matched by time instead. |
 | ANCHOR NEEDS PAUSE ... / NO CHAPTERS IN REFERENCE / REFERENCE DURATION UNAVAILABLE | Enter, the chapter keys or the number keys had nothing to act on. |
 
 ## Window title

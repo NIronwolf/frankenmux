@@ -22,7 +22,7 @@ For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
 
 `make wipe` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
-let the mouse move its window, and to know which half of the film a file is dropped on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
+let the mouse move its window, and to know which half of the picture a file is dropped on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
 adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
 curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
 `curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev`.
@@ -52,7 +52,7 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
 picture at 50%, 100% and 200%; Alt+4 for the largest picture that fits the display. The
-row of controls, the status strip and the panel with the releases come on top of that size. A picture that does not fit the usable part of the
+row of controls, the status strip and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
 display gets the largest size that does. After resizing by hand the picture fits the
 window and is never stretched. The strip's last line always starts with the real
 percentage, and a new one shows over the picture for a moment. When A and B have
@@ -63,35 +63,35 @@ F11, or its button, turns full screen on and off. It shows the picture without t
 the display the window is on, and the window gets its size back afterwards. Messages that
 would be in the strip appear over the picture for their few seconds. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
-which is manual sync mode or the drag of a release; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
+which is manual sync mode or the drag of a version; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
 
-**No border.** The window has no border and no title bar. Drag the film to move it, from the sound panel too;
-the black around the film, the status strip and the open areas of the panel and the row work as well (beside and between the cards and buttons).
+**No border.** The window has no border and no title bar. Drag the picture to move it, from the sound panel too;
+the black around the picture, the status strip and the open areas of the panel and the row work as well (beside and between the cards and buttons).
 A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
 On Wayland both need the GLFW that `make wipe` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
 the desktop's own way remains: Meta + drag to move, and Meta + drag with the middle or the right button to resize, whichever the desktop is set to.
 
-**The row of controls.** Under the film: one picture back (held down it goes on back), play or pause, one picture forward
+**The row of controls.** Under the video: one picture back (held down it goes on back), play or pause, one picture forward
 (held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
-A button does what its key does, with Shift too. The bar and the time are those of the left film.
-A click on the bar jumps; a drag takes the film along as fast as both players can follow, always
-to the newest place. The padlock on the sync button is closed while a sync of the whole film is in force,
+A button does what its key does, with Shift too. The bar and the time are those of the left video.
+A click on the bar jumps; a drag takes the video along as fast as both players can follow, always
+to the newest place. The padlock on the sync button is closed while a sync of the whole video is in force,
 found automatically or locked by hand, and open otherwise. The button starts manual sync mode (Y), and in
 the mode it locks the pair (Enter); the three buttons at the left do nothing there, like their keys.
-In full screen the row shows over the lower edge of the film when the mouse moves and goes
+In full screen the row shows over the lower edge of the picture when the mouse moves and goes
 two seconds after it stops, unless the pointer is on it.
 
-**What is playing.** I shows over the film which files these are, the left one at the upper left and the right one at the
-upper right, and hides it again: the film's title if the file has one, the file's name and folder, picture size, codec,
-picture rate, SDR or HDR, bit rate and file size. The left side also names the sound track that is selected and the release it
+**What is playing.** I shows over the picture which files these are, the left one at the upper left and the right one at the
+upper right, and hides it again: the title inside the file if it has one, the file's name and folder, picture size, codec,
+picture rate, SDR or HDR, bit rate and file size. The left side also names the sound track that is selected and the version it
 comes from, with `(off)` or `(not heard)` while it is silent. The sound panel shows one picture, so it is that one alone. It works in full
-screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small film gets smaller text.
+screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
 A build without the `imgui` tag prints it to stdout instead.
 
 `?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
-key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the film
+key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the picture
 names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Default` are shown only where the
-key acts: on the releases left and right, and on the track that is heard.
+key acts: on the versions left and right, and on the track that is heard.
 
 On Wayland a program is not told where its window is or how much of the display is free.
 The app asks once at the start, with a maximized window that is never shown, so the size
@@ -103,8 +103,8 @@ the display (black bars at the sides; the size keys undo that).
 **Opening files.** Files and folders can be given on the command line or dropped on the window. A folder stands for
 the videos in it (`.mkv`, `.mp4`, `.m2ts` and the like, not in folders inside it). Without any file the window opens
 with the list of titles (below), and files dropped there are opened right away. One file is shown alone until there is a second; the keys and buttons that need two say so. What is
-dropped is added to the list of releases and disturbs nothing that plays. A single file dropped on the left or right half of
-the film goes to that side too. A file that is in the list already is not added again, and one that is no video is
+dropped is added to the list of versions and disturbs nothing that plays. A single file dropped on the left or right half of
+the picture goes to that side too. A file that is in the list already is not added again, and one that is no video is
 refused with a line over the picture.
 
 `make install-desktop` offers `bin/frankenmux-wipe` under "Open with" for videos on Linux, for this user, and
@@ -142,49 +142,49 @@ The program chooses nothing by itself. Keys in the list:
 | A | add a folder |
 | Escape | leave the text, show all again |
 
-B, or the button `Titles` in the row under the film, goes back from a title to the same place in the list. A title that was
+B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
 opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at or done in `titles.json` in
 the data directory, and what was read from the files in the cache directory; that one can be deleted. The
 list needs the `imgui` tag.
 
-**Several releases.** Give two or more files of one film:
+**Several versions.** Give two or more files of one title:
 
 ```sh
-bin/frankenmux-wipe 'release 1.mkv' 'release 2.mkv' 'release 3.mkv'
+bin/frankenmux-wipe 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 ```
 
-The first two are shown left and right (A and B in the status strip). A panel beside the film
+The first two are shown left and right (A and B in the status strip). A panel beside the picture
 lists all of them with the part of the name that differs, the size, codec, picture rate, SDR or
 HDR, bit rate and file size, and which one is on the left and right. The bit rate is that of the video;
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
 as soon as all files are read, and again after files are added. That changes the numbers, but not what is shown, picked or heard.
 The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside
-the panel. To put another release on a side:
+the panel. To put another version on a side:
 
 - click it for the right side, Shift+click for the left;
-- or drag it onto the left or right half of the film; Escape or letting go elsewhere cancels;
+- or drag it onto the left or right half of the picture; Escape or letting go elsewhere cancels;
 - or press Down or Up for the next or previous one on the right, with Shift on the left.
 
-A release that is on the other side already changes places with the one there; X does that too.
-The other side keeps its picture, and the place in the film, the split and playing or pausing
+A version that is on the other side already changes places with the one there; X does that too.
+The other side keeps its picture, and the place in the video, the split and playing or pausing
 stay as they are. The new pair is synced like a pair that is opened: from the stored result at
 once, or in the background with the progress over the picture. What was given for the first pair
 on the command line (`--offset-*`, `--aligned-*`) does not apply to later pairs, which are
 synced automatically unless `--no-auto-sync` is given. Manual sync mode ends without locking
 when a side changes. While a file opens the old picture stays and says `RIGHT: LOADING 3`.
 
-G marks the release on the right as your pick, Shift+G the left one, and the button in the list
+G marks the version on the right as your pick, Shift+G the left one, and the button in the list
 any of them; the same again takes the mark away. It is only a mark, for as long as the window is open.
 C hides the panel or shows it again. The window keeps its size through all of this; the size
-keys go by the release that is on the left when they are pressed. The panel is 300 units wide, but never
+keys go by the version that is on the left when they are pressed. The panel is 300 units wide, but never
 more than a third of the window. A build without the `imgui` tag has the keys but no panel.
 
 **Sound.** Tab changes from the picture panel to the sound panel in the same place, and back. The
-window and the film keep their size. The film shown there is the picture you picked, alone, or
+window and the picture keep their size. What is shown there is the picture you picked, alone, or
 the left one if none is picked; going back, both sides are as they were. The panel lists every sound track of
-every release with its language, title, format, channels and bit rate, as far as the file says.
+every version with its language, title, format, channels and bit rate, as far as the file says.
 
-- Down, Up or a click selects a track, which is heard at once at the same moment of the film.
+- Down, Up or a click selects a track, which is heard at once at the same moment of the video.
   T flips between the last two.
 - G keeps the track or lets it go, Shift+G makes it the default. The first one kept is the
   default until then. The marks last as long as the window is open; no file is written.
@@ -192,12 +192,12 @@ every release with its language, title, format, channels and bit rate, as far as
   its own nudge, and Backspace removes it. It is hardly ever needed.
 - M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in both panels.
 
-A track of another release is placed by the sync of the two pictures and nothing else, changes
+A track of another version is placed by the sync of the two pictures and nothing else, changes
 of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
 as for any pair, and until then the track is silent and says `Not lined up yet: 40%`. A track
-that cannot be played, or whose release cannot be lined up, says why. One whose release runs at
+that cannot be played, or whose version cannot be lined up, says why. One whose version runs at
 another speed than the picture says that using it means re-encoding; it cannot be heard yet.
-The picture panel plays the same track, which is the left release's default one until you
+The picture panel plays the same track, which is the left version's default one until you
 choose. In a build without the `imgui` tag the keys work, with a line over the picture.
 
 mpv plays the picture and its track in one player on one clock. The track is opened as
@@ -205,35 +205,35 @@ an external file there and moved by `audio-delay`. Because mpv takes a new delay
 only gradually in playback, every selection, nudge and change of offset is followed by an exact seek
 to the same place. The sound is off and the picture stands still while mpv decodes from
 the keyframe before that place: 10 to 60 ms with small test clips, and on a fast desktop, with keyframes 10 s apart,
-up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track of the left release is opened as a second file too, so its data is read twice.
+up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track of the left version is opened as a second file too, so its data is read twice.
 
 **Automatic sync.** Two files that are opened are synced by themselves. Playback and
 controls work from the start; meanwhile the app decodes a few short stretches of both
 files in the background and compares the pictures. `SYNCING 40%` over the picture counts the
 places compared. After the first two B moves into place, and the strip's third line says
-so, for example `SYNCED B 21.563 S LATER`. The rest of the film is then checked at eleven
+so, for example `SYNCED B 21.563 S LATER`. The rest of the video is then checked at eleven
 places, and the result shows over the picture for five seconds, for example
 `SYNCED - B 21.6 S LATER`. If the offset changes along the way, the change
 is searched for and followed too, in playback and in every seek. Until that check is
 finished, pictures far from the start can be a few pictures out. The result is
 remembered, so the same pair is in sync at once the next time, until one of the files
-changes. Two frame rates (23.976, 24 and 25) work, whether the film runs faster or has the
-same length. If the two do not look like the same film, nothing changes, and
-`NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM` stays over the picture until a key
+changes. Two frame rates (23.976, 24 and 25) work, whether the video runs faster or has the
+same length. If the two do not look like the same video, nothing changes, and
+`NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME VIDEO` stays over the picture until a key
 is pressed. Backspace undoes the sync. Shift+Y finds it anew, also when one is stored or was set by hand, and
 stores the new one; Backspace then goes back to the one before. Sync set
 by hand (manual sync, Enter, or stepping B) wins over an automatic result that comes later. Stepping
-B with Shift-comma/period after the sync corrects it for the whole film. `--no-auto-sync`
+B with Shift-comma/period after the sync corrects it for the whole video. `--no-auto-sync`
 turns all of this off; `--aligned-*` and `--offset-*` flags do too.
 
-**Manual sync.** For when the automatic sync is wrong. Y, or the "Sync" button in the row under the film, pauses and turns the mode on. The two pictures are then
+**Manual sync.** For when the automatic sync is wrong. Y, or the "Sync" button in the row under the picture, pauses and turns the mode on. The two pictures are then
 stepped separately until they match: A and D take the left picture one back and forward, J
 and L the right one; with Shift they go one second. Held down they go on, each step once the last picture is on screen, and stop when let go. The buttons
 over the picture do the same, Shift included, each pair on its own side. Between them stands how
 far B has moved from the sync there was, for example `B 3 pictures later (0.125 s)`.
 
-- **Lock** (Enter) makes the pair on screen the match for the whole film and stays
-  paused. If the offset changes along the film, the changes stay and all of it moves by the
+- **Lock** (Enter) makes the pair on screen the match for the whole video and stays
+  paused. If the offset changes along the video, the changes stay and all of it moves by the
   same correction. The result is stored, so the pair opens with it next time, and an automatic
   sync never replaces it, not even one still being computed. Backspace afterwards returns to
   the sync there was before, in the store too.
@@ -245,20 +245,20 @@ far B has moved from the sync there was, for example `B 3 pictures later (0.125 
 In full screen the mode works too, and its buttons stay while it is on.
 
 **Two picture rates in manual sync.** When the rates differ, for example 23.976 and 25, each
-side has one more button with the rate of its film, the one in use in yellow:
+side has one more button with the rate of its video, the one in use in yellow:
 
-- **S** plays both films picture for picture at the left film's rate: the right one runs slower
-  or faster to fit. **K** does the same at the right film's rate, and the left one adapts.
+- **S** plays both videos picture for picture at the left video's rate: the right one runs slower
+  or faster to fit. **K** does the same at the right video's rate, and the left one adapts.
   Which picture belongs to which is the same for both.
-- Pressing the one in use again plays each film at its own speed. That is right when both
+- Pressing the one in use again plays each video at its own speed. That is right when both
   have the same running time.
 
 A change keeps the pair on screen as the match. Lock stores the choice too, and Escape takes it
-back. If there was no sync yet, the mode starts with S when the running times say that one film is
+back. If there was no sync yet, the mode starts with S when the running times say that one video is
 the other run at another speed, and moves B to the matching place, counting from the start
 of both files. A pair you stepped by hand before stays, and so does the speed; press S or K then.
 
-It can miss a sync, or part of one: when one release has far more material before the film
+It can miss a sync, or part of one: when one version has far more material before the title itself starts
 (over about 45 seconds; up to two and a half minutes is tried in a second round), when an
 inserted scene is undone again between two of the places checked, or when a file runs at a
 speed that its frame rate does not explain.

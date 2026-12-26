@@ -64,7 +64,7 @@ func TestWindowSizes(t *testing.T) {
 	until("the first picture", 20*time.Second, func() bool { return status.last() != "" })
 	until("100% when opened", 2*time.Second, shows(1))
 	until("sync progress", 30*time.Second, func() bool { return strings.HasPrefix(picture.last(), "SYNCING ") })
-	const refusal = "NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM"
+	const refusal = "NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME VIDEO"
 	until("the refusal", 60*time.Second, func() bool { return picture.last() == refusal })
 	time.Sleep(noticeDuration + time.Second)
 	if picture.last() != refusal {

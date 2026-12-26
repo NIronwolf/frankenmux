@@ -269,7 +269,7 @@ func run() error {
 		if n := copy(o.Paths[:], files); n == 2 {
 			o.More = files[2:]
 		} else if alignmentRequested || offsetRequested {
-			return fmt.Errorf("a sync on the command line needs two releases")
+			return fmt.Errorf("a sync on the command line needs two versions")
 		}
 		// A sync given on the command line is the one to use, for the pair it was given for.
 		o.AutoSyncOthers = !noAutoSync && !o.Measure

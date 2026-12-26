@@ -274,7 +274,7 @@ func mapNotice(word string, m timeline.TimeMap) string {
 // notSyncedNotice says why nothing was applied.
 func notSyncedNotice(err error) string {
 	if errors.Is(err, quicksync.ErrNoMatch) {
-		return "NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM"
+		return "NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME VIDEO"
 	}
 	return "NOT SYNCED - COULD NOT READ BOTH FILES"
 }

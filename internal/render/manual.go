@@ -138,7 +138,7 @@ func rateName(fps float64) string {
 // paceText says what p does.
 func paceText(p pace, rates [2]float64) string {
 	if p == paceOwn {
-		return "Each film at its own speed"
+		return "Each video at its own speed"
 	}
 	return "Both at " + rateName(rates[p-paceLeft]) + " fps - picture for picture"
 }

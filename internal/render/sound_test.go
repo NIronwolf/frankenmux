@@ -172,7 +172,7 @@ func TestTrackNote(t *testing.T) {
 		{"gap", soundTrack{}, known, -1, true, "nothing at this moment"},
 		{"waiting", soundTrack{}, lineup{}, -1, true, "Not lined up yet"},
 		{"searching", soundTrack{}, lineup{failed: "before"}, 40, true, "Not lined up yet: 40%"},
-		{"failed", soundTrack{}, lineup{failed: searchFailedText(quicksync.ErrNoMatch)}, -1, true, "do not look like the same film"},
+		{"failed", soundTrack{}, lineup{failed: searchFailedText(quicksync.ErrNoMatch)}, -1, true, "do not look like the same video"},
 		{"unreadable", soundTrack{}, lineup{failed: searchFailedText(errors.New("x"))}, -1, true, "could not be read"},
 	} {
 		got := trackNote(c.t, c.l, c.percent, c.gap)

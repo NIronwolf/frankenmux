@@ -91,7 +91,7 @@ func TestInfoOverFilm(t *testing.T) {
 		i := shown()
 		return i[0].title == "A Film (100% %s)" && strings.HasPrefix(i[0].facts, "640x360, H.264, 24 fps\nSDR") &&
 			i[0].file == filepath.Base(long) && i[0].folder == filepath.Dir(long) &&
-			strings.HasPrefix(i[0].sound, "Sound: French, AC-3") && strings.HasSuffix(i[0].sound, "from release 1") &&
+			strings.HasPrefix(i[0].sound, "Sound: French, AC-3") && strings.HasSuffix(i[0].sound, "from version 1") &&
 			i[1].file == filepath.Base(plain) && i[1].title == "" && i[1].sound == "" && strings.HasPrefix(i[1].facts, "640x360")
 	})
 	l, r := apart("the window")

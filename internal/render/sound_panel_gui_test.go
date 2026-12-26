@@ -193,7 +193,7 @@ func TestSoundPanel(t *testing.T) {
 	until("Shift and the button", nudged("181 ms later"))
 	click("F", 4)
 	until("Alt and the button", nudged("180 ms later"))
-	until("the strip says where the sound is", func() bool { return strings.Contains(status.last(), "SOUND 11 OF 11 FROM RELEASE 3 - DELAY") })
+	until("the strip says where the sound is", func() bool { return strings.Contains(status.last(), "SOUND 11 OF 11 FROM VERSION 3 - DELAY") })
 	press(keyUndo, 0)
 	until("Backspace", nudged(""))
 
@@ -265,7 +265,7 @@ func TestSoundPanel(t *testing.T) {
 	click("Sound", 0)
 	until("the picked picture in the sound panel", func() bool { p := panel(); return p.sound && p.sides[0] == 2 && now() == 0 })
 	until("with the chosen track of the other one", func() bool {
-		return row(0).note == "" && strings.Contains(status.last(), "SOUND 1 OF 11 FROM RELEASE 1 - DELAY")
+		return row(0).note == "" && strings.Contains(status.last(), "SOUND 1 OF 11 FROM VERSION 1 - DELAY")
 	})
 	press(keyTab, 0)
 	until("the sides as before", func() bool { p := panel(); return !p.sound && p.sides == [2]int{0, 2} })

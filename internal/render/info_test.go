@@ -20,19 +20,19 @@ func TestInfoText(t *testing.T) {
 	left := newReleaseInfo(filepath.Join("films", "one.mkv"), panelRow{number: 1, title: "A Film", facts: "640x360\nSDR"})
 	left.sound = soundInfo(b, rows, false)
 	right := newReleaseInfo(filepath.Join("films", "two.mkv"), panelRow{number: 2})
-	want := "Left: Release 1\n  A Film\n  one.mkv\n  " + folder + "\n  640x360\n  SDR\n  Sound: French, AC-3, 5.1, from release 3\n"
+	want := "Left: Version 1\n  A Film\n  one.mkv\n  " + folder + "\n  640x360\n  SDR\n  Sound: French, AC-3, 5.1, from version 3\n"
 	if got := infoText([2]releaseInfo{left}); got != want {
 		t.Errorf("one side: %q, want %q", got, want)
 	}
-	want += "Right: Release 2\n  two.mkv\n  " + folder + "\n  Reading...\n"
+	want += "Right: Version 2\n  two.mkv\n  " + folder + "\n  Reading...\n"
 	if got := infoText([2]releaseInfo{left, right}); got != want {
 		t.Errorf("both: %q, want %q", got, want)
 	}
-	if got := soundInfo(b, rows, true); got != "Sound (not heard): French, AC-3, 5.1, from release 3" {
+	if got := soundInfo(b, rows, true); got != "Sound (not heard): French, AC-3, 5.1, from version 3" {
 		t.Errorf("silent: %q", got)
 	}
 	b.muted = true
-	if got := soundInfo(b, rows, true); got != "Sound (off): French, AC-3, 5.1, from release 3" {
+	if got := soundInfo(b, rows, true); got != "Sound (off): French, AC-3, 5.1, from version 3" {
 		t.Errorf("muted: %q", got)
 	}
 }

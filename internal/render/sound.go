@@ -208,10 +208,10 @@ const otherSpeedText = "Runs at another speed than this picture: using it means 
 
 const undoneText = "Not lined up: the sync of these two was undone. Shift+Y in the picture panel finds it again."
 
-// searchFailedText says why a release could not be lined up.
+// searchFailedText says why a version could not be lined up.
 func searchFailedText(err error) string {
 	if errors.Is(err, quicksync.ErrNoMatch) {
-		return "Cannot be lined up: the pictures do not look like the same film."
+		return "Cannot be lined up: the pictures do not look like the same video."
 	}
 	return "Cannot be lined up: a file could not be read."
 }
@@ -226,7 +226,7 @@ func trackNote(t soundTrack, l lineup, percent int, inGap bool) string {
 	case l.otherSpeed():
 		return otherSpeedText
 	case l.known && inGap:
-		return "This release has nothing at this moment of the film."
+		return "This version has nothing at this moment of the video."
 	case l.known:
 		return ""
 	case percent >= 0:

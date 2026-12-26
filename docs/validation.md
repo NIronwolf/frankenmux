@@ -84,11 +84,11 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   picture, through the ordinary main loop.
   And `TestManualSyncInApp` (hidden, about 20 seconds): manual sync mode by keys and by clicks
   on its buttons, with every step, jump, cancel, lock, Backspace and the stored result checked
-  by the picture numbers. `TestManualSyncTwoRates` (hidden, about 20 seconds): the same film at 23.976 and
+  by the picture numbers. `TestManualSyncTwoRates` (hidden, about 20 seconds): the same video at 23.976 and
   25 pictures a second without an automatic sync, S and K, a lock at either rate checked over the
-  whole film and in playback, and opening it again. `TestManualSyncFullScreen` (visible, a second) has the same mode's
+  whole video and in playback, and opening it again. `TestManualSyncFullScreen` (visible, a second) has the same mode's
   buttons come and go. With `-tags mpvgl` all three run without buttons, by keys alone.
-  And `TestReleasesInApp` (hidden, about ten seconds): another release on the right, the left and
+  And `TestReleasesInApp` (hidden, about ten seconds): another version on the right, the left and
   swapped, during the first sync, in manual sync mode and in playback, checked by the picture
   numbers. `TestReleasesDeclaredSync` (hidden, two seconds): a sync given on the command line stays with
   the first pair. `TestReleasePanel` (visible, about 15 seconds, only with the `imgui` tag): the panel by mouse, and
@@ -98,15 +98,15 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   its tracks says which one it is. The output goes to files, which mpv fills faster than real time, so
   this checks the place of each start and not how long the sound is off. `TestSoundPanel` (visible, about 15 seconds,
   only with the `imgui` tag): the sound panel by keys and mouse. `TestTransportRow` (visible, about 20 seconds,
-  only with the `imgui` tag): the row under the film. Each button by mouse, the position bar by click
+  only with the `imgui` tag): the row under the picture. Each button by mouse, the position bar by click
   and drag, the shortcuts by tap and by hold, and the row in full screen.
   And `TestHeldSteps` (visible, about 20 seconds): the step keys held down and tapped, with every picture
   shown on the way counted, and the jumps of a minute.
   And `TestSplitFollows` (visible, about 10 seconds, only with the `imgui` tag): the split under the mouse,
   held by a click, and left alone by the row, the panels and a double click, which maximizes the window.
-  And `TestInfoOverFilm` (visible, about 10 seconds, only with the `imgui` tag): what I shows over the film, its place
+  And `TestInfoOverFilm` (visible, about 10 seconds, only with the `imgui` tag): what I shows over the picture, its place
   in every window size and in full screen, and the mouse going through it.
-  And `TestDropFiles` (visible, about 10 seconds, only with the `imgui` tag): from an empty window to five releases by
+  And `TestDropFiles` (visible, about 10 seconds, only with the `imgui` tag): from an empty window to five versions by
   files and a folder dropped, one side, full screen, and playback going on meanwhile. The drops are made up, without a second program.
   And `TestBrowseTitles` (visible, about 30 seconds, only with the `imgui` tag): the list of titles from the empty state on, a
   title opened by key and by mouse and back to the same place, a title that cannot be opened, and 20 rounds there and

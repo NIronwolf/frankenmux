@@ -1717,7 +1717,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if len(src[i].Frames) == 0 && !gridFits(i, a.LocalFPS(i)) {
 				g, _ := timing.grid(i)
-				return fmt.Errorf("source %d rate %.5f does not fit its measured %.5f over the whole film", i, a.LocalFPS(i), g.Rate)
+				return fmt.Errorf("source %d rate %.5f does not fit its measured %.5f over the whole video", i, a.LocalFPS(i), g.Rate)
 			}
 		}
 		return a.Validate(src)
@@ -2847,7 +2847,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if i < 0 {
 			return "NO SOUND TRACK"
 		}
-		s := fmt.Sprintf("SOUND %d OF %d FROM RELEASE %d", i+1, len(board.tracks), rows[board.now.release].number)
+		s := fmt.Sprintf("SOUND %d OF %d FROM VERSION %d", i+1, len(board.tracks), rows[board.now.release].number)
 		if !cs[0].sound.silent || board.muted {
 			return s + fmt.Sprintf(" - DELAY %.3f S", cs[0].sound.delay)
 		}
@@ -3130,12 +3130,12 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				if mainInt(func() C.int { return C.poll_events() }) != 0 {
 					return e // Quitting.
 				}
-				fmt.Printf("control warning: release %d: %v\n", rows[want[side]].number, e)
+				fmt.Printf("control warning: version %d: %v\n", rows[want[side]].number, e)
 				set(before)
 				if e := openSide(side); e != nil {
 					return e
 				}
-				onPicture.post(time.Now(), fmt.Sprintf("COULD NOT OPEN RELEASE %d", rows[want[side]].number))
+				onPicture.post(time.Now(), fmt.Sprintf("COULD NOT OPEN VERSION %d", rows[want[side]].number))
 			}
 		}
 		onSide.post(time.Now(), fmt.Sprintf("%s: %d OF %d", name, rows[sides[side]].number, len(releases)))
@@ -3439,7 +3439,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		if i := board.at(board.now); i >= 0 {
 			t := board.tracks[i]
-			text := fmt.Sprintf("SOUND %d OF %d: RELEASE %d %s", i+1, len(board.tracks), rows[t.id.release].number, t.name)
+			text := fmt.Sprintf("SOUND %d OF %d: VERSION %d %s", i+1, len(board.tracks), rows[t.id.release].number, t.name)
 			if n := nudgeText(board.nudge[t.id]); n != "" {
 				text += " - " + n
 			}

@@ -92,7 +92,7 @@ func TestSampledDriftingRemux(t *testing.T) {
 		t.Fatalf("measured %.8f, want %.8f", g.Rate, rate)
 	}
 	f := g.Findings(23.976)
-	if len(f) != 1 || f[0].Kind != FindDrift || f[0].Warn || !strings.Contains(f[0].Text, "ms over the film") {
+	if len(f) != 1 || f[0].Kind != FindDrift || f[0].Warn || !strings.Contains(f[0].Text, "ms over the video") {
 		t.Fatalf("want one drift note, got %+v", f)
 	}
 	// The rounded rate the label says, as a grid, is also within a quarter picture.

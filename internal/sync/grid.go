@@ -546,7 +546,7 @@ func (g Grid) Findings(advertised float64) []Finding {
 		// against a true copy: say by how much over the film.
 		if s, ok := nearestStandard(g.Rate); ok && g.End > g.Origin && Standard(g.Rate) {
 			if d := (g.End - g.Origin) * math.Abs(g.Rate/s-1); d >= DriftNote {
-				out = append(out, Finding{FindDrift, fmt.Sprintf("measured %s against %s: drift %.1f ms over the film", rateText(g.Rate), rateText(s), d*1000), fmt.Sprintf("DRIFT %.1f MS OVER FILM VS %s", d*1000, rateText(s)), false})
+				out = append(out, Finding{FindDrift, fmt.Sprintf("measured %s against %s: drift %.1f ms over the video", rateText(g.Rate), rateText(s), d*1000), fmt.Sprintf("DRIFT %.1f MS OVER VIDEO VS %s", d*1000, rateText(s)), false})
 			}
 		}
 	}

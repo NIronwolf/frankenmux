@@ -1,7 +1,7 @@
 # frankenmux — agent guide
 
-Standalone desktop app (Go core) for comparing alternate media releases, choosing
-video/audio/subtitle components, and staging a verified combined file.
+Standalone desktop app (Go core) for comparing the versions of a
+title, choosing video/audio/subtitle components, and staging a verified combined file.
 
 This file stays short on purpose: it holds the rules every agent needs, plus an index.
 Read a linked doc only when your task touches it.

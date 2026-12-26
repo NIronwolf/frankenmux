@@ -475,7 +475,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	case o.panel.alone:
 		text(textBright, "Drop another file or a folder on the window to compare with this one.")
 	case h > 300*k: // A low window needs the room for the list.
-		text(textDim, "Click: on the right. Shift+click: on the left. Or drag one onto the film.")
+		text(textDim, "Click: on the right. Shift+click: on the left. Or drag one onto the picture.")
 	}
 	imgui.PopTextWrapPos()
 	buttons := imgui.FrameHeight() + 2*imgui.CurrentStyle().ItemSpacing().Y
@@ -490,14 +490,14 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	o.film(fx, fy, fw, fh, k)
 }
 
-// buildEmpty is the window without a film, x, y, w, h.
+// buildEmpty is the window without a video, x, y, w, h.
 func buildEmpty(x, y, w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
 	draw, font := imgui.BackgroundDrawList(), imgui.CurrentFont()
 	y += h/2 - 1.6*barFont*k
-	for i, s := range []string{"Drop files or a folder here", "The releases of one film that you want to compare"} {
+	for i, s := range []string{"Drop files or a folder here", "The versions of one title that you want to compare"} {
 		size, color := []float32{1.6, 1}[i]*barFont*k, []imgui.Vec4{textBright, textDim}[i]
 		at := imgui.NewVec2(x+(w-font.CalcTextSizeA(size, math.MaxFloat32, 0, s).X)/2, y)
 		draw.AddTextFontPtr(font, size, at, imgui.ColorU32Vec4(color), s)

@@ -247,19 +247,19 @@ type keySection struct {
 // dispatchControl in render.go and with docs/build.md.
 var (
 	pictureKeys = keySection{"Picture panel", []hotkey{
-		{keys: "Down / Up", action: "next / previous release on the right (Shift: on the left)", edge: "other release (Shift: left)"},
+		{keys: "Down / Up", action: "next / previous version on the right (Shift: on the left)", edge: "other version (Shift: left)"},
 		{keys: "X", action: "swap left and right", edge: "swap left and right", panel: true},
-		{keys: "G / Shift+G", action: "pick the right / left release, or take the mark away", edge: "pick the right / left", panel: true},
-		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the film"},
-		{keys: "Files dropped", action: "added to the list, a folder's videos too; one file dropped on a half of the film also goes to that side", edge: "added to the list"},
-		{keys: "Mouse on the film", action: "the split follows it; a click holds the split, another lets it follow again; a drag moves the window; a double click maximizes or restores it"},
-		{keys: "Click film", edge: "hold the split, or let it go"},
+		{keys: "G / Shift+G", action: "pick the right / left version, or take the mark away", edge: "pick the right / left", panel: true},
+		{keys: "Mouse on the list", action: "click: to the right (Shift: to the left); or drag onto either half of the picture"},
+		{keys: "Files dropped", action: "added to the list, a folder's videos too; one file dropped on a half of the picture also goes to that side", edge: "added to the list"},
+		{keys: "Mouse on the picture", action: "the split follows it; a click holds the split, another lets it follow again; a drag moves the window; a double click maximizes or restores it"},
+		{keys: "Click picture", edge: "hold the split, or let it go"},
 		{keys: "Y", action: "manual sync: step the two pictures until they match"},
 		{keys: "Shift+Y", action: "find the automatic sync again", edge: "find the sync again"},
 		{keys: "Backspace", action: "undo the automatic or locked sync", edge: "undo the sync"},
 		{keys: "Enter", action: "take the two pictures shown as matching (while paused)", edge: "these two match (paused)"},
-		{keys: "Shift+, / Shift+.", action: "right film alone back / forward one picture"},
-		{keys: "Shift", edge: "with , . the right film alone"},
+		{keys: "Shift+, / Shift+.", action: "right video alone back / forward one picture"},
+		{keys: "Shift", edge: "with , . the right video alone"},
 	}}
 	soundKeys = keySection{"Sound panel", []hotkey{
 		{keys: "Down / Up", action: "hear the next / previous sound track (or click it)", edge: "other sound track"},
@@ -273,9 +273,9 @@ var (
 	manualKeys = keySection{"Manual sync", []hotkey{
 		{keys: "A / D", action: "left picture back / forward one (Shift: one second)"},
 		{keys: "J / L", action: "right picture back / forward one (Shift: one second)"},
-		{keys: "S / K", action: "both at the left / right film's picture rate; again: each at its own speed"},
+		{keys: "S / K", action: "both at the left / right video's picture rate; again: each at its own speed"},
 		{keys: "0 to 9", action: "jump, keeping the correction so far"},
-		{keys: "Enter / Escape", action: "lock the pair shown for the whole film / cancel"},
+		{keys: "Enter / Escape", action: "lock the pair shown for the whole video / cancel"},
 		{keys: "Shift", edge: "with A D J L: one second"},
 	}}
 	browserKeys = keySection{"List of titles", []hotkey{
@@ -296,12 +296,12 @@ var (
 		{keys: "B", action: "back to the list of titles (not in manual sync)"},
 		{keys: "Tab", action: "change between the picture panel and the sound panel", edge: "picture / sound panel", panel: true},
 		{keys: "Space", action: "pause / resume"},
-		{keys: "Left / Right", action: "back / forward 5 seconds (left film alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
+		{keys: "Left / Right", action: "back / forward 5 seconds (left video alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
 		{keys: "Shift+Left / Shift+Right", action: "the same by 1 minute"},
 		{keys: "Shift", edge: "with Left Right: 1 minute"},
-		{keys: ", / .", action: "back / forward one picture; held down: , goes on back, . plays (left film alone with --no-auto-sync)"},
+		{keys: ", / .", action: "back / forward one picture; held down: , goes on back, . plays (left video alone with --no-auto-sync)"},
 		{keys: "0", action: "back to the start", edge: "back to the start", manual: true},
-		{keys: "1 to 9", action: "jump to 10% to 90% of the film", edge: "jump to 10% to 90%", manual: true},
+		{keys: "1 to 9", action: "jump to 10% to 90% of the video", edge: "jump to 10% to 90%", manual: true},
 		{keys: "PgUp / PgDn", action: "previous / next chapter", edge: "previous / next chapter"},
 		{keys: "M", action: "sound off / on"},
 		{keys: "- / =", action: "quieter / louder", edge: "quieter / louder", manual: true},
@@ -310,10 +310,10 @@ var (
 		{keys: "Alt+1 to 3", edge: "picture at 50, 100, 200%", manual: true, window: true},
 		{keys: "Alt+4", action: "window for the largest picture that fits the display", edge: "largest that fits", manual: true, window: true},
 		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
-		{keys: "I", action: "show / hide which files these are, over the film", edge: "what is playing", manual: true},
+		{keys: "I", action: "show / hide which files these are, over the picture", edge: "what is playing", manual: true},
 		{keys: "D", action: "print all mpv options to the console (not in manual sync)", edge: "print the mpv options"},
 		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
-		{keys: "Escape", action: "get out of manual sync or of dragging a release"},
+		{keys: "Escape", action: "get out of manual sync or of dragging a version"},
 		{keys: "Q", action: "quit", edge: "quit", manual: true},
 	}}
 )

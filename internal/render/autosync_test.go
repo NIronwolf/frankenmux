@@ -61,7 +61,7 @@ func TestAutoSyncNotices(t *testing.T) {
 		"SYNCED - NO OFFSET":                                         {m: one(1, 0), final: true},
 		"SYNCED - B 5.4 S EARLIER AT 0.959X SPEED - CHANGES 2 TIMES": {m: one(.95904, -5.44, -5.36, -5.32), final: true},
 		"SYNCED - B 21.6 S LATER - CHANGES ONCE":                     {m: one(1, 21.563, 22), final: true},
-		"NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME FILM":        {err: quicksync.ErrNoMatch},
+		"NOT SYNCED - THE TWO DO NOT LOOK LIKE THE SAME VIDEO":       {err: quicksync.ErrNoMatch},
 		"NOT SYNCED - COULD NOT READ BOTH FILES":                     {err: errors.New("x")},
 	} {
 		got := ""
