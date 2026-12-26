@@ -284,12 +284,9 @@ var (
 		{keys: "Home / End", action: "first / last title", edge: "first / last title"},
 		{keys: "Enter", action: "open the title's versions (or click it)", edge: "open the title"},
 		{keys: "D", action: "mark the title as done, or take the mark away", edge: "done, or not"},
-		{keys: "F", action: "find: type a part of the title or the year; Enter opens, Escape shows all again", edge: "find by title or year"},
-		{keys: "S", action: "sort another way: easy ones, number of versions, space"},
-		{keys: "V", action: "show all titles, those not looked at yet, or those that are done"},
-		{keys: "A", action: "add a folder by its path (or drop it on the list)", edge: "add a folder"},
-		{keys: "Escape", action: "get out of typing, and show all again", edge: "show all again"},
-		{keys: "Files dropped", action: "opened right away; a folder is added to the list's folders", edge: "opened; a folder is added"},
+		{keys: "F / Ctrl+F", action: "find: type a part of the title or the year; Enter opens, Escape empties it", edge: "find by title or year"},
+		{keys: "Escape", action: "show all again after a search", edge: "show all again"},
+		{keys: "Files dropped", action: "opened right away; for a folder the form to add it opens", edge: "opened; a folder is added"},
 		{keys: "Q", edge: "quit"},
 	}}
 	commonKeys = keySection{"Everywhere", []hotkey{

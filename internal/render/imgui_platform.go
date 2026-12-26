@@ -87,6 +87,8 @@ var platform struct {
 	keyOwners                           map[imgui.Key]uintptr
 	focused                             bool
 	mouseWindow                         uintptr
+	clipboard                           string  // As it was at the last Ctrl+V.
+	clipboardText                       *C.char // The same, for ImGui; render owner only.
 	secondarySwaps                      int
 	secondarySwapTime, secondarySwapMax time.Duration
 }
@@ -181,7 +183,7 @@ func (c windowCommand) run() {
 			return
 		}
 		var title *C.char
-		if c.kind == C.ov_title {
+		if c.kind == C.ov_title || c.kind == C.ov_clipboard {
 			title = C.CString(c.title)
 		}
 		x := C.double(c.x)
@@ -397,7 +399,32 @@ func frankenmuxOverlayEvent(id C.uintptr_t, kind, a, b, mods C.int, x, y C.doubl
 	C.overlay_touch()
 }
 
+// The clipboard belongs to the window thread and ImGui to the render owner, which must not
+// wait for it. So the window thread reads it at the key that pastes, and writes it later.
+
+//export frankenmuxClipboard
+func frankenmuxClipboard(text *C.char) {
+	platform.Lock()
+	defer platform.Unlock()
+	platform.clipboard = C.GoString(text)
+}
+
+//export frankenmuxClipboardText
+func frankenmuxClipboardText() *C.char {
+	platform.Lock()
+	defer platform.Unlock()
+	C.free(unsafe.Pointer(platform.clipboardText))
+	platform.clipboardText = C.CString(platform.clipboard)
+	return platform.clipboardText
+}
+
+//export frankenmuxCopy
+func frankenmuxCopy(text *C.char) {
+	postWindowCommand(windowCommand{window: platform.main, kind: C.ov_clipboard, title: C.GoString(text)})
+}
+
 func startOverlayPlatform(viewports bool) {
+	C.overlay_clipboard_install()
 	main := platform.main
 	main.view = imgui.MainViewport()
 	main.view.SetPlatformHandle(1)

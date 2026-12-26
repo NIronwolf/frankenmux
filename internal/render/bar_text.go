@@ -4,6 +4,8 @@
 
 package render
 
+import "gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+
 // Without the imgui tag there are no buttons: manual sync mode works by its keys, with
 // a line of text over the picture.
 const barBuilt = false
@@ -29,3 +31,7 @@ func showTitles(browseState) {}
 func clickedTitle() string { return "" }
 
 func titlesInPage() int { return 1 }
+
+func searchText() string { return "" }
+
+func enteredForm() titles.Folder { return titles.Folder{} }

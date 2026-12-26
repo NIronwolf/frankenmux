@@ -8,8 +8,8 @@ package render
 // before the swap (ADR 0002, item 7): the row under the film, those of manual sync mode,
 // and the panel with the releases beside the picture.
 //
-// The player must not notice the layer. ImGui gets no keys at all, and of the mouse
-// only what happens on a button group or the panel: everything else is the player's, as
+// The player must not notice the layer. ImGui gets no keys but for text and forms in the
+// list of titles, and of the mouse only what happens on a button group or the panel: everything else is the player's, as
 // without it. A drag that begins there is the layer's until the button is released.
 // With nothing to show no ImGui code runs, and a shown button is only drawn again when
 // the picture is, when the pointer is on it, or while its face changes.
@@ -84,6 +84,9 @@ type overlay struct {
 	dragging  atomic.Bool // drag, for the playback loop.
 	cancelled atomic.Bool // The press that began the drag no longer counts.
 
+	typing   atomic.Bool // A text, a form or an open drop-down has the keys.
+	browsing atomic.Bool // The list of titles is shown.
+
 	groups  atomic.Pointer[[]barRect] // Where the groups are; nil when nothing is shown.
 	taken   atomic.Pointer[[]barRect] // What takes a press in them; the rest is open, and moves the window.
 	input   atomic.Bool               // Events came in since the last frame.
@@ -156,10 +159,9 @@ func overlayWants(e overlayEvent) bool {
 	want := false
 	switch e.kind {
 	case C.ov_char:
-		select {
-		case typedText <- rune(e.a):
-		default:
-		}
+		want = o.typing.Load()
+	case C.ov_key:
+		want = o.browsing.Load()
 	case C.ov_cursor:
 		if x, y := float64(e.x), float64(e.y); x != o.x || y != o.y {
 			o.x, o.y = x, y
@@ -246,6 +248,7 @@ func (o *overlay) init() {
 	io := imgui.CurrentIO()
 	io.SetConfigFlags(imgui.ConfigFlagsNoKeyboard)
 	io.SetIniFilename("")
+	io.SetConfigInputTextCursorBlink(false) // It would have the window drawn all the time.
 	io.Fonts().AddFontDefaultVector()
 	if !gl3.InitV("#version 330") {
 		fmt.Fprintln(os.Stderr, "buttons unavailable: ImGui's OpenGL part did not start; the keys still work")
@@ -278,6 +281,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.taken.Store(nil)
 		o.steps.Store(nil)
 		o.hidden = true
+		o.keys(false)
 		C.overlay_want(0)
 		return
 	}
@@ -288,12 +292,26 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	}
 	io := imgui.CurrentIO()
 	if o.input.Swap(false) {
-		o.settle = 4
+		o.settle = max(o.settle, 4)
+		if o.typing.Load() { // ImGui can take one frame for each key.
+			platform.Lock()
+			o.settle += platform.eventCount
+			platform.Unlock()
+		}
 	}
 	if o.hidden { // The pointer has moved unseen since.
 		o.hidden = false
 		io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32)
 	}
+	flags := imgui.ConfigFlagsNoKeyboard
+	if o.bar.browse {
+		if flags = 0; titlesShown.covered { // Tab and the arrows go through a form and an open drop-down.
+			flags = imgui.ConfigFlagsNavEnableKeyboard
+		}
+	} else {
+		clear(platform.keyOwners)
+	}
+	io.SetConfigFlags(flags)
 	scale := overlayPlatformFrame(io, int(w), int(h), false)
 	gl3.NewFrame()
 	imgui.NewFrame()
@@ -333,6 +351,10 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	default:
 		o.pos.held = false
 	}
+	o.keys(o.bar.browse && titlesShown.typing)
+	if o.typing.Load() && len(platform.keyOwners) > 0 {
+		o.settle = max(o.settle, 2) // A key that is held repeats.
+	}
 	placed, items := o.placed, o.items
 	o.taken.Store(&items)
 	o.groups.Store(&placed)
@@ -345,6 +367,13 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.settle = max(o.settle, 1)
 	}
 	C.overlay_want(C.int(min(1, o.settle)))
+}
+
+// keys says whether the layer has the keyboard from now on.
+func (o *overlay) keys(typing bool) {
+	o.browsing.Store(o.bar.browse)
+	o.typing.Store(typing)
+	C.set_typing(glfwBool(typing))
 }
 
 // build places the button groups. k is the size of things against 100%.
@@ -662,6 +691,15 @@ func injectMouse(x, y float64, press bool, mods int) {
 // injectMove only moves the pointer, whatever is pressed.
 func injectMove(x, y float64) {
 	onMain(func() { frankenmuxOverlayEvent(1, C.ov_cursor, 0, 0, 0, C.double(x), C.double(y)) })
+}
+
+// injectText types s.
+func injectText(s string) {
+	onMain(func() {
+		for _, r := range s {
+			frankenmuxOverlayEvent(1, C.ov_char, C.int(r), 0, 0, 0, 0)
+		}
+	})
 }
 
 // injectWheel turns the wheel by lines where the pointer is, for GUI tests.

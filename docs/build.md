@@ -113,7 +113,10 @@ desktop would take the new program because none was chosen by hand, the one it u
 Windows: see [below](#open-with-on-windows).
 
 **The list of titles.** Without files the program shows the titles that have more than one version, in the folders that
-you added. Drop a folder on the list, or press A and type or paste its path (Ctrl+V). The folders are at the right. Each is
+you added. **Add folder...** opens a form with the folder, its type and whether it is the main library. **Browse...** in it opens the
+system's own chooser (on Linux that of the program `zenity`; without it the path can be typed). A folder dropped on the list opens
+the form with its path filled in. The folders are at the right, each with **Edit...** and **Remove**; removing one leaves its files where they are.
+**Open files...** opens videos right away, without a folder. A folder is of
 one of two types: *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
 goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
 are one title. The versions of a title can be in different folders of the same type. They are in order of
@@ -129,18 +132,17 @@ A title is called easy, with the reason in its row, if
 - one version is lower in resolution and in bit rate than another, and has no sound or subtitle track (by language, type and
   channels) that the other lacks. A track without a language never counts as covered. Subtitles in files of their own are not looked at.
 
-The program chooses nothing by itself. Keys in the list:
+The program chooses nothing by itself. **Sort** and **Show** over the list sort it (easy ones, most versions or most space first) and
+choose which titles are in it (all, those not looked at yet, or those done). In the form Tab goes to the next field, Enter adds and Escape cancels.
+Everything can be done with the mouse; the keys in the list are for speed:
 
 | Key | |
 | --- | --- |
 | Up / Down, PgUp / PgDn, Home / End | another title; the mouse wheel scrolls |
 | Enter, or a click | open the title |
 | D | mark it as done, or not |
-| F | find by title or year |
-| S | sort: easy ones first, most versions, most space |
-| V | show all titles, those not looked at yet, or those done |
-| A | add a folder |
-| Escape | leave the text, show all again |
+| F or Ctrl+F | find by title or year; Escape empties the field and then leaves it |
+| Escape | show all again after a search |
 
 B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
 opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at or done in `titles.json` in

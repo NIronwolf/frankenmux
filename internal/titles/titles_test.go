@@ -19,6 +19,19 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
+func add(t *testing.T, l *Library, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		p, err := CheckFolder(p)
+		if err == nil {
+			err = l.Put("", Folder{Path: p, Kind: Movies})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestIdentify(t *testing.T) {
 	root := filepath.FromSlash("/films")
 	for _, c := range []struct{ path, id, title, key string }{
@@ -227,16 +240,24 @@ func TestLibrary(t *testing.T) {
 	var r reader
 	l := Open(r.options(state))
 	l.Start()
-	for _, p := range []string{b, a, c, a} {
-		if err := l.Add(p); err != nil {
+	add(t, l, b, a, state)
+	if _, err := CheckFolder(second); err == nil {
+		t.Error("a file was taken for a folder")
+	}
+	if l.Put("", Folder{Path: a, Kind: Movies}) == nil || l.Put(b, Folder{Path: a, Kind: Movies}) == nil {
+		t.Error("a folder was taken twice")
+	}
+	for _, e := range []struct {
+		was string
+		to  Folder
+	}{{a, Folder{a, Movies, true}}, {state, Folder{c, Movies, false}}, {c, Folder{c, Generic, false}}, {b, Folder{b, Movies, true}}} {
+		if err := l.Put(e.was, e.to); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := l.Add(second); err == nil {
-		t.Error("a file was taken for a folder")
+	if f := l.View().Folders; len(f) != 3 || !f[0].Main || f[1].Main || f[2].Folder != (Folder{c, Generic, false}) {
+		t.Errorf("the folders: %+v", f)
 	}
-	l.SetKind(c, Generic)
-	l.SetMain(b, true)
 	v := settled(t, l)
 	describe := func(v *View) string {
 		var out []string
@@ -350,9 +371,7 @@ func TestGeneratedMedia(t *testing.T) {
 	l := Open(WithCache(c, Options{Config: state, Data: state, Cache: state}))
 	defer l.Close()
 	l.Start()
-	if err := l.Add(root); err != nil {
-		t.Fatal(err)
-	}
+	add(t, l, root)
 	v := settled(t, l)
 	if len(v.Titles) != 2 || !strings.HasPrefix(v.Titles[0].Easy, "Version 2 is lower in resolution") || v.Titles[1].Easy != "" {
 		t.Errorf("%+v", v.Titles)
@@ -398,9 +417,7 @@ func TestMeasureTitles(t *testing.T) {
 		l := Open(WithCache(c, Options{Config: state, Data: state, Cache: state}))
 		if what == "first scan" {
 			l.Start()
-			if err := l.Add(root); err != nil {
-				t.Fatal(err)
-			}
+			add(t, l, root)
 		}
 		until(l, func(v *View) bool { return len(v.Titles) > 0 })
 		some := time.Since(start)

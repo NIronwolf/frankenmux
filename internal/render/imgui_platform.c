@@ -12,6 +12,8 @@
 
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxOverlayGeometry(uintptr_t);
+extern char *frankenmuxClipboardText(void);
+extern void frankenmuxCopy(char *);
 extern int on_startup_thread(void);
 extern int edge_press(double x, double y);
 extern int char_is_text(void);
@@ -143,6 +145,7 @@ void overlay_window_command(void *handle, int request, double x, double y,
   case ov_focus_window: glfwFocusWindow(w); break;
   case ov_title: glfwSetWindowTitle(w, title); break;
   case ov_alpha: glfwSetWindowOpacity(w, (float)x); break;
+  case ov_clipboard: glfwSetClipboardString(w, title); break;
   }
 }
 int overlay_begin_secondary(void *w, int first) {
@@ -288,6 +291,13 @@ static float get_dpi(ImGuiViewport *v) {
   float dpi = 1;
   frankenmuxOverlayPlatform(v, ov_dpi, &dpi, NULL, NULL);
   return dpi;
+}
+static const char *get_clipboard(ImGuiContext *c) { (void)c; return frankenmuxClipboardText(); }
+static void set_clipboard(ImGuiContext *c, const char *text) { (void)c; frankenmuxCopy((char *)text); }
+void overlay_clipboard_install(void) {
+  ImGuiPlatformIO *p = igGetPlatformIO_Nil();
+  p->Platform_GetClipboardTextFn = get_clipboard;
+  p->Platform_SetClipboardTextFn = set_clipboard;
 }
 void overlay_platform_install(void) {
   ImGuiPlatformIO *p = igGetPlatformIO_Nil();

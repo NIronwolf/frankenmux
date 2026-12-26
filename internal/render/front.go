@@ -17,6 +17,9 @@ import (
 	gosync "sync"
 	"time"
 	"unsafe"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/chooser"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
 // The window with nothing open: the list of titles, or only a word about dropping files.
@@ -106,8 +109,18 @@ func setTitle(s string) {
 	onMain(func() { C.title(text) })
 }
 
-// typedText carries what is typed from the window thread to the list.
-var typedText = make(chan rune, 256)
+// The system's choosers, which GUI tests replace.
+var (
+	chooseFolder = chooser.Folder
+	chooseFiles  = chooser.Files
+)
+
+// picked is what the person chose in one of them.
+type picked struct {
+	form  int // The one it is for, 0 for files to open.
+	paths []string
+	err   error
+}
 
 // browseHook receives what the list shows each time it changes. Internal GUI regression
 // seam; nil in the executable.
@@ -120,19 +133,66 @@ func (s *session) browse(o *Options, b *browser) error {
 	var jobs gosync.WaitGroup
 	defer func() { cancel(); jobs.Wait() }()
 	arrivals := make(chan arrived)
-	problems := make(chan string, 16)
-	add := func(paths ...string) {
-		jobs.Go(func() { // A share can take its time.
-			for _, p := range paths {
-				if err := b.lib.Add(p); err != nil {
-					select {
-					case problems <- "This folder cannot be added: " + err.Error():
-					default:
-					}
+	open := func(d dropped) {
+		b.say(time.Now(), "Reading the files...")
+		jobs.Go(func() { sendDrop(ctx, d, arrivals) })
+	}
+	type checked struct {
+		form int
+		path string
+		err  error
+	}
+	checks := make(chan checked, 1)
+	check := func(form int, path string) {
+		go func() { // Not waited for at the end: a share that is away can take its time.
+			full, err := titles.CheckFolder(path)
+			select {
+			case checks <- checked{form, full, err}:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	// One chooser at a time. It is closed with the list or its form.
+	picks := make(chan picked, 1)
+	closeChooser, chooserGone := func() {}, make(chan struct{})
+	close(chooserGone)
+	choose := func(form int, from string) {
+		if b.choosing {
+			return
+		}
+		b.choosing = true
+		until, end := context.WithCancel(ctx)
+		gone := make(chan struct{})
+		closeChooser, chooserGone = end, gone
+		var window uintptr
+		onMain(func() { window = uintptr(C.window_handle()) })
+		folder, files := chooseFolder, chooseFiles
+		go func() {
+			defer close(gone)
+			defer end()
+			p := picked{form: form}
+			if form == 0 {
+				p.paths, p.err = files(until, window)
+			} else {
+				var path string
+				if path, p.err = folder(until, window, from); path != "" {
+					p.paths = []string{path}
 				}
 			}
-		})
+			if until.Err() != nil {
+				p.paths, p.err = nil, nil
+			}
+			picks <- p
+		}()
 	}
+	defer func() {
+		cancel()
+		select {
+		case <-chooserGone:
+		case <-time.After(time.Second):
+		}
+		b.choosing, b.form, b.waiting = false, folderForm{}, nil
+	}()
 	if !s.sized {
 		// Large enough for most videos at their full size, so that it need not change with
 		// each title.
@@ -167,7 +227,7 @@ func (s *session) browse(o *Options, b *browser) error {
 	setTitle("frankenmux")
 	var help peek
 	bar := barState{browse: true}
-	fresh, typing := true, typeNothing
+	fresh := true
 	for {
 		event := nextInput()
 		if event == 0 {
@@ -185,59 +245,64 @@ func (s *session) browse(o *Options, b *browser) error {
 			help.press(time.Now())
 		case keyHelpUp:
 			help.release(time.Now())
-		case keyPaste:
-			var text string
-			onMain(func() { text = C.GoString(C.clipboard()) })
-			b.text(text)
+		case keySearched:
+			b.find(searchText())
+		case keyOpenFiles:
+			choose(0, "")
+		case keyBrowseFolder:
+			if f := b.form; f.id != 0 {
+				choose(f.id, enteredForm().Path)
+			}
+		case keyFormAdd:
+			if b.enter(enteredForm()) {
+				check(b.form.id, b.form.Path)
+			}
+		case keyFormCancel:
+			closeChooser()
 		}
 		if o.Duration > 0 && time.Since(s.startup).Seconds() > o.Duration {
 			return nil
 		}
-		title, folder := b.key(key, titlesInPage(), clickedTitle())
-		if folder != "" {
-			add(folder)
-		}
-		for more := true; more; {
-			select {
-			case r := <-typedText:
-				b.text(string(r))
-				key = -1
-			default:
-				more = false
-			}
-		}
+		title := b.key(key, titlesInPage(), clickedTitle())
 		select {
 		case d := <-drops:
 			key = -1
-			if folders := onlyFolders(d.paths); folders {
-				add(d.paths...)
+			if onlyFolders(d.paths) {
+				b.dropFolders(d.paths...)
 			} else {
-				b.say(time.Now(), "Reading the files...")
-				jobs.Go(func() { sendDrop(ctx, d, arrivals) })
+				open(d)
 			}
+		case p := <-picks:
+			key = -1
+			b.choosing = false
+			switch {
+			case p.err != nil && p.form == 0:
+				b.say(time.Now(), "Cannot choose files: "+p.err.Error()+". You can drop them on this window.")
+			case p.form != b.form.id && p.form != 0:
+			case p.err != nil:
+				b.form.Folder = enteredForm()
+				b.form.problem = "Cannot browse: " + p.err.Error() + ". You can type the path."
+			case p.form == 0 && len(p.paths) > 0:
+				open(dropped{p.paths, -1})
+			case len(p.paths) > 0:
+				b.givePath(p.paths[0])
+			}
+		case c := <-checks:
+			key = -1
+			b.checked(c.form, c.path, c.err)
 		case a := <-arrivals:
 			key = -1
 			b.until = time.Time{}
 			if len(a.files) == 0 {
-				b.say(time.Now(), "No video in what was dropped")
+				b.say(time.Now(), "There is no video in that")
 				break
 			}
 			s.arrived(a)
-		case p := <-problems:
-			b.say(time.Now(), p)
 		default:
 		}
 		if title != nil {
 			s.releases = versionPaths(title)
 			b.say(time.Now(), "Opening "+title.Name+"...")
-		}
-		if b.typing != typing {
-			typing = b.typing
-			on := C.int(0)
-			if typing != typeNothing {
-				on = 1
-			}
-			onMain(func() { C.set_typing(on) })
 		}
 		changed := b.refresh()
 		changed = b.words(time.Now()) || changed || key != 0 || fresh

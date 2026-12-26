@@ -2,13 +2,13 @@
 package render
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
@@ -28,33 +28,36 @@ const (
 	keyEnd      = 269
 	keyEnter    = 257
 	keyEnter2   = 335 // On the number pad.
-	keyErase    = 259
 
-	keyDone  = 68 // D
-	keyFind  = 70 // F
-	keyOrder = 83 // S
-	keyShow  = 86 // V
-	keyAdd   = 65 // A
-	keyPaste = 1401
+	keyDone = 68 // D
+	keyFind = 70 // F
 
-	// What the mouse asks for. The first two are about clickedTitle, the others have the
-	// number of a folder added.
-	keyOpenTitle  = 9000
-	keyDoneTitle  = 9001
-	keyFolderKind = 9100
-	keyFolderMain = 9400
-	keyFolderDrop = 9700
-	mostFolders   = 300
+	// What the mouse and the form ask for. The first two are about clickedTitle. Some have
+	// the number of a folder or of a choice added.
+	keyOpenTitle    = 9000
+	keyDoneTitle    = 9001
+	keySearched     = 9002 // searchText has changed.
+	keyAddFolder    = 9003
+	keyOpenFiles    = 9004
+	keyBrowseFolder = 9005 // The form's Browse button, and its others. What is in it is
+	keyFormAdd      = 9006 // enteredForm.
+	keyFormCancel   = 9007
+	keySortBy       = 9010
+	keyShowOnly     = 9020
+	keyFolderEdit   = 9100
+	keyFolderDrop   = 9400
+	mostFolders     = 300
 )
 
-// typingIn is where typed text goes.
-type typingIn int
-
-const (
-	typeNothing typingIn = iota
-	typeSearch
-	typePath
-)
+// folderForm is the form for a folder.
+type folderForm struct {
+	id  int    // 0 while there is none. Each time it opens it is another.
+	was string // The folder that is changed, "" for a new one.
+	titles.Folder
+	given   int // Path is to be taken over whenever this has changed.
+	busy    bool
+	problem string
+}
 
 // browseState is what the list shows.
 type browseState struct {
@@ -64,12 +67,14 @@ type browseState struct {
 	reveal  int  // It is to be in sight whenever this has changed.
 	folders []titles.FolderState
 
-	search, path string
-	typing       typingIn
-	order        titles.Order
-	show         titles.Show
-	line         string // The line at the lower edge.
-	middle       string // What there is instead of titles, in lines.
+	search   string
+	finding  int // The search is to have the keys whenever this has changed.
+	form     folderForm
+	choosing bool // The system's chooser is open.
+	order    titles.Order
+	show     titles.Show
+	line     string // The line at the lower edge.
+	middle   string // What there is instead of titles, in lines.
 }
 
 // browser is the list as the person left it. It outlives the titles that are opened.
@@ -78,6 +83,9 @@ type browser struct {
 	view *titles.View
 	browseState
 	keep map[string]bool // Titles that stay in the list whatever show says.
+
+	forms   int      // How many there have been.
+	waiting []string // Folders that were dropped, for the forms after this one.
 
 	message string
 	until   time.Time
@@ -142,48 +150,23 @@ func (b *browser) move(by int) {
 	b.reveal++
 }
 
-// key does what a key or click asks for. It returns the title to open, or the path of a
-// folder to add. page is how many titles are in sight.
-func (b *browser) key(key, page int, clicked string) (open *titles.Title, add string) {
+// key does what a key or click asks for. It returns the title to open. page is how many
+// titles are in sight. What needs the disk or the system's chooser is for the caller.
+func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 	if key == keyOpenTitle || key == keyDoneTitle {
 		if i := slices.IndexFunc(b.titles, func(f titles.Title) bool { return f.Key == clicked }); i >= 0 {
 			b.at, b.chosen = i, true
 		} else {
-			return nil, ""
-		}
-	}
-	if b.typing != typeNothing {
-		text := &b.search
-		if b.typing == typePath {
-			text = &b.path
-		}
-		switch key {
-		case keyErase:
-			if r := []rune(*text); len(r) > 0 {
-				*text = string(r[:len(r)-1])
-			}
-			b.typed()
-			return nil, ""
-		case keyEscape:
-			*text = ""
-			b.typed()
-			b.typing = typeNothing
-			return nil, ""
-		case keyEnter, keyEnter2:
-			if b.typing == typePath {
-				add, b.path = strings.Trim(strings.TrimSpace(b.path), `"'`), ""
-				b.typing = typeNothing
-				return nil, add
-			}
+			return nil
 		}
 	}
 	switch key {
 	case keyEnter, keyEnter2, keyOpenTitle:
 		if f := b.selected(); f.Key != "" {
-			b.typing, b.chosen = typeNothing, true
+			b.chosen = true
 			b.keep[f.Key] = true
 			b.lib.Seen(f.Key)
-			return &f, ""
+			return &f
 		}
 	case keyDone, keyDoneTitle:
 		if f := b.selected(); f.Key != "" {
@@ -203,67 +186,114 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title, add st
 	case keyEnd:
 		b.move(len(b.titles))
 	case keyFind:
-		b.typing = typeSearch
-	case keyAdd:
-		b.typing = typePath
-	case keyOrder:
-		b.order = (b.order + 1) % titles.Orders
-		b.anew()
-	case keyShow:
-		b.show = (b.show + 1) % titles.Shows
-		b.anew()
+		if len(b.folders) > 0 {
+			b.finding++
+		}
+	case keyAddFolder:
+		b.openForm("", titles.Folder{Kind: titles.Movies})
+	case keyFormCancel:
+		b.closeForm()
 	case keyEscape:
-		if b.search != "" {
-			b.search = ""
-			b.typed()
+		b.find("")
+	}
+	switch {
+	case key >= keySortBy && key < keySortBy+int(titles.Orders):
+		b.order = titles.Order(key - keySortBy)
+		b.anew()
+	case key >= keyShowOnly && key < keyShowOnly+int(titles.Shows):
+		b.show = titles.Show(key - keyShowOnly)
+		b.anew()
+	case key >= keyFolderEdit && key < keyFolderEdit+mostFolders:
+		if i := key - keyFolderEdit; i < len(b.folders) {
+			b.openForm(b.folders[i].Path, b.folders[i].Folder)
+		}
+	case key >= keyFolderDrop && key < keyFolderDrop+mostFolders:
+		if i := key - keyFolderDrop; i < len(b.folders) {
+			b.lib.Remove(b.folders[i].Path)
+			b.say(time.Now(), "Removed. The files stay where they are.")
 		}
 	}
-	if i := key % 100; key >= keyFolderKind && key < keyFolderDrop+mostFolders {
-		if i = (key - keyFolderKind) % mostFolders; i < len(b.folders) {
-			f := b.folders[i]
-			switch key - i {
-			case keyFolderKind:
-				kind := titles.Movies
-				if f.Kind == titles.Movies {
-					kind = titles.Generic
-				}
-				b.lib.SetKind(f.Path, kind)
-			case keyFolderMain:
-				b.lib.SetMain(f.Path, !f.Main)
-			case keyFolderDrop:
-				b.lib.Remove(f.Path)
-			}
-		}
-	}
-	return nil, ""
+	return nil
 }
 
-// typed makes the list for another search. The selected title stays so if it is there.
-func (b *browser) typed() {
-	if b.typing == typePath {
+func (b *browser) openForm(was string, f titles.Folder) {
+	b.forms++
+	b.form = folderForm{id: b.forms, was: was, Folder: f}
+}
+
+// closeForm takes the form away, or opens it for the next of the folders that were dropped.
+func (b *browser) closeForm() {
+	b.form = folderForm{}
+	if len(b.waiting) > 0 {
+		path := b.waiting[0]
+		b.waiting = b.waiting[1:]
+		b.dropFolders(path)
+	}
+}
+
+// dropFolders puts dropped folders into the form, one after the other.
+func (b *browser) dropFolders(paths ...string) {
+	b.waiting = append(b.waiting, paths[1:]...)
+	if b.form.id == 0 {
+		b.openForm("", titles.Folder{Kind: titles.Movies})
+	}
+	b.givePath(paths[0])
+}
+
+// givePath puts a path into the open form.
+func (b *browser) givePath(path string) {
+	b.form.Path, b.form.problem = path, ""
+	b.form.given++
+}
+
+// enter takes over what the person has put into the form. It reports whether the folder is
+// to be checked, after which checked goes on.
+func (b *browser) enter(f titles.Folder) bool {
+	if b.form.id == 0 || b.form.busy {
+		return false
+	}
+	f.Path = strings.Trim(strings.TrimSpace(f.Path), `"'`)
+	b.form.Folder, b.form.problem, b.form.busy = f, "", f.Path != ""
+	if f.Path == "" {
+		b.form.problem = "Choose a folder first."
+		b.form.given++ // The field gets the keys again.
+	}
+	return b.form.busy
+}
+
+// checked adds the folder of form id, or changes it, unless there is something against it.
+func (b *browser) checked(id int, path string, err error) {
+	if id != b.form.id {
+		return // Cancelled since.
+	}
+	b.form.busy = false
+	if err == nil {
+		b.form.Path = path
+		err = b.lib.Put(b.form.was, b.form.Folder)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		b.form.problem = "There is no folder with this path."
 		return
+	}
+	if err != nil {
+		b.form.problem = "This folder cannot be used: " + err.Error()
+		return
+	}
+	b.closeForm()
+}
+
+// find makes the list for another search. The selected title stays so if it is there and
+// the search is empty.
+func (b *browser) find(s string) {
+	if s == b.search {
+		return
+	}
+	if b.search = s; s != "" {
+		b.chosen = false
 	}
 	clear(b.keep)
 	b.pick()
 	b.reveal++
-}
-
-// text takes typed or pasted text.
-func (b *browser) text(s string) {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-	switch b.typing {
-	case typeSearch:
-		b.search += s
-		b.chosen = false
-		b.typed()
-	case typePath:
-		b.path += s
-	}
 }
 
 // words sets the texts about the list. It reports whether they have changed.
@@ -272,8 +302,12 @@ func (b *browser) words(now time.Time) bool {
 	b.middle = ""
 	switch {
 	case len(b.folders) == 0:
-		b.middle = "Drop a folder with videos here\nor press A and type or paste its path. You then see the titles that have more than one version.\nFiles that you drop are opened right away."
+		b.middle = "No folders yet\nAdd the folders with your videos to see the titles that have more than one version.\nYou can also drop folders or files on this window."
 	case len(b.titles) > 0:
+	case len(b.view.Titles) > 0 && b.search == "" && b.show == titles.Done:
+		b.middle = "Nothing is done yet"
+	case len(b.view.Titles) > 0 && b.search == "":
+		b.middle = "Nothing left to look at"
 	case len(b.view.Titles) > 0:
 		b.middle = "No such title"
 	case looking:
@@ -333,7 +367,23 @@ func folderText(f titles.FolderState) string {
 	return counted(f.Files, "file")
 }
 
-func folderName(f titles.FolderState) string { return filepath.Base(f.Path) }
+var folderKinds = []titles.Kind{titles.Movies, titles.Generic}
+
+// kindName is a type of folder as the form has it.
+func kindName(k titles.Kind) string {
+	if k == titles.Generic {
+		return "Generic"
+	}
+	return "Movies"
+}
+
+// kindMeans says what a type of folder is for.
+func kindMeans(k titles.Kind) string {
+	if k == titles.Generic {
+		return "Matched by the file name"
+	}
+	return "Matched by IMDb ID, or title and year"
+}
 
 func versionPaths(t *titles.Title) []string {
 	paths := make([]string, len(t.Versions))

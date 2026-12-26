@@ -5,6 +5,7 @@
 package render
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/chooser"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -90,7 +92,7 @@ func TestBrowseTitles(t *testing.T) {
 			}
 			if time.Now().After(end) {
 				s := list()
-				t.Fatalf("%s: not reached: %d titles, at %d, search %q, line %q, strip %q", what, len(s.titles), s.at, s.search, s.line, status.last())
+				t.Fatalf("%s: not reached: %d titles, at %d, search %q, line %q, form %+v, strip %q", what, len(s.titles), s.at, s.search, s.line, s.form, status.last())
 			}
 		}
 	}
@@ -110,7 +112,16 @@ func TestBrowseTitles(t *testing.T) {
 	click := func(n string) {
 		t.Helper()
 		var r barRect
-		until("a place for "+n, func() bool { mu.Lock(); defer mu.Unlock(); var ok bool; r, ok = places[n]; return ok })
+		var since time.Time
+		until("a place for "+n, func() bool { // What has just opened moves in its first frames.
+			mu.Lock()
+			defer mu.Unlock()
+			now, ok := places[n]
+			if now != r || !ok {
+				r, since = now, time.Now()
+			}
+			return ok && time.Since(since) > 80*time.Millisecond
+		})
 		x, y := r.x0+20, (r.y0+r.y1)/2
 		injectMove(x, y)
 		time.Sleep(50 * time.Millisecond)
@@ -132,16 +143,157 @@ func TestBrowseTitles(t *testing.T) {
 		until("back in the list", func() bool { mu.Lock(); defer mu.Unlock(); return count > n })
 		status.add("")
 	}
-	typeText := func(s string) {
-		for _, r := range s {
-			typedText <- r
+	typing := func() bool { // The field has the keys two frames after it asked for them.
+		on := ov.typing.Load()
+		time.Sleep(60 * time.Millisecond)
+		return on
+	}
+	// control presses a key with Ctrl.
+	control := func(key int) {
+		injectKey(341, 1, 2)
+		injectKey(key, 1, 2)
+		injectKey(key, 0, 2)
+		injectKey(341, 0, 0)
+		time.Sleep(100 * time.Millisecond) // The clipboard is set a little later.
+	}
+	form := func() folderForm { return list().form }
+	folders := func() []titles.FolderState { return list().folders }
+
+	// The system's choosers are replaced: these wait until they are told what was chosen.
+	type chosen struct {
+		paths []string
+		err   error
+	}
+	answers, opens := make(chan chosen), make(chan string, 8)
+	wait := func(ctx context.Context, what string) (c chosen) {
+		opens <- what
+		select {
+		case c = <-answers:
+		case <-ctx.Done():
+			opens <- "closed"
+			c.err = ctx.Err()
+		}
+		return
+	}
+	realFolder, realFiles := chooseFolder, chooseFiles
+	chooseFolder = func(ctx context.Context, _ uintptr, from string) (string, error) {
+		c := wait(ctx, "folder "+from)
+		return strings.Join(c.paths, ""), c.err
+	}
+	chooseFiles = func(ctx context.Context, _ uintptr) ([]string, error) {
+		c := wait(ctx, "files")
+		return c.paths, c.err
+	}
+	defer func() { chooseFolder, chooseFiles = realFolder, realFiles }()
+	chooserIs := func(want string) {
+		t.Helper()
+		select {
+		case got := <-opens:
+			if got != want {
+				t.Fatalf("the chooser: %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no chooser: want %q", want)
 		}
 	}
 
-	until("the empty list", func() bool { return strings.HasPrefix(list().middle, "Drop a folder") })
+	until("the empty list", func() bool { return strings.HasPrefix(list().middle, "No folders yet") })
+	forceRedraw()
+	press(65, keyFind) // A does nothing any more, and there is nothing to find.
+	click("Open files")
+	chooserIs("files")
+	answers <- chosen{err: chooser.ErrMissing}
+	until("no chooser for files", func() bool { return strings.Contains(list().line, "zenity") })
+	click("Open files")
+	chooserIs("files")
+	answers <- chosen{paths: []string{small, large}}
+	opened("two files")
+	back()
+
+	// The form, with the mouse alone.
+	click("Add folder")
+	until("the form", func() bool { return form().id != 0 })
+	click("Form add")
+	until("nothing chosen", func() bool { return form().problem != "" })
+	click("Browse")
+	chooserIs("folder ")
+	until("one chooser", func() bool { return list().choosing })
+	click("Browse") // No second one: the next to come is that of the next click.
+	answers <- chosen{err: chooser.ErrMissing}
+	until("no chooser", func() bool { return strings.Contains(form().problem, "zenity") })
+	click("Browse")
+	chooserIs("folder ")
+	click("Form cancel")
+	chooserIs("closed")
+	until("no form", func() bool { return form().id == 0 && !list().choosing })
+	if len(folders()) != 0 {
+		t.Errorf("cancelled: %+v", folders())
+	}
+	click("Add folder")
+	until("the form again", func() bool { return form().id != 0 })
+	click("Browse")
+	chooserIs("folder ")
+	answers <- chosen{paths: []string{state}}
+	until("the path", func() bool { return form().Path == state })
+	click("Type")
+	click("Type: Generic")
+	click("Main library")
+	click("Form add")
+	until("the folder", func() bool {
+		f := folders()
+		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: state, Kind: titles.Generic, Main: true}
+	})
+
+	// Changed with the keys: the text, Tab, and Enter.
+	click("Edit 0")
+	until("the form for a change", func() bool { return form().was == state })
+	time.Sleep(200 * time.Millisecond)
+	control(65) // Ctrl+A, C, V twice: the path twice, which is none.
+	control(67)
+	control(86)
+	control(86)
+	press(keyEnter)
+	until("no such folder", func() bool { f := form(); return f.Path == state+state && f.problem != "" })
+	click("Path")
+	control(65)
+	injectText(dir + "x")
+	press(259)      // Backspace.
+	press(258, 258) // Tab to Browse and to the type.
+	press(258)      // To the box.
+	press(32)       // Not the main library any more.
+	press(keyEnter)
+	until("changed", func() bool {
+		f := folders()
+		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: dir, Kind: titles.Generic}
+	})
+	click("Edit 0")
+	until("the form once more", func() bool { return form().id != 0 })
+	time.Sleep(200 * time.Millisecond)
+	injectText("q")
+	press(keyEscape)
+	until("Escape cancels", func() bool { return form().id == 0 })
+	click("Remove 0")
+	until("removed", func() bool { return len(folders()) == 0 && strings.Contains(list().line, "The files stay") })
+
 	injectDrop(10, 10, dir)
+	until("the form for a dropped folder", func() bool { return form().Path == dir })
+	time.Sleep(200 * time.Millisecond)
+	press(keyEnter)
 	until("the titles", func() bool { s := list(); return len(s.titles) == 62 && strings.HasSuffix(s.line, "of 62 titles") })
 	w, h, _, _ := windowState()
+
+	click("Sort")
+	click("Sort: Most versions first")
+	until("sorted", func() bool { s := list(); return s.order == titles.MostVersions && len(s.titles[0].Versions) == 3 })
+	click("Sort")
+	click("Sort: Easy ones first")
+	until("sorted back", func() bool { return list().order == titles.EasyFirst })
+	click("Show")
+	click("Show: Done")
+	until("the done ones", func() bool { return len(list().titles) == 0 })
+	click("Show")
+	click("Show: All titles")
+	until("all titles", func() bool { return len(list().titles) == 62 })
 
 	press(keyEnd)
 	until("the last one", func() bool { return list().at == 61 })
@@ -167,9 +319,9 @@ func TestBrowseTitles(t *testing.T) {
 
 	// Letters are text while something is typed, also those that are keys.
 	press(keyFind)
-	until("the search", func() bool { return list().typing == typeSearch })
+	until("the search", typing)
 	press(keyQuit, keyDone)
-	typeText("BUCK")
+	injectText("BUCK")
 	until("one found", func() bool { s := list(); return len(s.titles) == 1 && len(s.titles[0].Versions) == 3 })
 	press(keyEnter)
 	opened("the encodes")
@@ -184,8 +336,8 @@ func TestBrowseTitles(t *testing.T) {
 
 	// What cannot be opened is said, and the list goes on.
 	press(keyFind)
-	until("the search", func() bool { return list().typing == typeSearch })
-	typeText("broken")
+	until("the search", typing)
+	injectText("broken")
 	until("the broken one", func() bool { return len(list().titles) == 1 })
 	press(keyEnter)
 	until("a word about it", func() bool { return strings.HasPrefix(list().line, "This title could not be opened") })

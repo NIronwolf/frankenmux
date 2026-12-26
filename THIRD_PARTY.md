@@ -2,8 +2,8 @@
 
 ## Go modules
 
-All are GPL-3.0-compatible ([ADR 0001](docs/decisions/0001-license.md)). They arrive with
-`modernc.org/sqlite`, the pure-Go SQLite driver behind the probe cache and the local stores
+All are GPL-3.0-compatible ([ADR 0001](docs/decisions/0001-license.md)). Apart from the two of the
+[choosers](#system-choosers) they arrive with `modernc.org/sqlite`, the pure-Go SQLite driver behind the probe cache and the local stores
 ([ADR 0003](docs/decisions/0003-local-persistence.md)). Each license file was read in the module
 cache; `make licenses` re-checks them on every `make check`.
 
@@ -37,6 +37,19 @@ every transitive component).
 In the module graph but not compiled into anything we build: `github.com/hashicorp/golang-lru/v2`
 (MPL-2.0, which is also GPL-3.0-compatible), `github.com/google/pprof` (Apache-2.0) and the `modernc.org`
 code generators. `go-licenses` does not report them because no package of theirs is built.
+
+## System choosers
+
+The player opens the system's folder and file choosers with these (`internal/chooser`):
+
+| Module | Version | License | Notes |
+| --- | --- | --- | --- |
+| github.com/ncruces/zenity | v0.10.15 | MIT | Copyright (c) 2019-2026 Nuno Cruces. On Windows it calls the native dialogs. On Linux it starts the `zenity` program, which is not part of ours. |
+| golang.org/x/image | v0.44.0 | BSD-3-Clause | Only its table of color names. |
+
+A binary release must ship the `LICENSE` of both. In the module graph for zenity's own build scripts, and not compiled into anything we build:
+`github.com/akavel/rsrc`, `github.com/dchest/jsmin`, `github.com/josephspurrier/goversioninfo` and `github.com/randall77/makefat`.
+The licence of `jsmin` ("for Good, not Evil") is not GPL-compatible, so it must stay out of our builds; `make licenses` fails if it is ever in one.
 
 ## Dear ImGui (buttons in the window)
 

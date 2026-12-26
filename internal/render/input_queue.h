@@ -11,8 +11,7 @@ static int repeatable_key(int key) {
 // the film. So have Alt+F and Alt+H (70 and 72), the finest nudge of a sound track.
 // 4 is GLFW_MOD_ALT, 48 to 57 are the digits.
 // HELP_UP is the release of the slash key: holding it shows the shortcuts.
-// PASTE is Ctrl+V while text is typed.
-enum { ALT_DIGIT = 1000, HELP_UP = 1400, PASTE = 1401 };
+enum { ALT_DIGIT = 1000, HELP_UP = 1400 };
 static int key_queue[256], key_head, key_tail;
 static int encode_key(int key, int mods) {
   if ((mods & 4) && key >= 48 && key <= 57) key += ALT_DIGIT - 48;

@@ -238,27 +238,59 @@ func (l *Library) ready(ctx context.Context) bool {
 	return ctx.Err() == nil
 }
 
-// Add adds a folder, as one with movies.
-func (l *Library) Add(path string) error {
+// CheckFolder is the full path of a folder that can be added. On a share it can take a while.
+func CheckFolder(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	s, err := os.Stat(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !s.IsDir() {
-		return fmt.Errorf("%s is not a folder", path)
+		return "", fmt.Errorf("%s is not a folder", path)
 	}
+	return path, nil
+}
+
+// Put adds a folder, whose path is from CheckFolder, or puts it in the place of the one
+// at was.
+func (l *Library) Put(was string, to Folder) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.folder(path) == nil {
-		f := &folder{Folder: Folder{Path: path, Kind: Movies}, files: map[string]File{}}
-		l.folders = append(l.folders, f)
-		l.look(f)
-		l.foldersChanged()
+	if to.Path != was && l.folder(to.Path) != nil {
+		return errors.New("this folder is in the list already")
 	}
+	if to.Main {
+		for _, f := range l.folders {
+			f.Main = false
+		}
+	}
+	old := l.folder(was)
+	switch {
+	case old != nil && to.Path == was:
+		if old.Kind != to.Kind {
+			for p, file := range old.files {
+				file.name = identify(to.Kind, to.Path, p)
+				old.files[p] = file
+			}
+		}
+		old.Kind, old.Main = to.Kind, to.Main // Not the path: the scan reads it without the lock.
+	default:
+		f := &folder{Folder: to, files: map[string]File{}}
+		if old == nil {
+			l.folders = append(l.folders, f)
+		} else {
+			if old.stop != nil {
+				old.stop()
+			}
+			l.folders[slices.Index(l.folders, old)] = f
+			l.unsaved = true
+		}
+		l.look(f)
+	}
+	l.foldersChanged()
 	return nil
 }
 
@@ -274,30 +306,6 @@ func (l *Library) Remove(path string) {
 		l.unsaved = true
 		l.foldersChanged()
 	}
-}
-
-// SetKind says how the files of a folder are matched.
-func (l *Library) SetKind(path string, k Kind) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if f := l.folder(path); f != nil {
-		f.Kind = k
-		for p, file := range f.files {
-			file.name = identify(k, f.Path, p)
-			f.files[p] = file
-		}
-		l.foldersChanged()
-	}
-}
-
-// SetMain makes a folder the main library, or no longer.
-func (l *Library) SetMain(path string, on bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, f := range l.folders {
-		f.Main = on && f.Path == path || f.Main && !on && f.Path != path
-	}
-	l.foldersChanged()
 }
 
 func (l *Library) folder(path string) *folder {
