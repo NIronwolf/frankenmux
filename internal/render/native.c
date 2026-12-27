@@ -751,6 +751,11 @@ void overlay_key(int key, int action, int mods) {
   on_key(window, key, 0, action, mods);
   injecting_key = 0;
 }
+// A key or the focus of the panel's own window (imgui_popout.c). All goes on as if it came from
+// the main one, which is also the window that Q closes.
+void popout_key(int key, int scancode, int action, int mods) { on_key(window, key, scancode, action, mods); }
+void *main_window(void) { return window; }
+void popout_focus(int focused) { if (!measuring && !test_input) apply_focus(focused); }
 #endif
 // Measurement harness drives the same GLFW callback as physical key events.
 void measurement_key(int key, int action, int mods) {
@@ -1179,6 +1184,26 @@ int input(void) {
 float split(void) { return wipe; }
 int split_held(void) { return split_hold; }
 void title(const char *s) { glfwSetWindowTitle(window, s); }
+// While the panel has a window of its own, a film in full screen stays when that takes the
+// focus: GLFW would minimize it. GLFW also puts it above all windows on Windows. That goes too,
+// or Alt+Tab would bring other programs up behind the film, and the panel goes in front of it.
+// Without the panel's window all is as GLFW does it.
+static int panel_out;
+static GLFWwindow *panel_window; // NULL while it is being made.
+static void stack_film(void) {
+#ifdef _WIN32
+  if (!glfwGetWindowMonitor(window)) return;
+  const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+  SetWindowPos(glfwGetWin32Window(window), panel_out ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, flags);
+  if (panel_window) SetWindowPos(glfwGetWin32Window(panel_window), HWND_TOP, 0, 0, 0, 0, flags);
+#endif
+}
+void film_with_panel(int out, void *panel) {
+  panel_out = out;
+  panel_window = panel;
+  glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, !out);
+  stack_film();
+}
 void fullscreen(void) {
   if (glfwGetWindowMonitor(window)) {
     glfwSetWindowMonitor(window, NULL, saved_x, saved_y, saved_w, saved_h, 0);
@@ -1195,6 +1220,7 @@ void fullscreen(void) {
     const GLFWvidmode *mode = glfwGetVideoMode(monitor);
     restored_w = 0;
     glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    stack_film();
   }
 #ifdef _WIN32
   // The size has changed by now and on_size has seen it, unless it stayed the same.

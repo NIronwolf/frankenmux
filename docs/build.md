@@ -259,6 +259,14 @@ C hides the panel or shows it again. The window keeps its size through all of th
 keys go by the version that is on the left when they are pressed. The panel is 300 units wide, but never
 more than a third of the window. A build without the `imgui` tag has the keys but no panel.
 
+**Pull panel out**, on all three tabs, gives the panel a window of its own, for example to have the film in full screen on one display and
+the panel on another. The main window keeps its size, and the picture may use the panel's room. **Put panel back**, or closing the panel's
+window, ends that; C hides and shows the panel wherever it is. All keys do the same from both windows, and what is typed goes to the main one.
+Only dragging a version onto the picture does not work from there. Forms and questions stay in the main window, and the panel waits for them.
+While the panel is out, a film in full screen stays when another window takes the focus; otherwise it is minimized then.
+Whether the panel is out, and its window's size, are remembered for the next start in `panel.json` in the data directory. Its place is remembered on
+Windows and X11, as long as that display is there. A window that is too large for that display, or hangs over its edge, is made to fit there. On Wayland a program cannot know or choose where its window is, so the desktop decides each time.
+
 **Sound.** The panel has three tabs: Picture, Sound and Subtitles. Click one, or go on with Tab and back with Shift+Tab. The
 window and the picture keep their size. What is shown in the last two is the picture you picked, alone, or
 the left one if none is picked; going back, both sides are as they were. The sound panel lists every sound track of

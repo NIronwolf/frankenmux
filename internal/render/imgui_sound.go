@@ -26,6 +26,29 @@ func placed(name string, from, to imgui.Vec2) {
 // barHide takes the panel away.
 var barHide = barButton{label: "Hide panel", shortcut: "C", key: keyPanel}
 
+// These give it a window of its own and end that.
+var (
+	barPullOut = barButton{label: "Pull panel out", name: "Pull panel out", key: keyPullPanel}
+	barPutBack = barButton{label: "Put panel back", name: "Put panel back", key: keyPutPanel}
+)
+
+// placeButtons are those for where the panel is, on each of its three pages.
+func (o *overlay) placeButtons() {
+	o.flowButton(barHide)
+	if o.window {
+		o.flowButton(barPutBack)
+	} else {
+		o.flowButton(barPullOut)
+	}
+}
+
+// high draws what is below a list and returns its height.
+func (o *overlay) high(draw func()) float32 {
+	top := imgui.CursorPosY()
+	draw()
+	return imgui.CursorPosY() - top + imgui.CurrentStyle().ItemSpacing().Y
+}
+
 // flow puts what is wide units wide beside the last thing, or below it where the panel is
 // too narrow for that.
 func flow(wide float32) {
@@ -103,15 +126,13 @@ func (o *overlay) trackList(k float32, low bool) {
 	o.takeScrollBar()
 	imgui.EndChild()
 	if !low {
-		top := imgui.CursorPosY()
-		buttons(k)
-		o.below = imgui.CursorPosY() - top + imgui.CurrentStyle().ItemSpacing().Y
+		o.below = o.high(func() { buttons(k) })
 	}
 }
 
 func (o *overlay) subtitleButtons(k float32) {
 	o.button(barButton{label: "Flip last two", shortcut: "T", key: keyFlip}, 0)
-	o.flowButton(barHide)
+	o.placeButtons()
 	o.nudgeButtons(k)
 }
 
@@ -126,7 +147,7 @@ func (o *overlay) soundButtons(k float32) {
 	flow(imgui.CalcTextSize(level).X)
 	text(textDim, level)
 	o.button(barButton{label: "Flip last two", shortcut: "T", key: keyFlip}, 0)
-	o.flowButton(barHide)
+	o.placeButtons()
 	o.nudgeButtons(k)
 }
 

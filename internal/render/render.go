@@ -496,6 +496,7 @@ func run(o Options, startupOnly bool) error {
 	defer onMainTop(func() { mainWindow = false; C.window_close() })
 	s := session{renderer: startRenderer(o.Measure), releases: releases, startup: startup, volume: 100, shown: o.Width != 0}
 	defer s.renderer.close()
+	defer s.rememberPanel(o)()
 	stamp("window-open")
 	fmt.Println("platform:", mainString(func() *C.char { return C.platform() }))
 	fmt.Println(holdPathStartup())
@@ -673,7 +674,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if barBuilt {
 				C.show_row()
 			}
-			if panelOn {
+			if panelOn && !s.panelOut {
 				C.show_panel(1)
 			}
 		}
@@ -691,6 +692,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		C.show_window()
 	})
 	s.shown = true
+	popoutShow(panelOn && s.panelOut)
 	defer func() {
 		cancel()
 		onMain(func() { C.forward_detach() })
@@ -1246,14 +1248,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		case keyPanel:
 			if barBuilt && !o.Measure {
 				panelOn = !panelOn
-				onMain(func() {
-					if panelOn {
-						C.show_panel(1)
-					} else {
-						C.show_panel(0)
-					}
-				})
+				placePanel(panelOn, s.panelOut)
 			}
+		case keyPullPanel, keyPutPanel:
+			s.panelOut = key == keyPullPanel
+			placePanel(panelOn, s.panelOut)
 		case keyDumpOptions:
 			dumpOptions()
 		case keyInfo:

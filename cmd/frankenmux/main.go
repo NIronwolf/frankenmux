@@ -308,6 +308,7 @@ func run() error {
 				defer o.Titles.Close()
 				st := settings.NewStore(config)
 				o.Settings = &st
+				o.PanelFile = filepath.Join(data, "panel.json")
 			} else {
 				fmt.Fprintln(os.Stderr, "frankenmux: no list of titles:", err)
 			}

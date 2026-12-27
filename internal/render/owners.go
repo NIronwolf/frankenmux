@@ -175,6 +175,10 @@ func startRenderer(measure bool) *renderOwner {
 				if r.published {
 					C.composite(r.panels[0], r.panels[1])
 				}
+				popoutFrame()
+				if ownerTick != nil {
+					ownerTick()
+				}
 			}
 		}
 	}()
@@ -413,6 +417,10 @@ var controlExercise func(*[2]core, func(int, int) error, func() error, func()) e
 // regression seam; nil in the executable.
 var reentryStall func() bool
 
+// ownerTick runs on the render owner after each turn of its loop. Internal GUI regression
+// seam; nil in the executable.
+var ownerTick func()
+
 // statusHook receives the status-strip text each time it changes, from the thread
 // that draws it. Internal GUI regression seam; nil in the executable.
 var statusHook func(status string)
@@ -432,6 +440,17 @@ func windowState() (w, h int, percent float64, full bool) {
 
 // panelBeside is the width of the panel in the window as it is.
 func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); return }
+
+// placePanel shows the panel, or not, beside the picture or in its own window. The main window
+// keeps its size: the picture gets the room or gives it.
+func placePanel(shown, out bool) {
+	beside := C.int(0)
+	if shown && !out {
+		beside = 1
+	}
+	onMain(func() { C.show_panel(beside) })
+	popoutShow(shown && out)
+}
 
 // rowPixels is the height kept free for the row of controls under the film.
 func rowPixels() (h int) { onMain(func() { h = int(C.row_pixels()) }); return }

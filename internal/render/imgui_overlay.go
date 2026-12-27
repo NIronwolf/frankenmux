@@ -63,6 +63,8 @@ type stepButton struct {
 
 type overlay struct {
 	// Render owner only.
+	ctx     *imgui.Context
+	window  bool // This is the panel in its own window (imgui_popout.go).
 	bar     barState
 	glReady bool
 	failed  bool
@@ -77,7 +79,7 @@ type overlay struct {
 
 	shownTrack int     // The track last scrolled to, plus one.
 	shownHigh  float32 // How high its row was then.
-	below      float32 // The height of what is below the list of tracks, in the last frame.
+	below      float32 // The height of what is below the list, in the last frame.
 
 	pos      position
 	fade     float32 // How far the faces have turned into their shortcuts, 0 to 1,
@@ -131,12 +133,22 @@ func showBar(b barState) {
 		ov.pausedAt = time.Now()
 	}
 	ov.bar, ov.settle = b, 4
+	if pop.ctx != nil {
+		pop.o.bar, pop.o.settle = b, 4
+	}
 	C.overlay_dirty()
 }
 
 // showPanel sets what the panel lists. It runs on the render owner.
 func showPanel(p panelState) {
-	o := &ov
+	ov.setPanel(p)
+	if pop.ctx != nil {
+		pop.o.setPanel(p)
+	}
+	C.overlay_dirty()
+}
+
+func (o *overlay) setPanel(p panelState) {
 	for i := range p.sides {
 		at := p.sides[i]
 		if len(o.panel.rows) == 0 || at != o.panel.sides[i] || p.rows[at].number != o.panel.rows[at].number {
@@ -147,7 +159,6 @@ func showPanel(p panelState) {
 		o.shownTrack = 0
 	}
 	o.panel, o.settle = p, 4
-	C.overlay_dirty()
 }
 
 // cancelDrag ends the drag of a release without putting it anywhere, if there is one.
@@ -254,7 +265,7 @@ func (o *overlay) takeScrollBar() {
 }
 
 func (o *overlay) init() {
-	imgui.CreateContext()
+	o.ctx = imgui.CreateContext()
 	io := imgui.CurrentIO()
 	io.SetConfigFlags(imgui.ConfigFlagsNoKeyboard)
 	io.SetIniFilename("")
@@ -355,7 +366,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	o.buildOutline(x, y, wide, high, scale/unit)
 	o.buildInfo(x, y, wide, high, low, scale/unit)
 	if o.fade > 0 {
-		o.buildList(x, y, wide, high, scale/unit, panel > 0)
+		o.buildList(x, y, wide, high, scale/unit, panel > 0 || pop.ctx != nil)
 	}
 	if o.bar.manual {
 		o.build(x, y, wide, high-low, scale/unit)
@@ -522,23 +533,38 @@ func text(color imgui.Vec4, s string) {
 	imgui.PopStyleColor()
 }
 
-// buildPanel is the list of releases, w x h at the window's right edge. The picture is
-// at fx, fy.
-func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k float32) {
+// panelStyle is how the panel looks, w wide at the scale k. It returns the scale that fits and
+// the space at the edges; done ends it.
+func panelStyle(w, k float32) (fit float32, pad imgui.Vec2, done func()) {
 	if k <= 0 {
 		k = 1
 	}
-	left := window.X - w
 	k = min(k, w/200) // A small window gets small text.
 	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
-	pad := imgui.NewVec2(8*k, 6*k)
+	pad = imgui.NewVec2(8*k, 6*k)
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(7*k, 3*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, 4*k))
 	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	defer imgui.PopStyleVarV(4)
 	imgui.PushStyleColorVec4(imgui.ColWindowBg, panelBack)
-	defer imgui.PopStyleColor()
+	return k, pad, func() { imgui.PopStyleColor(); imgui.PopStyleVarV(4) }
+}
+
+// beginPanel begins the ImGui window of the panel, w x h from left on.
+func (o *overlay) beginPanel(left, w, h float32) {
+	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
+	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
+	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
+		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoBringToFrontOnFocus|imgui.WindowFlagsNoFocusOnAppearing)
+	o.placed = append(o.placed, barRect{float64(left), 0, float64(left + w), float64(h)})
+}
+
+// buildPanel is the list of releases, w x h at the window's right edge. The picture is
+// at fx, fy.
+func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k float32) {
+	left := window.X - w
+	k, pad, done := panelStyle(w, k)
+	defer done()
 	if o.bar.moving != "" {
 		high := imgui.FrameHeight() + 2*pad.Y
 		h -= high
@@ -567,12 +593,8 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 			tip("The files of this title that are marked for deletion. They can be deleted there.")
 		})
 	}
-	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
-	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoBringToFrontOnFocus|imgui.WindowFlagsNoFocusOnAppearing)
+	o.beginPanel(left, w, h)
 	defer imgui.End()
-	o.placed = append(o.placed, barRect{float64(left), 0, float64(left + w), float64(h)})
 
 	o.heading(h > 300*k)
 	o.panelTabs()
@@ -585,19 +607,27 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	case o.panel.alone:
 		text(textBright, "Drop another file or a folder on the window to compare with this one.")
 	case h > 300*k: // A low window needs the room for the list.
-		text(textDim, "Click: on the right. Shift+click: on the left. Or drag one onto the picture.")
+		help := "Click: on the right. Shift+click: on the left."
+		if !o.window { // The mouse cannot take one from there to the other window.
+			help += " Or drag one onto the picture."
+		}
+		text(textDim, help)
 	}
 	imgui.PopTextWrapPos()
-	buttons := imgui.FrameHeight() + 2*imgui.CurrentStyle().ItemSpacing().Y
+	buttons := max(o.below, imgui.FrameHeight()+imgui.CurrentStyle().ItemSpacing().Y)
 	imgui.BeginChildStrV("list", imgui.NewVec2(0, -buttons), 0, 0)
 	for _, i := range inOrder(o.panel.rows) {
 		o.row(i, k)
 	}
 	o.takeScrollBar()
 	imgui.EndChild()
-	o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
-	o.flowButton(barHide)
-	o.film(fx, fy, fw, fh, k)
+	o.below = o.high(func() {
+		o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
+		o.placeButtons()
+	})
+	if !o.window {
+		o.film(fx, fy, fw, fh, k)
+	}
 }
 
 // buildEmpty is the window without a video, x, y, w, h.
@@ -664,7 +694,7 @@ func (o *overlay) row(i int, k float32) {
 		}
 		o.nameTip(cmp.Or(tagTip(tags, at.X+pad, at.Y+pad+line+gap+name), about))
 	}
-	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.cancelled.Load() {
+	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.window && !o.cancelled.Load() {
 		o.drag = i + 1
 		o.dragging.Store(true)
 	}
@@ -850,6 +880,7 @@ func injectWheel(lines float64) {
 //export frankenmuxOverlayShutdown
 func frankenmuxOverlayShutdown() {
 	platform.ready.Store(false)
+	popoutRelease()
 	buildShown.form, buildShown.list = buildForm{}, buildList{}
 	if !ov.glReady {
 		return

@@ -223,7 +223,7 @@ func sizeWith(natural [2]int, scale float64, room [2]int, strip, panel int) (siz
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyDumpOptions || key == keyInfo || key == keyFullscreen || key == keyPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
+	return size || key == keyDumpOptions || key == keyInfo || key == keyFullscreen || key == keyPanel || key == keyPullPanel || key == keyPutPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
 }
 
 // keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by

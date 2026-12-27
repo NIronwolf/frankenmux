@@ -150,6 +150,7 @@ func frankenmuxOverlayGeometry(id C.uintptr_t) {
 
 //export overlay_main_pump
 func overlay_main_pump() {
+	popoutPump()
 	if !platform.ready.Load() {
 		return
 	}
@@ -209,6 +210,7 @@ func destroyWindow(w *viewportWindow) {
 
 //export overlay_main_close
 func overlay_main_close() {
+	popoutClose()
 	if platform.main == nil {
 		return
 	}

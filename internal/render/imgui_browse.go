@@ -118,6 +118,7 @@ func titlesInPage() int { return max(1, int(titlesShown.page.Load())) }
 func forgetTitle() {
 	o := &ov
 	o.bar, o.panel = barState{}, panelState{}
+	pop.o.bar, pop.o.panel, pop.o.show, pop.o.shownTrack, pop.o.settle = barState{}, panelState{}, 0, 0, 4
 	o.pos = position{aim: -1}
 	buildShown.form = buildForm{}
 	o.show, o.shownTrack = 0, 0

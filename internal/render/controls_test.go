@@ -350,7 +350,7 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyInfo, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel} {
+	for _, key := range []int{keyDumpOptions, keyInfo, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel, keyPullPanel, keyPutPanel} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}

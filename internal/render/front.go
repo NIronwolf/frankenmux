@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -60,6 +61,29 @@ type session struct {
 	// As the person set them.
 	volume               int
 	muted, info, noPanel bool
+	panelOut             bool // The panel has a window of its own, if it is shown.
+}
+
+// rememberPanel has the panel where it was the last time. What it returns saves where it is.
+func (s *session) rememberPanel(o Options) func() {
+	if o.PanelFile == "" || o.Measure || !barBuilt {
+		return func() {}
+	}
+	was, err := readPanelPlace(o.PanelFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "frankenmux: where the panel was:", err)
+	}
+	s.panelOut = was.Out
+	popoutRemember(was)
+	return func() {
+		now := popoutPlace(panelPlace{Out: s.panelOut})
+		if now == was {
+			return
+		}
+		if err := now.write(o.PanelFile); err != nil {
+			fmt.Fprintln(os.Stderr, "frankenmux: where the panel is, is not saved:", err)
+		}
+	}
 }
 
 // waitForFiles waits until files are dropped on the window. There are none if it was closed.
@@ -228,7 +252,9 @@ func (s *session) browse(o *Options, b *browser) error {
 		// each title.
 		onMain(func() {
 			C.show_row()
-			C.show_panel(1)
+			if !s.panelOut {
+				C.show_panel(1)
+			}
 			if o.Width == 0 {
 				center := C.int(1)
 				if s.shown {
@@ -242,6 +268,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		})
 		s.sized, s.shown = true, true
+		popoutShow(!s.noPanel && s.panelOut)
 	}
 	if o.Fullscreen {
 		onMainTop(func() { C.fullscreen() })
@@ -320,6 +347,9 @@ func (s *session) browse(o *Options, b *browser) error {
 			return nil
 		case keyFullscreen:
 			onMainTop(func() { C.fullscreen() })
+		case keyPutPanel:
+			s.panelOut = false
+			placePanel(!s.noPanel, false)
 		case keyHelp:
 			help.press(time.Now())
 		case keyHelpUp:

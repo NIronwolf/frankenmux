@@ -22,10 +22,12 @@ import (
 // Keys of the panel, as GLFW codes. Up and Down change the right side, which is the
 // one that is tried out; Shift means the left one.
 const (
-	keyNextRelease = 264 // Down
-	keyPrevRelease = 265 // Up
-	keySwapSides   = 88  // X
-	keyPanel       = 67  // C, for choices.
+	keyNextRelease = 264  // Down
+	keyPrevRelease = 265  // Up
+	keySwapSides   = 88   // X
+	keyPanel       = 67   // C, for choices.
+	keyPullPanel   = 1460 // The panel gets its own window,
+	keyPutPanel    = 1461 // and is beside the picture again.
 
 	// What the mouse asks for in the panel: these plus the number of a release. They
 	// are past every key.
