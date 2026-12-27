@@ -310,10 +310,16 @@ func (c *core) command(async bool, args ...string) error {
 		c.completionNeedsRestart = args[0] != "frame-step"
 		c.completionRestart, c.completionSerial = c.restarts, c.serial
 	}
-	if !normalized && len(args) > 2 && args[0] == "seek" && strings.Contains(args[2], "absolute") {
+	if len(args) > 2 && args[0] == "seek" && strings.Contains(args[2], "absolute") {
 		target, e := strconv.ParseFloat(args[1], 64)
 		if e == nil {
-			target, _ = c.mapping().Target(target + c.offset)
+			if !normalized {
+				s = c.mapping()
+				target, _ = s.Target(target + c.offset)
+			}
+			if strings.Contains(args[2], "exact") {
+				target = earlyAim(s, target)
+			}
 			args[1] = strconv.FormatFloat(target, 'f', 9, 64)
 		}
 	}

@@ -35,3 +35,27 @@ func TestAdjacentDisplayedPicture(t *testing.T) {
 		})
 	}
 }
+
+// Where an exact seek lands, by mpv's rule: the first picture that starts no more than 5 ms before the aim.
+func TestEarlyAim(t *testing.T) {
+	for _, fps := range []float64{24000. / 1001, 24, 25, 50, 60000. / 1001, 60} {
+		s := timeline.Source{FPS: fps, End: 100}
+		for _, behind := range []float64{-.004, 0, .004, .007, .008} { // Of the count, in seconds. At 60 a second 9.2 ms is the most, less the rounding to milliseconds.
+			for want := 1; want < 200; want++ { // Picture 0 is the start itself.
+				aim := earlyAim(s, float64(want)/fps)
+				got := 0
+				for math.Round((float64(got)/fps-behind)*1000)/1000 < aim-.005 {
+					got++
+				}
+				if got != want {
+					t.Fatalf("%.3f pictures a second, %.0f ms behind the count: a seek to picture %d shows %d", fps, behind*1000, want, got)
+				}
+			}
+		}
+	}
+	for name, s := range map[string]timeline.Source{"packet times": {FPS: 24, Frames: timeline.Timeline{{Start: 0, End: 2}}}, "no constant rate": {FPS: 24, Variable: true}, "no rate": {}} {
+		if got := earlyAim(s, 1); got != 1 {
+			t.Errorf("%s: the aim went from 1 to %v", name, got)
+		}
+	}
+}

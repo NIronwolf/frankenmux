@@ -94,6 +94,57 @@ func TestDragLandsExactly(t *testing.T) {
 	})
 }
 
+// A jump before the full scan is counted, and mpv takes the first picture less than 5 ms
+// before the place it is given. In a file joined from pieces the times can run further
+// behind the count than that. Each picture is told by its own number. Hidden window, about 15 seconds.
+func TestExactJumpBeforeFullScan(t *testing.T) {
+	guiSampledEnabled(t)
+	const pictures, late = 24 * 40, 24 * 10
+	spec := testmedia.Spec{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Frames: pictures, VisualSync: true}
+	base := syncGenerate(t, "drag-lands", spec)
+	coded := func(gop string) string {
+		once := syncTranscode(t, "early-aim-once-"+gop, "-i", base, "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-bf", "0", "-g", gop)
+		return syncTranscode(t, "early-aim-"+gop, "-i", once, "-c", "copy", "-bsf:v", fmt.Sprintf("setts=ts='TS-if(gte(N,%d),0.007/TB,0)'", late))
+	}
+	o := Options{Paths: [2]string{coded("240"), coded("200")}, IdentityCorrespondence: true, IndexDelay: 12, AutoSync: true}
+	runAnchorExercise(t, o, func(r anchorRig) error {
+		shows := func(when string, want int) error {
+			for i := range r.cs {
+				if at := r.cs[i].framePTS(); r.ids()[i] != want || math.Round(at*24) != float64(want) {
+					return fmt.Errorf("%s: pictures %v, side %d is said to be at %.4f s; want picture %d", when, r.ids(), i, at, want)
+				}
+			}
+			return nil
+		}
+		to := func(picture int) error {
+			barSeek.Store(&barPlace{(float64(picture) + .5) / 24, false})
+			return errFirst(r.dispatch(keySeekTo, 0), shows("a jump", picture))
+		}
+		for _, picture := range []int{0, 100, late - 1, late, 528, 700, pictures - 1} {
+			if e := to(picture); e != nil {
+				return e
+			}
+			for _, way := range []int{1, 1, -1, -1, -1, 1} {
+				if at := r.ids()[0] + way; at >= 0 && at < pictures {
+					if e := errFirst(r.dispatch(45+way, 0), shows(fmt.Sprintf("a step by %d", way), at)); e != nil {
+						return e
+					}
+				}
+			}
+		}
+		if e := to(pictures - 1); e != nil {
+			return e
+		}
+		if len(r.cs[0].src.Timeline) > 0 || len(r.cs[1].src.Timeline) > 0 {
+			return fmt.Errorf("the full scan was in force already, so the test shows nothing")
+		}
+		if e := r.waitFor(20*time.Second, "the full scan", func() bool { return len(r.cs[0].src.Timeline) > 0 }); e != nil {
+			return e
+		}
+		return errFirst(shows("the last picture after the scan", pictures-1), r.dispatch(44, 0), shows("a step back from it", pictures-2))
+	})
+}
+
 // The position bar with the ordinary main loop: while it is dragged each side shows
 // keyframes and nothing says that they match, and where it is let go both sides show what a
 // click there shows. It logs how fast the picture follows. Visible window, about half a minute.
@@ -269,10 +320,15 @@ func TestTransportDrag(t *testing.T) {
 		t.Error("the drag switched playback off")
 	}
 	mouse(.4, false)
-	until("the end of the drag in playback", func() bool { p := last()[0]; return p > 9540 && p < 9700 })
+	// A pair of keyframes can still be from the drag: 9600 is one on both sides.
+	landed := 0
+	until("the end of the drag in playback", func() bool {
+		landed = last()[0]
+		return near(.4)() && landed%240 != 0 && landed%200 != 0
+	})
 	rest()
-	if p := last(); p[0] != p[1] || p[0] < 9600 || !playing() {
-		t.Errorf("after a drag in playback: pictures %v, playing %t", p, playing())
+	if p := last(); p[0] != p[1] || p[0] < landed+5 || !playing() {
+		t.Errorf("after a drag in playback: pictures %v, half a second after %d, playing %t", p, landed, playing())
 	}
 	seen.Lock()
 	if n := len(seen.claims); n > 0 {
