@@ -784,7 +784,7 @@ func TestBuildForm(t *testing.T) {
 }
 
 func listedFile(lib *titles.Library, path string) titles.File {
-	p, _ := lib.Places([]string{path})
+	p := lib.Places([]string{path})
 	return p[0].File
 }
 

@@ -28,7 +28,16 @@ type Keep struct {
 	// Commentary is what the person said about sound tracks, kept or not: whether this one,
 	// from 0, is a commentary. It alone keeps nothing.
 	Commentary map[int]bool `json:"commentary,omitempty"`
+
+	// Unsettled says what does not count, as another version has it too. That is never saved.
+	Unsettled Unsettled `json:"-"`
 }
+
+// Unsettled is what several versions of a title have where only one can: the picked picture, the
+// default sound track and the default subtitle track. That is so when versions come together
+// from two groups. Kept reports it, and what is given back to SetKept with it stays as it is
+// until the person has chosen again.
+type Unsettled struct{ Picture, Sound, Subtitle bool }
 
 // Sound is a kept sound track.
 type Sound struct {
@@ -74,6 +83,9 @@ func (k Keep) empty() bool { return k.Reason() == "" && len(k.Commentary) == 0 }
 
 // Reason is why the version cannot be marked, "" if nothing is kept of it.
 func (k Keep) Reason() string {
+	if k.Picture && k.Unsettled.Picture {
+		return "Two versions are picked, from two groups of folders, so neither pick counts. Pick one again first"
+	}
 	var what []string
 	are := "is"
 	if k.Picture {
@@ -147,6 +159,53 @@ func (l *Library) keepLocked(f cleanup.File) Keep {
 	return Keep{}
 }
 
+func (k Keep) defaultSound() bool {
+	return slices.ContainsFunc(k.Sounds, func(s Sound) bool { return s.Default })
+}
+
+func (k Keep) defaultSubtitle() bool {
+	return slices.ContainsFunc(k.Subtitles, func(s Subtitle) bool { return s.Default })
+}
+
+// unsettledLocked reports of what there are several among the versions of the title of a file
+// and those at beside, which are compared with it.
+func (l *Library) unsettledLocked(path string, beside []string) Unsettled {
+	files := map[string]File{}
+	for _, group := range l.groupLocked() {
+		here := slices.ContainsFunc(group, func(f File) bool { return f.Path == path })
+		for _, f := range group {
+			if here || slices.Contains(beside, f.Path) {
+				files[f.Path] = f
+			}
+		}
+	}
+	var pictures, sounds, subtitles int
+	for _, f := range files {
+		k := l.keepLocked(shown(f))
+		if k.Picture {
+			pictures++
+		}
+		if k.defaultSound() {
+			sounds++
+		}
+		if k.defaultSubtitle() {
+			subtitles++
+		}
+	}
+	return Unsettled{pictures > 1, sounds > 1, subtitles > 1}
+}
+
+// drop takes away the picked picture, or that a track is the default.
+func (k *Keep) drop(picture, sound, subtitle bool) {
+	k.Picture = k.Picture && !picture
+	for i := range k.Sounds {
+		k.Sounds[i].Default = k.Sounds[i].Default && !sound
+	}
+	for i := range k.Subtitles {
+		k.Subtitles[i].Default = k.Subtitles[i].Default && !subtitle
+	}
+}
+
 // needed is the rule for package cleanup.
 func (l *Library) needed(f cleanup.File) error {
 	l.mu.Lock()
@@ -154,7 +213,9 @@ func (l *Library) needed(f cleanup.File) error {
 	if err := l.readMarksLocked(); err != nil {
 		return errors.New("It cannot be read which versions are kept for the final file")
 	}
-	if why := l.keepLocked(f).Reason(); why != "" {
+	k := l.keepLocked(f)
+	k.Unsettled = l.unsettledLocked(f.Path, nil)
+	if why := k.Reason(); why != "" {
 		return errors.New(why)
 	}
 	return nil
@@ -175,12 +236,16 @@ func (l *Library) Kept(paths []string) []Keep {
 				out[i] = l.keepLocked(shown(file))
 			}
 		}
+		out[i].Unsettled = l.unsettledLocked(p, paths)
+		out[i].Unsettled.Picture = out[i].Unsettled.Picture && out[i].Picture
+		out[i].Unsettled.Sound = out[i].Unsettled.Sound && out[i].defaultSound()
+		out[i].Unsettled.Subtitle = out[i].Unsettled.Subtitle && out[i].defaultSubtitle()
 	}
 	return out
 }
 
 // SetKept saves what is kept of files, by path; an empty Keep lets one go. Files that are
-// not in the list are left out. A title has one picture, one default sound track and
+// not in the list are left out. Give all versions that were asked for with Kept. A title has one picture, one default sound track and
 // one default subtitle track, so these replace those of its other versions.
 func (l *Library) SetKept(files map[string]Keep) {
 	l.mu.Lock()
@@ -243,26 +308,29 @@ func (l *Library) setKeptLocked(files map[string]Keep) {
 				continue
 			}
 			k = k.clone()
+			u := k.Unsettled
+			k.Unsettled = Unsettled{}
 			add = append(add, kept{cleanup.Original(f.Path), f.Size, f.Time, k})
-			picture = picture || k.Picture
-			sound = sound || slices.ContainsFunc(k.Sounds, func(s Sound) bool { return s.Default })
-			subtitle = subtitle || slices.ContainsFunc(k.Subtitles, func(s Subtitle) bool { return s.Default })
+			picture = picture || k.Picture && !u.Picture
+			sound = sound || k.defaultSound() && !u.Sound
+			subtitle = subtitle || k.defaultSubtitle() && !u.Subtitle
 		}
 		if len(add) == 0 {
 			continue
 		}
-		m := l.marks[key]
-		for i := range m.Kept {
-			k := &m.Kept[i]
-			k.Picture = k.Picture && !picture
-			for j := range k.Sounds {
-				k.Sounds[j].Default = k.Sounds[j].Default && !sound
+		for at, m := range l.marks {
+			for i := range m.Kept {
+				k := &m.Kept[i]
+				// Only of those that are in this title now, wherever that was saved.
+				if slices.ContainsFunc(group, func(f File) bool { return k.is(shown(f)) }) {
+					k.drop(picture, sound, subtitle)
+				}
 			}
-			for j := range k.Subtitles {
-				k.Subtitles[j].Default = k.Subtitles[j].Default && !subtitle
-			}
+			m.Kept = slices.DeleteFunc(m.Kept, func(k kept) bool { return k.empty() })
+			l.marks[at] = m
 		}
-		m.Kept = append(slices.DeleteFunc(m.Kept, func(k kept) bool { return k.empty() }), add...)
+		m := l.marks[key]
+		m.Kept = append(m.Kept, add...)
 		l.marks[key] = m
 	}
 	l.save(l.marksPath(), l.marks)

@@ -163,7 +163,7 @@ func TestPlace(t *testing.T) {
 		}
 	}
 	version := func(path string) (f titles.File, ok bool) {
-		places, _ := l.Places([]string{path})
+		places := l.Places([]string{path})
 		return places[0].File, places[0].File.Path != ""
 	}
 	for range 200 {

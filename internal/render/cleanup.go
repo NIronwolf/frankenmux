@@ -53,13 +53,13 @@ type fileCare struct {
 	shown  bool   // There is a list of titles, and it is known what it says of the file.
 	off    string // Why it cannot be marked or moved, "" if it can.
 	main   bool   // It is in the main library.
-	move   bool   // It is not, and there is one.
+	move   bool   // It is not, and its group has one.
 	moving string // How far it is with the move.
 }
 
-// careOf is that for a file. main is that there is a main library.
-func careOf(p titles.Place, main bool, now titles.Moving) fileCare {
-	c := fileCare{shown: true, main: p.Main, move: main && !p.Main}
+// careOf is that for a file.
+func careOf(p titles.Place, now titles.Moving) fileCare {
+	c := fileCare{shown: true, main: p.Main, move: p.HasOne && !p.Main}
 	switch {
 	case p.Moving:
 		c.off, c.moving = "It is being moved to the main library", "Waiting to be moved"

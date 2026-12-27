@@ -178,7 +178,7 @@ func TestMoves(t *testing.T) {
 	}
 	l := Open(o)
 	l.Start()
-	for _, f := range []Folder{{lib, Generic, true}, {recycle, Generic, false}} {
+	for _, f := range []Folder{{lib, Generic, true, ""}, {recycle, Generic, false, ""}} {
 		if err := l.Put("", f); err != nil {
 			t.Fatal(err)
 		}
@@ -204,8 +204,8 @@ func TestMoves(t *testing.T) {
 			t.Errorf("marked while it moves: %v", err)
 		}
 	}
-	if at, main := l.Places([]string{second.Path, filepath.Join(lib, "Buck", "big_buck_bunny.mkv"), filepath.Join(state, "x.mkv")}); !main || !at[0].Moving || at[0].Main || at[0].File.Path != second.Path || !at[1].Main || at[1].Moving || at[2].Folder {
-		t.Errorf("%+v, %t", at, main)
+	if at := l.Places([]string{second.Path, filepath.Join(lib, "Buck", "big_buck_bunny.mkv"), filepath.Join(state, "x.mkv")}); !at[0].HasOne || !at[2].HasOne || !at[0].Moving || at[0].Main || at[0].File.Path != second.Path || !at[1].Main || at[1].Moving || at[2].Folder {
+		t.Errorf("%+v", at)
 	}
 	goOn <- true
 	<-began
@@ -257,7 +257,7 @@ func TestCheck(t *testing.T) {
 	put(t, root, "Amber Road (1999) 1.mkv", "changed")
 	b := put(t, root, "Amber Road (1999) 3.mkv", "new")
 	l.Check([]string{a, b, root, filepath.Join(state, "titles.json")})
-	at, _ := l.Places([]string{a, b})
+	at := l.Places([]string{a, b})
 	if at[0].File.Size != 7 || at[1].File.Path != b || len(l.View().Titles[0].Versions) != 3 {
 		t.Errorf("%+v, %+v", at, l.View().Titles)
 	}
@@ -280,13 +280,13 @@ func TestChanged(t *testing.T) {
 	l := Open(o)
 	defer l.Close()
 	l.Start()
-	for _, f := range []Folder{{lib, Movies, true}, {recycle, Movies, false}} {
+	for _, f := range []Folder{{lib, Movies, true, ""}, {recycle, Movies, false, ""}} {
 		if err := l.Put("", f); err != nil {
 			t.Fatal(err)
 		}
 	}
 	settled(t, l)
-	file := func(path string) File { at, _ := l.Places([]string{path}); return at[0].File }
+	file := func(path string) File { at := l.Places([]string{path}); return at[0].File }
 	check := func(what string, want ...string) {
 		t.Helper()
 		if !slices.Equal(told, want) || len(want) > 0 && beside < 2 {

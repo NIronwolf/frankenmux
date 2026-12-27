@@ -22,12 +22,13 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
-// Folder is one that the person added. Folders of the same kind are one group: the
-// versions of a title can be in any of them.
+// Folder is one that the person added. The versions of a title can be in any folder of its
+// group.
 type Folder struct {
-	Path string `json:"path"`
-	Kind Kind   `json:"kind"`
-	Main bool   `json:"main,omitempty"` // The main library; one folder at most.
+	Path  string `json:"path"`
+	Kind  Kind   `json:"kind"`            // That of the group.
+	Main  bool   `json:"main,omitempty"`  // The main library of the group; one folder at most.
+	Group string `json:"group,omitempty"` // The ID of the group.
 }
 
 // File is one version, as it was when it was last looked at.
@@ -49,7 +50,8 @@ type File struct {
 // Title is a film or anything else that there is more than one version of, or was before
 // the others were marked for deletion. Only Marked has the marked ones.
 type Title struct {
-	Key      string
+	Key      string // With the group in it: a film in two groups is two titles.
+	Group    string // The ID of the group.
 	Name     string
 	Year     int // 0 if the names do not say.
 	Versions []File
@@ -73,6 +75,7 @@ type FolderState struct {
 // View is what there is to show. It never changes; a new one takes its place.
 type View struct {
 	Titles     []Title // By name.
+	Groups     []Group
 	Folders    []FolderState
 	Marked     []Marked // All files marked for deletion, by title, and their size.
 	MarkedSize int64
@@ -138,8 +141,10 @@ type Library struct {
 	wake   chan struct{} // Something changed.
 
 	mu      sync.Mutex // Guards what follows.
+	groups  []Group
 	folders []*folder
 	moves   moves
+	placing int            // Final files that are on their way to their folder.
 	held    map[string]int // By how many builds.
 	marks   map[string]mark
 	unsaved bool
@@ -152,8 +157,7 @@ func Open(o Options) *Library {
 	}
 	l := &Library{o: o, clean: cleanup.Cleaner{Dir: o.Data, Warn: o.Warn, Rename: o.Rename}, wake: make(chan struct{}, 1), held: map[string]int{}, marks: map[string]mark{}}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
-	var list []Folder
-	l.load(l.foldersPath(), &list)
+	list := l.readFolders()
 	l.load(l.marksPath(), &l.marks)
 	var c cached
 	l.load(l.cachePath(), &c)
@@ -178,9 +182,8 @@ type cached struct {
 	Folders map[string][]File
 }
 
-func (l *Library) foldersPath() string { return filepath.Join(l.o.Config, "folders.json") }
-func (l *Library) marksPath() string   { return filepath.Join(l.o.Data, "titles.json") }
-func (l *Library) cachePath() string   { return filepath.Join(l.o.Cache, "titles.json") }
+func (l *Library) marksPath() string { return filepath.Join(l.o.Data, "titles.json") }
+func (l *Library) cachePath() string { return filepath.Join(l.o.Cache, "titles.json") }
 
 func (l *Library) load(path string, to any) {
 	b, err := os.ReadFile(path)
@@ -276,17 +279,21 @@ func CheckFolder(path string) (string, error) {
 	return path, nil
 }
 
-// Put adds a folder, whose path is from CheckFolder, or puts it in the place of the one
-// at was.
+// Put adds a folder that CheckFolder and CheckPut have nothing against, or puts it in the place of the one
+// at was. It goes into to.Group, or without one of that kind into the usual one of its kind.
 func (l *Library) Put(was string, to Folder) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.fixedLocked(); err != nil {
+		return err
+	}
 	if to.Path != was && l.folder(to.Path) != nil {
 		return errors.New("this folder is in the list already")
 	}
+	to = l.groupedLocked(to)
 	if to.Main {
 		for _, f := range l.folders {
-			f.Main = false
+			f.Main = f.Main && f.Group != to.Group
 		}
 	}
 	old := l.folder(was)
@@ -298,7 +305,7 @@ func (l *Library) Put(was string, to Folder) error {
 				old.files[p] = file
 			}
 		}
-		old.Kind, old.Main = to.Kind, to.Main // Not the path: the scan reads it without the lock.
+		old.Kind, old.Main, old.Group = to.Kind, to.Main, to.Group // Not the path: the scan reads it without the lock.
 	default:
 		f := &folder{Folder: to, files: map[string]File{}}
 		if old == nil {
@@ -317,9 +324,12 @@ func (l *Library) Put(was string, to Folder) error {
 }
 
 // Remove forgets a folder. Its files stay as they are.
-func (l *Library) Remove(path string) {
+func (l *Library) Remove(path string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.fixedLocked(); err != nil {
+		return err
+	}
 	if f := l.folder(path); f != nil {
 		if f.stop != nil {
 			f.stop()
@@ -328,6 +338,7 @@ func (l *Library) Remove(path string) {
 		l.unsaved = true
 		l.foldersChanged()
 	}
+	return nil
 }
 
 func (l *Library) folder(path string) *folder {
@@ -340,11 +351,7 @@ func (l *Library) folder(path string) *folder {
 }
 
 func (l *Library) foldersChanged() {
-	list := make([]Folder, len(l.folders))
-	for i, f := range l.folders {
-		list[i] = f.Folder
-	}
-	l.save(l.foldersPath(), list)
+	l.saveGroupsLocked()
 	l.buildLocked()
 	l.changed()
 }
@@ -428,44 +435,50 @@ func (l *Library) build() {
 }
 
 // groupLocked puts the files together that belong to one title, by its key. Marked ones
-// are among them.
+// are among them. Only files of one group come together.
 func (l *Library) groupLocked() map[string][]File {
-	// A file that is in two of the folders counts once, for the inner one.
+	// A file that is in two of the folders counts once, for the inner one, and so for the
+	// group of that.
 	inner := slices.Clone(l.folders)
 	slices.SortStableFunc(inner, func(a, b *folder) int { return cmp.Compare(len(b.Path), len(a.Path)) })
 	nested := false
 	for i, f := range inner {
 		for _, g := range inner[i+1:] {
-			nested = nested || strings.HasPrefix(f.Path, g.Path+string(filepath.Separator))
+			nested = nested || within(g.Path, f.Path)
 		}
 	}
 	groups := map[string][]File{}
 	ids := map[string]string{} // The IMDb ID that goes with a title and year; "" if there are several.
-	each := func(do func(file File)) {
+	each := func(do func(prefix string, file File)) {
 		seen := map[string]bool{}
-		for _, f := range inner {
+		for i, f := range inner {
+			prefix := keyPrefix(f.Folder)
 			for _, file := range f.files {
 				if nested {
 					if seen[file.Path] {
 						continue
 					}
 					seen[file.Path] = true
+					// The inner folder may not have been walked yet.
+					if slices.ContainsFunc(inner[:i], func(g *folder) bool { return g.Group != f.Group && within(g.Path, file.Path) }) {
+						continue
+					}
 				}
-				do(file)
+				do(prefix, file)
 			}
 		}
 	}
-	each(func(file File) {
+	each(func(prefix string, file File) {
 		if n := file.name; n.id != "" {
-			if id, ok := ids[n.key]; ok && id != n.id {
-				ids[n.key] = ""
+			if id, ok := ids[prefix+n.key]; ok && id != n.id {
+				ids[prefix+n.key] = ""
 			} else {
-				ids[n.key] = n.id
+				ids[prefix+n.key] = n.id
 			}
 		}
 	})
-	each(func(file File) {
-		key := cmp.Or(file.name.id, ids[file.name.key], file.name.key)
+	each(func(prefix string, file File) {
+		key := prefix + cmp.Or(file.name.id, ids[prefix+file.name.key], file.name.key)
 		groups[key] = append(groups[key], file)
 	})
 	return groups
@@ -473,18 +486,18 @@ func (l *Library) groupLocked() map[string][]File {
 
 // buildLocked makes the view.
 func (l *Library) buildLocked() {
-	v := &View{}
+	v := &View{Groups: slices.Clone(l.groups)}
 	for key, files := range l.groupLocked() {
 		versions, marked := split(files)
 		largestFirst(versions)
-		title := Title{Key: key, Versions: versions, Marked: marked, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(versions))}
+		title := Title{Key: key, Group: l.ownerLocked(files[0].Path).Group, Versions: versions, Marked: marked, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(versions))}
 		for _, file := range slices.Concat(versions, marked) {
 			if n := file.name; title.Name == "" || title.Year == 0 && n.year != 0 {
 				title.Name, title.Year = n.title, n.year
 			}
 		}
 		for _, file := range marked {
-			v.Marked = append(v.Marked, Marked{file, key, title.Name, title.Year, versions})
+			v.Marked = append(v.Marked, Marked{file, key, title.Group, title.Name, title.Year, versions})
 			v.MarkedSize += file.Size
 		}
 		if len(versions) == 0 {

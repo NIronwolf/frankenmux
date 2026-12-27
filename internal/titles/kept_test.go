@@ -49,7 +49,7 @@ func TestKept(t *testing.T) {
 	settled(t, l)
 	file := func(p string) File {
 		t.Helper()
-		places, _ := l.Places([]string{p})
+		places := l.Places([]string{p})
 		if places[0].File.Path == "" {
 			t.Fatalf("%s is not in the list", p)
 		}

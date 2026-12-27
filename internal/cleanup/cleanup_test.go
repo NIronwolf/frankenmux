@@ -607,3 +607,48 @@ func TestKept(t *testing.T) {
 		t.Errorf("%+v, %v", moved, err)
 	}
 }
+
+// A folder of one group can lead to the main library of another, by a link. What is there
+// stays as protected as in its own group.
+func TestMainOfAnotherGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need rights there")
+	}
+	p := newPlace(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(p.main, link); err != nil {
+		t.Fatal(err)
+	}
+	p.put(filepath.Join(p.main, "Film", "a.mkv"), "one")
+	p.put(filepath.Join(p.main, "Film", "c.mkv"), "three")
+	a, c := p.now(filepath.Join(link, "Film", "a.mkv")), p.now(filepath.Join(link, "Film", "c.mkv"))
+	b := p.put(filepath.Join(p.recycle, "b.mkv"), "two")
+	own := t.TempDir()
+	title := func(main string, v ...File) Title {
+		return Title{Versions: v, Folders: []string{link, p.recycle, p.main, own}, Main: main, Mains: []string{filepath.Join(own, "away"), p.main}}
+	}
+	for _, main := range []string{"", own} {
+		p.refused("no other is there", ErrMain.Error(), func() error { return second(p.c.Mark(title(main, a, b), a)) })
+	}
+	p.refused("moved out", "of another group", func() error { return second(p.c.Move(context.Background(), title(own, a, b), a, nil)) })
+	if _, err := p.c.Mark(title("", a, b), b); err != nil {
+		t.Errorf("one that is not there: %v", err)
+	}
+	if _, err := p.c.Mark(title("", a, c), a); err != nil {
+		t.Errorf("beside another that is there: %v", err)
+	}
+}
+
+// A folder that is there already is not used if it is another one of the person's, neither when
+// it is only asked for nor when it is to be made.
+func TestFolderOfAnother(t *testing.T) {
+	p := newPlace(t)
+	a := p.put(filepath.Join(p.recycle, "Blue (2002)", "a.mkv"), "one")
+	title := p.title(a)
+	theirs := filepath.Join(p.main, "Blue (2002)")
+	p.put(filepath.Join(theirs, "b.mkv"), "two")
+	title.Folders = append(title.Folders, theirs)
+	for _, create := range []bool{false, true} {
+		p.refused("the folder of another group", "not a part of the main library", func() error { _, _, err := Folder(title, a.Path, create); return err })
+	}
+}

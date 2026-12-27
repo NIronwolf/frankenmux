@@ -200,9 +200,13 @@ func (s *session) browse(o *Options, b *browser) error {
 		err  error
 	}
 	checks := make(chan checked, 1)
-	check := func(form int, path string) {
+	check := func(form int, was string, to titles.Folder) {
 		go func() { // Not waited for at the end: a share that is away can take its time.
-			full, err := titles.CheckFolder(path)
+			full, err := titles.CheckFolder(to.Path)
+			if err == nil {
+				to.Path = full
+				err = s.lib.CheckPut(was, to)
+			}
 			select {
 			case checks <- checked{form, full, err}:
 			case <-ctx.Done():
@@ -367,7 +371,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		case keyFormAdd:
 			if b.enter(enteredForm()) {
-				check(b.form.id, b.form.Path)
+				check(b.form.id, b.form.was, b.form.Folder)
 			}
 		case keyFormCancel:
 			closeChooser()

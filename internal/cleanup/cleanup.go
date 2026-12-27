@@ -52,8 +52,9 @@ type File struct {
 type Title struct {
 	Versions []File // Those not marked, as the list has them. The file in question can be among them.
 	Marked   []string
-	Folders  []string // All of the person's folders. A file belongs to the innermost.
-	Main     string   // The one that is the main library, or "".
+	Folders  []string // All of the person's folders, of every group. A file belongs to the innermost.
+	Main     string   // The one that is the main library of the title's group, or "".
+	Mains    []string // The main libraries of the other groups. Nothing is moved out of these.
 	// MainUsed says that the list has files in the main library. If that is empty now, its
 	// disk or share is not connected.
 	MainUsed bool
@@ -184,11 +185,12 @@ func mayMark(t Title, path string, self fs.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	if !p.inMain(path) {
+	home := p.home(path)
+	if home == nil {
 		return nil
 	}
 	for _, v := range left {
-		if p.inMain(v) {
+		if h := p.home(v); h != nil && os.SameFile(h, home) {
 			return nil
 		}
 	}
@@ -404,6 +406,7 @@ func (c *Cleaner) log(what string, size int64, paths ...string) {
 // not by their paths, since one can be reached in several ways.
 type places struct {
 	main    fs.FileInfo // nil if there is none.
+	mains   []fs.FileInfo
 	folders []fs.FileInfo
 }
 
@@ -411,6 +414,12 @@ func newPlaces(t Title) (p places, err error) {
 	if t.Main != "" {
 		if p.main, err = os.Stat(t.Main); err != nil {
 			return p, fmt.Errorf("The main library folder cannot be read: %w", err)
+		}
+	}
+	// One of another group that cannot be read now holds no file that can.
+	for _, f := range t.Mains {
+		if s, err := os.Stat(f); err == nil {
+			p.mains = append(p.mains, s)
 		}
 	}
 	for _, f := range t.Folders {
@@ -430,10 +439,18 @@ func (p places) isFolder(s fs.FileInfo) bool {
 	return false
 }
 
-// inMain reports whether the innermost of the folders around a file is the main library.
+// inMain reports whether the innermost of the folders around a file is the main library of
+// the title's group.
 func (p places) inMain(path string) bool {
-	if p.main == nil {
-		return false
+	h := p.home(path)
+	return h != nil && p.main != nil && os.SameFile(h, p.main)
+}
+
+// home is the innermost of the folders around a file if that is a main library, of whichever
+// group, or nil. A folder of one group can lead to the main library of another by a link.
+func (p places) home(path string) fs.FileInfo {
+	if p.main == nil && len(p.mains) == 0 {
+		return nil
 	}
 	dir := filepath.Dir(path)
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
@@ -441,16 +458,21 @@ func (p places) inMain(path string) bool {
 	}
 	for {
 		if s, err := os.Stat(dir); err == nil {
-			if os.SameFile(s, p.main) {
-				return true
+			if p.main != nil && os.SameFile(s, p.main) {
+				return p.main
+			}
+			for _, m := range p.mains {
+				if os.SameFile(s, m) {
+					return m
+				}
 			}
 			if p.isFolder(s) {
-				return false
+				return nil
 			}
 		}
 		up := filepath.Dir(dir)
 		if up == dir {
-			return false
+			return nil
 		}
 		dir = up
 	}

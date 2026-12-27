@@ -241,7 +241,7 @@ func TestBrowseTitles(t *testing.T) {
 	click("Form add")
 	until("the folder", func() bool {
 		f := folders()
-		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: state, Kind: titles.Generic, Main: true}
+		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: state, Kind: titles.Generic, Main: true, Group: "generic"}
 	})
 
 	// Changed with the keys: the text, Tab, and Enter.
@@ -264,7 +264,7 @@ func TestBrowseTitles(t *testing.T) {
 	press(keyEnter)
 	until("changed", func() bool {
 		f := folders()
-		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: dir, Kind: titles.Generic}
+		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: dir, Kind: titles.Generic, Group: "generic"}
 	})
 	click("Edit 0")
 	until("the form once more", func() bool { return form().id != 0 })

@@ -1123,7 +1123,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	board := newSoundBoard()
 	board.volume, board.muted = s.volume, s.muted
 	subs := newSubtitleBoard()
-	kept := func(i int) titles.Keep { return keepOf(i, picked, &board, &subs) }
+	var unsettled []int // See takePick.
+	kept := func(i int) titles.Keep { return keepWith(i, picked, unsettled, &board, &subs) }
 	var trackLines func() []trackRow // Set below.
 	var listed []trackRow            // As the panel has them.
 	var known, heard *libraryState   // What the list of titles says, and that as it came from there.
@@ -3809,11 +3810,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	}
 	// takeChoices shows what was kept the last time. What the person chose since goes first.
 	takeChoices := func(before []keptOnce) {
+		known := keptKnown
 		for i := keptKnown; i < len(before); i++ {
 			choices.known(releases[i], before[i].Keep)
-			if before[i].Picture && picked < 0 {
-				picked = i
+			if u := before[i].Unsettled; u != (titles.Unsettled{}) {
+				word.post(time.Now(), unsettledText)
 			}
+			picked, unsettled = takePick(i, before[i].Keep, picked, unsettled, known)
 			board.restore(i, before[i].Keep)
 			if gone := subs.restoreSubtitles(i, before[i].Keep, before[i].files); gone != "" {
 				word.post(time.Now(), "The kept subtitle file \""+gone+"\" is gone, so it is not kept any more.")
@@ -3872,7 +3875,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for i, p := range releases {
 			c := fileCare{}
 			if place, ok := known.places[p]; ok {
-				c = careOf(place, known.main, known.moving)
+				c = careOf(place, known.moving)
 			}
 			changed = changed || c != rows[i].care
 			rows[i].care = c
@@ -3897,8 +3900,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		// The list knows this already, and says so in a moment.
 		now := *known
 		now.places = maps.Clone(now.places)
+		hasOne := now.places[from].HasOne
 		delete(now.places, from)
-		now.places[f.Path] = titles.Place{File: f, Folder: true, Main: main}
+		now.places[f.Path] = titles.Place{File: f, Folder: true, Main: main, HasOne: hasOne}
 		known = &now
 		watch.open(slices.Clone(releases))
 		arrange()
@@ -4228,7 +4232,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if mark == picked {
 				mark = -1
 			}
-			picked = mark
+			picked, unsettled = mark, nil
 			letLive(picked)
 			saveChoices()
 			listReleases()

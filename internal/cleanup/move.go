@@ -219,6 +219,9 @@ func target(t Title, path string) (dir string, made bool, err error) {
 	if p.inMain(path) {
 		return "", false, ErrInMain
 	}
+	if p.home(path) != nil {
+		return "", false, errors.New("It is in the main library of another group")
+	}
 	return p.folder(t, path, true)
 }
 
@@ -282,6 +285,10 @@ func (p places) folder(t Title, path string, create bool) (dir string, made bool
 		return "", false, errors.New("There is no name for its folder in the main library")
 	}
 	dir = filepath.Join(t.Main, name)
+	// An existing one can be another of the person's folders, of this group or another.
+	if s, err := os.Stat(dir); err == nil && s.IsDir() && !p.inMain(filepath.Join(dir, "x")) {
+		return "", false, fmt.Errorf("%s is not a part of the main library", dir)
+	}
 	if !create {
 		return dir, false, nil
 	}
@@ -295,7 +302,7 @@ func (p places) folder(t Title, path string, create bool) (dir string, made bool
 	if err != nil {
 		return "", false, fmt.Errorf("The folder in the main library could not be made: %w", bare(err))
 	}
-	// An existing one can be a link to elsewhere, or another of the person's folders.
+	// Once more: it may have been made by another just now.
 	if !p.inMain(filepath.Join(dir, "x")) {
 		return "", false, fmt.Errorf("%s is not a part of the main library", dir)
 	}

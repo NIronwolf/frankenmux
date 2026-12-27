@@ -241,8 +241,11 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 		}
 	case key >= keyFolderDrop && key < keyFolderDrop+mostFolders:
 		if i := key - keyFolderDrop; i < len(b.folders) {
-			b.lib.Remove(b.folders[i].Path)
-			b.say(time.Now(), "Removed. The files stay where they are.")
+			said := "Removed. The files stay where they are."
+			if err := b.lib.Remove(b.folders[i].Path); err != nil {
+				said = sentence(err)
+			}
+			b.say(time.Now(), said)
 		}
 	}
 	return nil
@@ -302,6 +305,10 @@ func (b *browser) checked(id int, path string, err error) {
 	if err == nil {
 		b.form.Path = path
 		err = b.lib.Put(b.form.was, b.form.Folder)
+	}
+	if errors.Is(err, titles.ErrFixed) {
+		b.form.problem = sentence(err)
+		return
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		b.form.problem = "There is no folder with this path."

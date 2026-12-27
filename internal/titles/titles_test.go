@@ -250,12 +250,12 @@ func TestLibrary(t *testing.T) {
 	for _, e := range []struct {
 		was string
 		to  Folder
-	}{{a, Folder{a, Movies, true}}, {state, Folder{c, Movies, false}}, {c, Folder{c, Generic, false}}, {b, Folder{b, Movies, true}}} {
+	}{{a, Folder{a, Movies, true, ""}}, {state, Folder{c, Movies, false, ""}}, {c, Folder{c, Generic, false, ""}}, {b, Folder{b, Movies, true, ""}}} {
 		if err := l.Put(e.was, e.to); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if f := l.View().Folders; len(f) != 3 || !f[0].Main || f[1].Main || f[2].Folder != (Folder{c, Generic, false}) {
+	if f := l.View().Folders; len(f) != 3 || !f[0].Main || f[1].Main || f[2].Folder != (Folder{c, Generic, false, "generic"}) {
 		t.Errorf("the folders: %+v", f)
 	}
 	v := settled(t, l)

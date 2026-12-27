@@ -41,6 +41,9 @@ func (l *Library) Hold(paths []string) (release func(), err error) {
 // Folder is where the final file of the title goes that this version is of; see
 // cleanup.Folder. It waits for the disk.
 func (l *Library) Folder(path string, create bool) (dir string, made bool, err error) {
+	if err := l.unmixed(path); err != nil {
+		return "", false, err
+	}
 	t, _, err := l.title(path)
 	if err != nil {
 		return "", false, err

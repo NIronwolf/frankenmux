@@ -815,7 +815,7 @@ func originalsOf(lib *titles.Library, b building.Build, id func(path string) int
 		for i, f := range files {
 			paths[i] = f.Path
 		}
-		places, _ := lib.Places(paths)
+		places := lib.Places(paths)
 		for i, f := range files {
 			if s, e := os.Stat(f.Path); err == nil && e == nil && os.SameFile(s, final) {
 				continue
@@ -831,6 +831,7 @@ func originalsOf(lib *titles.Library, b building.Build, id func(path string) int
 // release forgets what was kept of version i, which the final file has now.
 func (b *soundBoard) release(i int) {
 	b.kept = slices.DeleteFunc(b.kept, func(id trackID) bool { return id.release == i })
+	b.unsettled = slices.DeleteFunc(b.unsettled, func(id trackID) bool { return id.release == i })
 	if b.first.release == i {
 		b.first = noTrack
 	}

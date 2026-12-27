@@ -187,8 +187,10 @@ func (q *Queue) build(b *build) (folder string, err error) {
 	if err != nil {
 		return "", err
 	}
+	defer q.lib.Placing()()
 	folder, made := b.job.Folder, false
-	if _, err := os.Stat(folder); errors.Is(err, os.ErrNotExist) && b.job.Proposed {
+	// The groups may have changed since it was proposed.
+	if _, err := os.Stat(folder); b.job.Proposed && (errors.Is(err, os.ErrNotExist) || q.lib.OfAnother(b.Picture, folder)) {
 		if folder, made, err = q.lib.Folder(b.Picture, true); err != nil {
 			built.Discard()
 			return "", err

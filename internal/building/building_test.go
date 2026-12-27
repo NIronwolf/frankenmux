@@ -105,7 +105,7 @@ func (b *bench) empty(dir string) {
 }
 
 func (b *bench) mark(path string) error {
-	places, _ := b.lib.Places([]string{path})
+	places := b.lib.Places([]string{path})
 	_, err := b.lib.Mark(places[0].File)
 	return err
 }
@@ -190,7 +190,7 @@ func TestQueue(t *testing.T) {
 	if done.Changed {
 		t.Error("nothing was changed")
 	}
-	b.until("in the list", func() bool { p, _ := b.lib.Places([]string{done.Path()}); return p[0].Main })
+	b.until("in the list", func() bool { return b.lib.Places([]string{done.Path()})[0].Main })
 	// The cancelled ones and the one that failed are not among them.
 	if len(b.placed) != 2 || <-b.placed != b.queue.Builds()[3].Path() || <-b.placed != done.Path() {
 		t.Error("told of other files than the two in their places")
@@ -260,4 +260,47 @@ func TestSweep(t *testing.T) {
 	q.Sweep(staging)
 	there(ours, false)
 	there(others, true)
+}
+
+// The proposed folder has gone to another group when the file is ready: it is not put there. And
+// while a file is on its way, folders cannot be changed.
+func TestFolderOfAnotherGroup(t *testing.T) {
+	b := newBench(t)
+	j := b.job("one.mkv")
+	if err := os.Mkdir(j.Folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if b.lib.OfAnother(b.a, j.Folder) {
+		t.Error("its own folder")
+	}
+	if err := b.lib.Put("", titles.Folder{Path: j.Folder, Kind: titles.Generic}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.lib.OfAnother(b.a, j.Folder) {
+		t.Error("not known to be of another group")
+	}
+	if _, _, err := b.lib.Folder(b.a, false); err == nil {
+		t.Error("proposed")
+	}
+	b.add(j)
+	b.until("refused", b.is(1, Failed))
+	if why := b.queue.Builds()[0].Why; !strings.Contains(why, "not a part of the main library") {
+		t.Error(why)
+	}
+	b.empty(j.Folder)
+	b.empty(b.staging)
+
+	if err := b.lib.Remove(j.Folder); err != nil {
+		t.Fatal(err)
+	}
+	b.add(b.job("two.mkv"))
+	b.until("on its way", b.is(2, Placing))
+	if err := b.lib.Remove(b.library); err != titles.ErrFixed {
+		t.Errorf("removed meanwhile: %v", err)
+	}
+	b.gate <- struct{}{}
+	b.until("done", b.is(2, Done))
+	if err := b.lib.Remove(b.library); err != nil {
+		t.Error(err)
+	}
 }

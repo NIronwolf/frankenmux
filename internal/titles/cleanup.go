@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,9 +19,10 @@ import (
 // hand, with the title it was matched to. The match goes by names and can be wrong.
 type Marked struct {
 	File
-	Key  string
-	Name string
-	Year int
+	Key   string
+	Group string
+	Name  string
+	Year  int
 	// Stays is the versions of the title that are not marked, as last seen.
 	Stays []File
 }
@@ -39,6 +41,9 @@ type Deleted struct {
 // which Unmark takes.
 func (l *Library) Mark(f File) (File, error) {
 	if err := l.busy(f.Path); err != nil {
+		return File{}, err
+	}
+	if err := l.unmixed(f.Path); err != nil {
 		return File{}, err
 	}
 	t, _, err := l.title(f.Path)
@@ -86,6 +91,9 @@ var (
 // move puts a version into the main library; see cleanup.Cleaner.Move. If Moved.File has a
 // path it is there, also with an error.
 func (l *Library) move(ctx context.Context, f File, progress func(cleanup.Progress)) (cleanup.Moved, error) {
+	if err := l.unmixed(f.Path); err != nil {
+		return cleanup.Moved{}, err
+	}
 	t, _, err := l.title(f.Path)
 	if err != nil {
 		return cleanup.Moved{}, err
@@ -122,6 +130,9 @@ func (l *Library) Delete(ctx context.Context, files []Marked) []Deleted {
 			err = errors.New("It belongs to another title now")
 		}
 		if err == nil {
+			err = l.unmixed(f.Path)
+		}
+		if err == nil {
 			err = l.clean.Delete(t, shown(f.File))
 		}
 		if err == nil {
@@ -140,10 +151,15 @@ func (l *Library) title(path string) (t cleanup.Title, key string, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t.Kept = l.needed
+	group := l.ownerLocked(path).Group
 	for _, f := range l.folders {
 		t.Folders = append(t.Folders, f.Path)
-		if f.Main {
+		switch {
+		case !f.Main:
+		case f.Group == group:
 			t.Main, t.MainUsed = f.Path, len(f.files) > 0
+		default:
+			t.Mains = append(t.Mains, f.Path)
 		}
 	}
 	for key, files := range l.groupLocked() {
@@ -245,7 +261,7 @@ func (v *View) Of(path string) (t Title, ok bool) {
 	if i < 0 {
 		return Title{}, false
 	}
-	t = Title{Key: v.Marked[i].Key, Name: v.Marked[i].Name, Year: v.Marked[i].Year}
+	t = Title{Key: v.Marked[i].Key, Group: v.Marked[i].Group, Name: v.Marked[i].Name, Year: v.Marked[i].Year}
 	for _, m := range v.Marked {
 		if m.Key == t.Key {
 			t.Marked = append(t.Marked, m.File)
@@ -258,34 +274,35 @@ func (v *View) Of(path string) (t Title, ok bool) {
 type Place struct {
 	File   File // As listed; without a path if it is not.
 	Folder bool // It is in one of the person's folders.
-	Main   bool // It is in the main library.
+	Main   bool // It is in the main library of its group.
+	HasOne bool // Its group has a main library. For a file in no folder, any group.
 	Moving bool // To there, or waiting for it.
 	Held   bool // A final file is being built from it.
 }
 
-// Places looks files up in the list, and says whether there is a main library.
-func (l *Library) Places(paths []string) (out []Place, main bool) {
+// Places looks files up in the list.
+func (l *Library) Places(paths []string) []Place {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out = make([]Place, len(paths))
-	inner := make([]int, len(paths))
+	out := make([]Place, len(paths))
+	mains := map[string]bool{} // By group.
 	for _, f := range l.folders {
-		main = main || f.Main
+		mains[f.Group] = mains[f.Group] || f.Main
 		for i, p := range paths {
-			if len(f.Path) < inner[i] || !within(f.Path, p) {
-				continue
-			}
-			inner[i] = len(f.Path)
-			out[i].Folder, out[i].Main = true, f.Main
 			if file, ok := f.files[p]; ok {
 				out[i].File = file
 			}
 		}
 	}
 	for i, p := range paths {
+		in := l.ownerLocked(p)
+		out[i].Folder, out[i].Main, out[i].HasOne = in.Path != "", in.Main, mains[in.Group]
+		if in.Path == "" {
+			out[i].HasOne = slices.Contains(slices.Collect(maps.Values(mains)), true)
+		}
 		out[i].Moving, out[i].Held = l.moves.has(p), l.held[p] > 0
 	}
-	return out, main
+	return out
 }
 
 // Check looks at files that are opened, so that the list has them as they are now. It waits

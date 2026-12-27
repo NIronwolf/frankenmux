@@ -4,6 +4,8 @@ package render
 import (
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -262,5 +264,125 @@ func TestSoundTracks(t *testing.T) {
 		if got[i].flagged != (i == 0) || (got[i].broken != "") != (i == 3) {
 			t.Errorf("%d: %+v", i, got[i])
 		}
+	}
+}
+
+// Picks and defaults of versions from two groups of folders do not count, but what is saved of
+// them stays through opening, until the person has chosen that part.
+func TestUnsettledStays(t *testing.T) {
+	of := func(sound int) titles.Keep {
+		return titles.Keep{Picture: true, Sounds: []titles.Sound{{Index: sound, Default: true}}, Subtitles: []titles.Subtitle{{Default: true}},
+			Unsettled: titles.Unsettled{Picture: true, Sound: true, Subtitle: true}}
+	}
+	before := []titles.Keep{of(0), of(1)}
+	b, subs, picked, unsettled := newSoundBoard(), newSubtitleBoard(), -1, []int(nil)
+	for i, k := range before {
+		picked, unsettled = takePick(i, k, picked, unsettled, 0)
+		b.restore(i, k)
+		subs.restoreSubtitles(i, k, nil)
+	}
+	saved := func() []titles.Keep {
+		return []titles.Keep{keepWith(0, picked, unsettled, &b, &subs), keepWith(1, picked, unsettled, &b, &subs)}
+	}
+	if got := saved(); picked != -1 || !reflect.DeepEqual(got, before) {
+		t.Fatalf("opened: %d, %+v", picked, got)
+	}
+	for i := range 2 {
+		b.add([]soundTrack{{id: trackID{i, 0}}, {id: trackID{i, 1}}})
+	}
+	for _, r := range b.soundRows(func(soundTrack) string { return "" }) {
+		if r.isFirst {
+			t.Errorf("shown as the default: %+v", r)
+		}
+	}
+	// Another track is kept: no default is chosen by that.
+	b.keep(trackID{0, 1})
+	if got := saved(); !reflect.DeepEqual(got[1], before[1]) || got[0].Sounds[1].Default || !got[0].Sounds[0].Default || !got[0].Picture {
+		t.Errorf("another is kept: %+v", got)
+	}
+	// A default is chosen: the picks and the subtitles stay open.
+	b.makeFirst(trackID{0, 1})
+	open := titles.Unsettled{Picture: true, Subtitle: true}
+	if got := saved(); got[0].Unsettled != open || got[1].Unsettled != open || got[0].Sounds[0].Default || !got[0].Sounds[1].Default || got[1].Sounds[0].Default ||
+		!got[0].Picture || !got[1].Picture || !got[1].Subtitles[0].Default {
+		t.Errorf("a default is chosen: %+v", got)
+	}
+	// One of the two default subtitles is let go: the other is it.
+	subs.keep(trackID{1, 0})
+	if got := saved(); got[0].Unsettled != (titles.Unsettled{Picture: true}) || !got[0].Subtitles[0].Default || got[1].Subtitles != nil {
+		t.Errorf("one is let go: %+v", got)
+	}
+
+	for _, c := range []struct {
+		what            string
+		i, picked, know int
+		want            int
+		open            []int
+	}{
+		{"one picked before anything was known", 1, 0, 0, 0, nil},
+		{"one shown before another version was added", 2, 0, 2, -1, []int{0, 2}},
+	} {
+		if got, open := takePick(c.i, of(0), c.picked, nil, c.know); got != c.want || !slices.Equal(open, c.open) {
+			t.Errorf("%s: %d, %v", c.what, got, open)
+		}
+	}
+	if got, open := takePick(1, titles.Keep{Picture: true}, -1, nil, 0); got != 1 || open != nil {
+		t.Errorf("an ordinary one: %d, %v", got, open)
+	}
+}
+
+// Opening a title that came together from two groups, and choosing a default sound track there,
+// lets neither picked version be marked.
+func TestOpeningUnsettled(t *testing.T) {
+	films, more := t.TempDir(), t.TempDir()
+	l := testLibrary(t, films, "Amber Road (1999) 1.mkv")
+	a, b := filepath.Join(films, "Amber Road (1999) 1.mkv"), filepath.Join(more, "Amber Road (1999) 2.mkv")
+	if err := os.WriteFile(b, []byte("another"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := l.PutGroup(titles.Group{Name: "Large", Kind: titles.Movies})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []titles.Folder{{Path: films, Kind: titles.Movies}, {Path: more, Kind: titles.Movies, Group: g.ID}} {
+		if err := l.Put("", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := []string{a, b}
+	l.Check(paths)
+	for _, p := range paths {
+		l.SetKept(map[string]titles.Keep{p: {Picture: true, Sounds: []titles.Sound{{Default: true}}}})
+	}
+	if err := l.Put(more, titles.Folder{Path: more, Kind: titles.Movies}); err != nil {
+		t.Fatal(err)
+	}
+	board, subs, picked, unsettled := newSoundBoard(), newSubtitleBoard(), -1, []int(nil)
+	for i, k := range l.Kept(paths) {
+		picked, unsettled = takePick(i, k, picked, unsettled, 0)
+		board.restore(i, k)
+	}
+	refused := func(what string) {
+		t.Helper()
+		l.SetKept(map[string]titles.Keep{a: keepWith(0, picked, unsettled, &board, &subs), b: keepWith(1, picked, unsettled, &board, &subs)})
+		for _, p := range l.Places(paths) {
+			if _, err := l.Mark(p.File); err == nil {
+				t.Errorf("%s: %s is marked", what, p.File.Path)
+			}
+		}
+	}
+	refused("opened")
+	board.add([]soundTrack{{id: trackID{0, 0}}, {id: trackID{1, 0}}})
+	board.makeFirst(trackID{0, 0})
+	board.keep(trackID{1, 0})
+	refused("only the sound is chosen")
+	picked, unsettled = 0, nil
+	l.SetKept(map[string]titles.Keep{a: keepWith(0, picked, unsettled, &board, &subs), b: keepWith(1, picked, unsettled, &board, &subs)})
+	places := l.Places(paths)
+	if _, err := l.Mark(places[0].File); err == nil {
+		t.Error("the picked one is marked")
+	}
+	if _, err := l.Mark(places[1].File); err != nil {
+		t.Errorf("the other one: %v", err)
 	}
 }

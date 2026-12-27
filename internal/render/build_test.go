@@ -238,7 +238,7 @@ func TestMarkBesideItself(t *testing.T) {
 		}
 	}
 	b := building.Build{ID: 1, State: building.Done, Folder: library, Name: name}
-	places, _ := l.Places([]string{filepath.Join(link, name)})
+	places := l.Places([]string{filepath.Join(link, name)})
 	if _, err := markBeside(l, toMark{places[0].File, b.Path()}); err == nil || !strings.Contains(err.Error(), "the new file itself") {
 		t.Errorf("the new file by its other path: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestMarkBeside(t *testing.T) {
 		}
 	}
 	final, other := filepath.Join(dir, "Amber Road (1999) new.mkv"), filepath.Join(dir, "Amber Road (1999) 720p.mkv")
-	places, _ := l.Places([]string{other})
+	places := l.Places([]string{other})
 	if err := os.Rename(final, final+".away"); err != nil {
 		t.Fatal(err)
 	}

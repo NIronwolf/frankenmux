@@ -413,7 +413,7 @@ func TestCleanUp(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	injectMouse(x, y, true, 0)
 	time.Sleep(100 * time.Millisecond)
-	found, _ := lib.Places([]string{filepath.Join(other, name(1))})
+	found := lib.Places([]string{filepath.Join(other, name(1))})
 	late, err := lib.Mark(found[0].File)
 	if err != nil {
 		t.Fatal(err)

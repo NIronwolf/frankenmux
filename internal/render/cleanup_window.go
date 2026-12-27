@@ -24,7 +24,6 @@ import (
 // libraryState is what the list of titles says about the files that are open.
 type libraryState struct {
 	places map[string]titles.Place
-	main   bool
 	moving titles.Moving
 	marks  marksHere
 }
@@ -73,9 +72,7 @@ func (w *libraryWatch) run(ctx context.Context, lib *titles.Library) {
 		from := w.paths.Load()
 		paths := *from
 		now := libraryState{places: map[string]titles.Place{}}
-		var places []titles.Place
-		places, now.main = lib.Places(paths)
-		for i, p := range places {
+		for i, p := range lib.Places(paths) {
 			now.places[paths[i]] = p
 		}
 		now.moving = lib.Moving()
@@ -83,7 +80,7 @@ func (w *libraryWatch) run(ctx context.Context, lib *titles.Library) {
 			view, of, marks = v, from, marksOf(v, paths)
 		}
 		now.marks = marks
-		if was := w.now.Load(); was == nil || was.main != now.main || was.moving != now.moving || was.marks != now.marks || !maps.Equal(was.places, now.places) {
+		if was := w.now.Load(); was == nil || was.moving != now.moving || was.marks != now.marks || !maps.Equal(was.places, now.places) {
 			w.now.Store(&now)
 		}
 		select {

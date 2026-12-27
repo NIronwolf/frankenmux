@@ -140,9 +140,9 @@ the form with its path filled in. The folders are at the right, each with **Edit
 **Open files...** opens videos right away, without a folder. A folder is of
 one of two types: *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
 goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
-are one title. The versions of a title can be in different folders of the same type. They are in order of
+are one title. The folders of a type are one group. The versions of a title can be in different folders of its group, but not in two groups. They are in order of
 bit rate, so the largest opens on the left and the next on the right. Until the media information is read they go by file size.
-One folder can be the main library: see *Cleaning up* below.
+One folder of each type can be the main library: see *Cleaning up* below.
 
 The folders are looked through in the background at each start, while the list from the last time is already there. The media information is
 read only for titles with several versions, and only for new or changed files. Nothing is synced ahead of time.
@@ -166,16 +166,24 @@ Everything can be done with the mouse; the keys in the list are for speed:
 | Escape | show all again after a search; back from the marked files, to the comparison if they were opened from there |
 
 B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
-opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at, done or kept in `titles.json` in
+opened counts as looked at. The folders and their groups are kept in `groups.json` in the config directory, what is looked at, done or kept in `titles.json` in
 the data directory, and what was read from the files in the cache directory; that one can be deleted. The
 list needs the `imgui` tag.
+
+Before there were groups the folders were in `folders.json`. That is still read, with one group made for each type in it. With the first change of a folder
+that file is renamed to `folders.old.json` and `groups.json` is written. An older version of the program then finds no folders, and as long as none is added there it marks, moves and deletes nothing.
+If a folder is inside another one, its files belong to the inner one and its group.
+A folder that is in another group already by another path, such as a link, is refused. If the list has such a pair from before, nothing there is marked, moved or deleted until one of the two is removed.
+Folders cannot be changed while a file is being moved to the main library or a final file to its folder.
+If a title comes together from two groups with a picked picture in each, neither pick counts and neither file can be marked until you pick again. The same goes for
+versions from two groups that are compared with each other. What was saved of them stays until then, and a default track too.
 
 **Cleaning up.** In a comparison the card of the version in the main library has a golden edge, and each version has these buttons:
 
 - **Mark for deletion**, and **Unmark** on a marked one, which takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
   so the mark is there after a restart and in any file manager. Marked versions are dimmed, say so in red, and keep their place in the list. **Del** does the same for the version on the
   right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
-- **Move to main library** (**Move to main** where there is little room), if there is a main library and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
+- **Move to main library** (**Move to main** where there is little room), if there is a main library for its group and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
   it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
   Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.

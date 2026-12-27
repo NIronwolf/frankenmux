@@ -154,6 +154,18 @@ func TestBrowserKeys(t *testing.T) {
 	if f := b.folders[0]; len(b.folders) != 1 || f.Kind != titles.Generic || !f.Main {
 		t.Errorf("the folder: %+v", f)
 	}
+	// While a file is on its way the form says why not, and Remove too.
+	done := l.Placing()
+	press(keyFolderEdit)
+	check(titles.Folder{Path: dir, Kind: titles.Movies})
+	if b.form.id == 0 || !strings.HasPrefix(b.form.problem, "A file is being moved") {
+		t.Errorf("the form: %+v", b.form)
+	}
+	press(keyFormCancel, keyFolderDrop+0)
+	if b.words(time.Now()); len(b.folders) != 1 || !strings.HasPrefix(b.line, "A file is being moved") {
+		t.Errorf("removed meanwhile: %q", b.line)
+	}
+	done()
 	press(keyFolderDrop + 0)
 	if len(b.folders) != 0 || len(b.titles) != 0 || b.selected().Key != "" {
 		t.Errorf("the folder is still there: %+v", b.folders)

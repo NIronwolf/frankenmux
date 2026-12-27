@@ -172,8 +172,7 @@ func (s *session) markNext(open func(f toMark) bool) {
 	default:
 	}
 	f, ok := m.next(func(path string) bool {
-		p, _ := s.lib.Places([]string{path})
-		return p[0].File.Path != ""
+		return s.lib.Places([]string{path})[0].File.Path != ""
 	})
 	if !ok || open != nil && open(f) {
 		return

@@ -145,7 +145,7 @@ func (b *soundBoard) restoreSubtitles(i int, k titles.Keep, files []subfiles.Tra
 				continue
 			}
 		}
-		b.keepAgain(id, s.Nudge, s.Default)
+		b.keepAgain(id, s.Nudge, s.Default, k.Unsettled.Subtitle)
 	}
 	return gone
 }

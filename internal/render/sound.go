@@ -101,11 +101,14 @@ type soundBoard struct {
 	nudge  map[trackID]int
 	kept   []trackID // In the order they were kept.
 	first  trackID   // Chosen as the default; noTrack leaves it to the first one kept.
-	volume int
-	muted  bool
-	place  map[int]int      // Where a release is in the list, once that is known.
-	said   map[trackID]bool // Whether it is a commentary, by the person.
-	files  map[int][]string // The separate files of each release, of the subtitles.
+	// The defaults of several versions, from two groups of folders. None counts, and they stay
+	// saved as they are until the person has chosen one.
+	unsettled []trackID
+	volume    int
+	muted     bool
+	place     map[int]int      // Where a release is in the list, once that is known.
+	said      map[trackID]bool // Whether it is a commentary, by the person.
+	files     map[int][]string // The separate files of each release, of the subtitles.
 }
 
 func newSoundBoard() soundBoard {
@@ -225,6 +228,11 @@ func (b *soundBoard) keep(id trackID) {
 		if b.first == id {
 			b.first = noTrack
 		}
+		if at := slices.Index(b.unsettled, id); at >= 0 {
+			if b.unsettled = slices.Delete(b.unsettled, at, at+1); len(b.unsettled) == 1 {
+				b.first, b.unsettled = b.unsettled[0], nil
+			}
+		}
 	} else if b.at(id) >= 0 {
 		b.kept = append(b.kept, id)
 	}
@@ -244,22 +252,35 @@ func (b *soundBoard) makeFirst(id trackID) {
 	if !slices.Contains(b.kept, id) {
 		b.kept = append(b.kept, id)
 	}
-	b.first = id
+	b.first, b.unsettled = id, nil
+}
+
+// isDefault reports whether a kept track is saved as the default.
+func (b *soundBoard) isDefault(id trackID) bool {
+	if len(b.unsettled) > 0 {
+		return slices.Contains(b.unsettled, id)
+	}
+	return id == b.defaultTrack()
+}
+
+// isUnsettled is that for a release, as long as that default does not count.
+func (b *soundBoard) isUnsettled(release int) bool {
+	return slices.ContainsFunc(b.unsettled, func(id trackID) bool { return id.release == release })
 }
 
 // keepOf is what is kept of release i for the final file, and what was said about its
 // tracks, to be saved.
 func keepOf(i, picked int, b, subs *soundBoard) titles.Keep {
-	k := titles.Keep{Picture: i == picked}
+	k := titles.Keep{Picture: i == picked, Unsettled: titles.Unsettled{Sound: b.isUnsettled(i), Subtitle: subs.isUnsettled(i)}}
 	for _, id := range b.kept {
 		if id.release == i {
-			k.Sounds = append(k.Sounds, titles.Sound{Index: id.n, Nudge: b.nudge[id], Default: id == b.defaultTrack()})
+			k.Sounds = append(k.Sounds, titles.Sound{Index: id.n, Nudge: b.nudge[id], Default: b.isDefault(id)})
 		}
 	}
 	for _, id := range subs.kept {
 		if id.release == i {
 			s := subs.saved(id)
-			s.Nudge, s.Default = subs.nudge[id], id == subs.defaultTrack()
+			s.Nudge, s.Default = subs.nudge[id], subs.isDefault(id)
 			k.Subtitles = append(k.Subtitles, s)
 		}
 	}
@@ -274,11 +295,37 @@ func keepOf(i, picked int, b, subs *soundBoard) titles.Keep {
 	return k
 }
 
+// takePick takes in what was picked the last time. Picks of several versions, from two groups of
+// folders, do not count: they are unsettled, and stay saved until the person has picked one. So
+// does one that was shown, of the first known releases, when such a version is added. But what
+// the person picked before anything was known goes first.
+func takePick(i int, k titles.Keep, picked int, unsettled []int, known int) (int, []int) {
+	switch {
+	case !k.Picture:
+	case k.Unsettled.Picture && picked < 0:
+		unsettled = append(unsettled, i)
+	case k.Unsettled.Picture && picked < known:
+		return -1, append(unsettled, picked, i)
+	case picked < 0:
+		return i, unsettled
+	}
+	return picked, unsettled
+}
+
+// keepWith is keepOf with these picks.
+func keepWith(i, picked int, unsettled []int, b, subs *soundBoard) titles.Keep {
+	k := keepOf(i, picked, b, subs)
+	if picked < 0 && slices.Contains(unsettled, i) {
+		k.Picture, k.Unsettled.Picture = true, true
+	}
+	return k
+}
+
 // restore keeps the tracks of release i that were kept the last time. They may not have
 // been read yet. What was chosen since stays.
 func (b *soundBoard) restore(i int, k titles.Keep) {
 	for _, s := range k.Sounds {
-		b.keepAgain(trackID{i, s.Index}, s.Nudge, s.Default)
+		b.keepAgain(trackID{i, s.Index}, s.Nudge, s.Default, k.Unsettled.Sound)
 	}
 	for n, is := range k.Commentary {
 		if _, ok := b.said[trackID{i, n}]; !ok {
@@ -288,12 +335,16 @@ func (b *soundBoard) restore(i int, k titles.Keep) {
 	b.sort()
 }
 
-func (b *soundBoard) keepAgain(id trackID, nudge int, first bool) {
+func (b *soundBoard) keepAgain(id trackID, nudge int, first, unsettled bool) {
 	if slices.Contains(b.kept, id) {
 		return
 	}
 	if first && b.first == noTrack {
-		b.first = id
+		if unsettled {
+			b.unsettled = append(b.unsettled, id)
+		} else {
+			b.first = id
+		}
 	}
 	b.kept = append(b.kept, id)
 	if _, ok := b.nudge[id]; !ok && nudge != 0 {
@@ -345,6 +396,8 @@ func (l lineup) placing(at float64, nudge int) (delay float64, heard bool) {
 var sameFile = lineup{known: true, m: timeline.TimeMap{Scale: 1, Segments: []timeline.Segment{{}}}}
 
 const otherSpeedText = "Runs at another speed than this picture: if it is the default sound, the final file's picture takes on its speed, without re-encoding. It cannot be heard here yet."
+
+const unsettledText = "These versions come from two groups of folders, and each has its own pick or default track. None of them counts until you choose again."
 
 const undoneText = "Not lined up: the sync of these two was undone. Shift+Y in the picture panel finds it again."
 
@@ -405,7 +458,7 @@ func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 		other := b.isCommentary(t)
 		rows[i] = trackRow{release: t.id.release, first: i == 0 || b.tracks[i-1].id.release != t.id.release || other != b.isCommentary(b.tracks[i-1]),
 			commentary: other, name: t.name, format: t.format, sub: t.sub, note: note(t), nudge: nudgeText(b.nudge[t.id]),
-			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: t.id == b.defaultTrack()}
+			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: len(b.unsettled) == 0 && t.id == b.defaultTrack()}
 	}
 	return rows
 }

@@ -21,18 +21,17 @@ func TestCareOf(t *testing.T) {
 	here := titles.File{Path: "d/a.mkv"}
 	for _, c := range []struct {
 		place titles.Place
-		main  bool
 		want  fileCare
 	}{
-		{titles.Place{}, true, fileCare{shown: true, move: true, off: addFolderFirst}},
-		{titles.Place{Folder: true}, false, fileCare{shown: true, off: "It is not in the list of titles yet"}},
-		{titles.Place{Folder: true, File: here}, false, fileCare{shown: true}},
-		{titles.Place{Folder: true, File: here}, true, fileCare{shown: true, move: true}},
-		{titles.Place{Folder: true, File: here, Main: true}, true, fileCare{shown: true, main: true}},
-		{titles.Place{Folder: true, File: here, Moving: true}, true, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Moving..."}},
-		{titles.Place{Folder: true, File: titles.File{Path: "d/b.mkv"}, Moving: true}, true, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Waiting to be moved"}},
+		{titles.Place{HasOne: true}, fileCare{shown: true, move: true, off: addFolderFirst}},
+		{titles.Place{Folder: true}, fileCare{shown: true, off: "It is not in the list of titles yet"}},
+		{titles.Place{Folder: true, File: here}, fileCare{shown: true}},
+		{titles.Place{Folder: true, File: here, HasOne: true}, fileCare{shown: true, move: true}},
+		{titles.Place{Folder: true, File: here, Main: true, HasOne: true}, fileCare{shown: true, main: true}},
+		{titles.Place{Folder: true, File: here, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Moving..."}},
+		{titles.Place{Folder: true, File: titles.File{Path: "d/b.mkv"}, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Waiting to be moved"}},
 	} {
-		if got := careOf(c.place, c.main, titles.Moving{File: here}); got != c.want {
+		if got := careOf(c.place, titles.Moving{File: here}); got != c.want {
 			t.Errorf("%+v: got %+v, want %+v", c.place, got, c.want)
 		}
 	}
