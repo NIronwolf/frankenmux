@@ -232,6 +232,28 @@ func sortMarked(m []Marked) {
 	})
 }
 
+// Of is the title that a file belongs to, as the list shows it. Of one that has marked files
+// only, just these and its name are there. ok is false if it has one version and nothing else.
+func (v *View) Of(path string) (t Title, ok bool) {
+	at := func(f File) bool { return f.Path == path }
+	for _, t := range v.Titles {
+		if slices.ContainsFunc(t.Versions, at) || slices.ContainsFunc(t.Marked, at) {
+			return t, true
+		}
+	}
+	i := slices.IndexFunc(v.Marked, func(m Marked) bool { return m.Path == path })
+	if i < 0 {
+		return Title{}, false
+	}
+	t = Title{Key: v.Marked[i].Key, Name: v.Marked[i].Name, Year: v.Marked[i].Year}
+	for _, m := range v.Marked {
+		if m.Key == t.Key {
+			t.Marked = append(t.Marked, m.File)
+		}
+	}
+	return t, true
+}
+
 // Place is what the list knows of a file that is open.
 type Place struct {
 	File   File // As listed; without a path if it is not.

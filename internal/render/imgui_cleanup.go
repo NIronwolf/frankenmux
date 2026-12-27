@@ -7,7 +7,6 @@ package render
 import (
 	"cmp"
 	"fmt"
-	"strings"
 	"sync/atomic"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -20,7 +19,7 @@ import (
 
 var (
 	markPointed atomic.Pointer[string]          // The marked file whose button the mouse is on.
-	marksDrawn  atomic.Pointer[[]titles.Marked] // Those in the page when its button was clicked.
+	marksDrawn  atomic.Pointer[[]titles.Marked] // Those in the page when its button was pressed.
 )
 
 func pointedMark() string {
@@ -58,7 +57,7 @@ func (o *overlay) careLine(i int, wide float32) {
 	from := imgui.CursorScreenPos()
 	style := imgui.CurrentStyle()
 	mark := barButton{label: "Mark for deletion", key: keyMarkFile + i, name: fmt.Sprint("Mark ", i)}
-	help := "Marks it for deletion. Nothing is deleted yet: that is done in the list of titles."
+	help := "Marks it for deletion. Nothing is deleted yet: that is done with the button Marked files below."
 	if r.marked {
 		mark.label, help = "Unmark", "Takes the mark away"
 	}
@@ -253,19 +252,38 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 		fresh = fresh || appearing
 		imgui.PushTextWrapPosV(0)
 		defer imgui.PopTextWrapPos()
+		// lines is a list that scrolls when it is long.
+		type line struct {
+			color imgui.Vec4
+			s     string
+		}
+		lines := func(id string, list []line) {
+			if len(list) == 0 {
+				return
+			}
+			gap, high := 3*k, 4*k
+			for _, l := range list {
+				high += imgui.CalcTextSizeV(l.s, false, imgui.ContentRegionAvail().X-20*k).Y + gap
+			}
+			imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(gap, gap))
+			imgui.BeginChildStrV(id, imgui.NewVec2(0, min(high, h*.5)), 0, 0)
+			imgui.PushTextWrapPosV(0)
+			for _, l := range list {
+				text(l.color, l.s)
+			}
+			imgui.PopTextWrapPos()
+			imgui.EndChild()
+			imgui.PopStyleVar()
+		}
 		switch {
 		case d.ended:
 			done, not := d.result()
 			text(textBright, done)
-			if len(not) > 0 {
-				list := strings.Join(not, "\n")
-				high := imgui.CalcTextSizeV(list, false, imgui.ContentRegionAvail().X-20*k).Y + 4*k
-				imgui.BeginChildStrV("not", imgui.NewVec2(0, min(high, h*.5)), 0, 0)
-				imgui.PushTextWrapPosV(0)
-				text(amber, list)
-				imgui.PopTextWrapPos()
-				imgui.EndChild()
+			var list []line
+			for _, s := range not {
+				list = append(list, line{amber, s})
 			}
+			lines("not", list)
 			o.answers(fresh, barButton{label: "Close", key: keyDeleteNo, name: "Delete close"})
 		case d.running:
 			n := min(len(d.out)+1, len(d.files))
@@ -280,6 +298,11 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 			o.answers(fresh, barButton{label: "Stop", key: keyDeleteStop, name: "Delete stop"})
 		default:
 			text(textBright, d.question())
+			var list []line
+			for _, f := range d.about() {
+				list = append(list, line{textBright, f[0]}, line{textDim, "In " + f[1]})
+			}
+			lines("which", list)
 			o.answers(fresh, barButton{label: "Delete", key: keyDeleteYes, name: "Delete yes"}, barButton{label: "Cancel", key: keyDeleteNo, name: "Delete no"})
 		}
 	})
@@ -289,36 +312,46 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 func (o *overlay) markedPage(foot, k float32) {
 	l := &titlesShown
 	gap := imgui.CurrentStyle().ItemSpacing().X
-	o.button(barButton{label: "Titles", key: keyMarkedBack, name: "Marked back"}, 0)
+	marks, size := l.inPage()
+	back := barButton{label: "Titles", key: keyMarkedBack, name: "Marked back"}
+	if l.compared {
+		back.label = "Back to the comparison"
+	}
+	o.button(back, 0)
 	imgui.SameLineV(0, 2*gap)
 	text(textBright, "Files marked for deletion")
-	imgui.BeginChildStrV("marks", imgui.NewVec2(0, -foot-imgui.FrameHeight()-2*gap), 0, 0)
-	for i := range l.marks {
-		o.markedFile(i, k)
+	if l.only.key != "" {
+		all := barButton{label: "Show all titles", key: keyMarkedAll, name: "Marked all"}
+		imgui.AlignTextToFramePadding()
+		room := imgui.ContentRegionAvail().X - all.space().X - 2*gap
+		text(amber, shorten("Only this title is shown: "+l.only.name, func(s string) bool { return imgui.CalcTextSize(s).X <= room }))
+		imgui.SameLineV(0, 2*gap)
+		o.button(all, 0)
 	}
-	if len(l.marks) == 0 {
+	imgui.BeginChildStrV("marks", imgui.NewVec2(0, -foot-imgui.FrameHeight()-2*gap), 0, 0)
+	for _, m := range marks {
+		o.markedFile(m, k)
+	}
+	if len(marks) == 0 {
 		text(textDim, "None")
 	}
 	o.takeScrollBar()
 	imgui.EndChild()
 
-	imgui.BeginDisabledV(len(l.marks) == 0)
+	imgui.BeginDisabledV(len(marks) == 0)
 	o.button(barButton{label: "Delete for good...", key: keyDeleteAsk, name: "Delete for good"}, 0)
-	if imgui.IsItemActive() { // What was in sight at the press is what is meant.
-		files := l.marks
-		marksDrawn.Store(&files)
+	if imgui.IsItemActivated() { // What was in sight at the press is what is meant, whatever is marked before the release.
+		marksDrawn.Store(&marks)
 	}
 	imgui.EndDisabled()
-	if len(l.marks) > 0 {
+	if len(marks) > 0 {
 		imgui.SameLineV(0, 2*gap)
-		text(textBright, "Together "+filesText(len(l.marks), l.size))
+		text(textBright, "Together "+filesText(len(marks), size))
 	}
 }
 
 // markedFile is one of them.
-func (o *overlay) markedFile(i int, k float32) {
-	l := &titlesShown
-	m := l.marks[i]
+func (o *overlay) markedFile(m titles.Marked, k float32) {
 	imgui.PushIDStr(m.Path)
 	defer imgui.PopID()
 	unmark := barButton{label: "Unmark", key: keyUnmarkFile, name: "Unmark " + m.Path}

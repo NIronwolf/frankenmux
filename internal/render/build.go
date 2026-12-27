@@ -46,9 +46,10 @@ const (
 	keyLeaveOut     = 12000 // buildPart.key
 	keyStopBuild    = 13000 // Build.ID
 	keyPlayBuild    = 14000 // Build.ID
-	keyMarkOriginal = 15000 // original.id
+	keyMarkOriginal = 15000 // original.id, or buildRow.all for all of them.
 	keyStopFilm     = 60000 // Build.ID: Radarr is to leave its file alone.
-	buildKeyEnd     = 61000
+	keyDeleteOf     = 61000 // Build.ID: the page with the marked files of its title.
+	buildKeyEnd     = 62000
 )
 
 // isBuildKey reports whether a click is about the form or the list of builds.
@@ -634,6 +635,7 @@ type original struct {
 type buildRow struct {
 	building.Build
 	originals []original // Once it is done,
+	all       int        // the number of exactly those that are not marked, as listed,
 	listed    bool       // if the new file is in one of the person's folders,
 	radarr    radarr.Answer
 }
@@ -644,6 +646,7 @@ type buildList struct {
 	sign buildSign
 	rows []buildRow
 	note string // What became of the last click.
+	busy bool   // Files are being marked.
 }
 
 func baseName(path string) string { return filepath.Base(cleanup.Original(path)) }
@@ -654,6 +657,7 @@ type buildSign struct {
 	title   string // Of which title.
 	percent int    // -1 if nothing runs.
 	bad     bool
+	clean   bool // It is built, and there are other versions to clean up.
 }
 
 func stateText(b building.Build) string {
@@ -674,7 +678,8 @@ func stateText(b building.Build) string {
 	return "Cancelled"
 }
 
-func signOf(builds []building.Build) buildSign {
+// signOf needs the titles to tell whether there is something to clean up.
+func signOf(builds []building.Build, view *titles.View) buildSign {
 	var now *building.Build
 	waiting := 0
 	for i := range builds {
@@ -691,7 +696,13 @@ func signOf(builds []building.Build) buildSign {
 		return buildSign{percent: -1}
 	case now == nil:
 		last := builds[len(builds)-1]
-		return buildSign{text: stateText(last), title: last.Title, percent: -1, bad: last.State == building.Failed}
+		s := buildSign{text: stateText(last), title: last.Title, percent: -1, bad: last.State == building.Failed}
+		if last.State == building.Done {
+			if _, s.clean = view.Of(last.Path()); s.clean {
+				s.text = "Built. Click to clean up"
+			}
+		}
+		return s
 	}
 	word := stateText(*now)
 	if now.State == building.Placing { // The panel is narrow.
@@ -719,12 +730,86 @@ func whatNow(b building.Build) string {
 	if b.Changed {
 		return "What you changed about its versions meanwhile is still kept."
 	}
-	return "The originals can be marked for deletion now."
+	return "Click \"Built\" at the bottom to mark the other versions for deletion."
 }
 
-// originalsOf is the versions to mark now that a build is done.
+// countOriginals is how many of them are marked or not, and their size.
+func countOriginals(list []original, marked bool) (n int, size int64) {
+	for _, f := range list {
+		if f.marked == marked {
+			n++
+			size += f.Size
+		}
+	}
+	return n, size
+}
+
+// allOf names exactly the files that a click on Mark all others is about, for original.id's
+// numbers: if one more comes, or one changes, that is another button.
+func allOf(b building.Build, list []original) string {
+	s := fmt.Sprint("all of ", b.ID)
+	for _, f := range list {
+		if !f.marked {
+			s += fmt.Sprintf("\n%s\n%d %d", f.Path, f.Size, f.Time)
+		}
+	}
+	return s
+}
+
+// toMark is a version to be marked in favor of a final file.
+type toMark struct {
+	titles.File
+	final string
+}
+
+// markRun is the versions that clicks in the list of builds want marked. They are marked one
+// after another, so that one that cannot be is no matter for the others.
+type markRun struct {
+	rest []toMark
+	at   string   // The one that is being marked now, "" for none.
+	not  []string // Why some could not be.
+}
+
+func (m *markRun) busy() bool { return m.at != "" || len(m.rest) > 0 }
+
+// add takes a click. A second one for the same files changes nothing.
+func (m *markRun) add(files ...toMark) {
+	if !m.busy() {
+		m.not = nil
+	}
+	for _, f := range files {
+		if f.Path != m.at && !slices.ContainsFunc(m.rest, func(r toMark) bool { return r.Path == f.Path }) {
+			m.rest = append(m.rest, f)
+		}
+	}
+}
+
+func (m *markRun) ended(path string, err error) {
+	m.at = ""
+	if err != nil {
+		m.not = append(m.not, "Not marked: "+filepath.Base(path)+". "+sentence(err))
+	}
+}
+
+// next is the one to mark now. is says how the list has a file: one that has its mark since
+// the click is passed over.
+func (m *markRun) next(is func(path string) bool) (f toMark, ok bool) {
+	for m.at == "" && len(m.rest) > 0 {
+		f, m.rest = m.rest[0], m.rest[1:]
+		if !is(f.Path) && is(f.Path+cleanup.Suffix) {
+			continue
+		}
+		m.at = f.Path
+		return f, true
+	}
+	return toMark{}, false
+}
+
+// originalsOf is the versions to mark now that a build is done. The new file itself is not
+// among them, also where the list has its folder under a second path. It asks the disk.
 func originalsOf(lib *titles.Library, b building.Build, id func(path string) int) (out []original, listed bool) {
 	versions, marked, listed := lib.Beside(b.Path())
+	final, err := os.Stat(b.Path())
 	add := func(files []titles.File, isMarked bool) {
 		paths := make([]string, len(files))
 		for i, f := range files {
@@ -732,6 +817,9 @@ func originalsOf(lib *titles.Library, b building.Build, id func(path string) int
 		}
 		places, _ := lib.Places(paths)
 		for i, f := range files {
+			if s, e := os.Stat(f.Path); err == nil && e == nil && os.SameFile(s, final) {
+				continue
+			}
 			out = append(out, original{f, id(f.Path), isMarked, places[i].Main})
 		}
 	}

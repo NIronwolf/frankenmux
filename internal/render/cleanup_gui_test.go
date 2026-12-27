@@ -404,8 +404,32 @@ func TestCleanUp(t *testing.T) {
 	click("Unmark " + filepath.Join(other, name(1)+cleanup.Suffix))
 	until("one left", func() bool { return len(list().marks) == 1 })
 	there(other, name(1), true)
-	click("Delete for good")
+	// Another one is marked while the button is held: the question is not about that.
+	mu.Lock()
+	r := places["Delete for good"]
+	mu.Unlock()
+	x, y := r.x0+10, (r.y0+r.y1)/2
+	injectMove(x, y)
+	time.Sleep(100 * time.Millisecond)
+	injectMouse(x, y, true, 0)
+	time.Sleep(100 * time.Millisecond)
+	found, _ := lib.Places([]string{filepath.Join(other, name(1))})
+	late, err := lib.Mark(found[0].File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until("one more in the page", func() bool { return len(list().marks) == 2 })
+	time.Sleep(200 * time.Millisecond)
+	injectMouse(x, y, false, 0)
+	injectMove(x+5000, y)
 	until("the question", func() bool { return list().deletion.id != 0 && ov.typing.Load() })
+	if got := list().deletion.about(); !slices.Equal(got, [][2]string{{a, other}}) {
+		t.Errorf("the question is about %q", got)
+	}
+	if _, err := lib.Unmark(late); err != nil {
+		t.Fatal(err)
+	}
+	until("one again", func() bool { return len(list().marks) == 1 })
 	time.Sleep(100 * time.Millisecond)
 	press(keyEnter)
 	until("Enter does not delete", func() bool { return list().deletion.id == 0 })

@@ -14,7 +14,9 @@ package render
 */
 import "C"
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
@@ -559,6 +561,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		fmt.Printf("startup phase=%s elapsed_ms=%.3f\n", phase, time.Since(startup).Seconds()*1000)
 	}
 	sides, picked := [2]int{0, 1}, -1 // The releases on the left and right, and the picked one.
+	resume := s.resume                // It was left for a moment, and goes on where it was.
+	if s.resume = nil; resume != nil {
+		sides = resume.sides
+	}
 	// alone is that there is one release only. It is on both sides then, so that everything
 	// goes on as with a pair, and the left picture is shown.
 	alone := false
@@ -1138,6 +1144,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		p.build = offer()
 		p.radarr = verdict
+		if known != nil {
+			p.marks = known.marks
+		}
 		p.pair = sides
 		if solo {
 			p.pair = home // What is on the left and right in the other panel.
@@ -2294,6 +2303,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				drained = true
 			}
 		}
+		byRate := !indexInstalled
 		select {
 		case r := <-index:
 			consumeIndex(r)
@@ -2302,6 +2312,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		installIndex()
 		if alignmentError != nil {
 			return alignmentError
+		}
+		if byRate && indexInstalled && paused && !solo && !aligning && !hand.on {
+			// By the measured rates alone B can have landed a picture off. Nothing else
+			// corrects a paused pair, and one that does not match is not shown.
+			if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); valid && !matched {
+				controlling = true
+				e := follow()
+				controlling = false
+				if e != nil {
+					return e
+				}
+			}
 		}
 		if fallbackReason != "" && !hand.on && !solo {
 			// The full scan shows the anchored relation in force does not hold:
@@ -3749,6 +3771,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		at   int
 		file titles.File
 		err  error
+		list bool // It was asked for in the list of builds, which says what is wrong.
 	}
 	marks, marking := make(chan markDone, 1), false
 	markingAt := -1 // The release, while marking is set.
@@ -3865,6 +3888,36 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		saveChoices()
 		listReleases()
 	}
+	// startMark marks release i, or takes the mark away. With final it is for the list of builds.
+	startMark := func(i int, file titles.File, final string) {
+		marking, markingAt = true, i
+		letGo(i)
+		on := !rows[i].marked
+		jobs.Go(func() {
+			choices.flush() // One that was just taken back is not to be in the way.
+			if final != "" {
+				now, err := markBeside(s.lib, toMark{file, final})
+				marks <- markDone{i, now, err, true}
+				s.originals <- markedOriginal{file.Path, err}
+				return
+			}
+			now, err := changeMark(s.lib, file, on)
+			marks <- markDone{i, now, err, false}
+		})
+	}
+	// markOriginal is for session.markNext.
+	markOriginal := func(f toMark) bool {
+		i := slices.Index(releases, f.Path)
+		if i < 0 {
+			return false
+		}
+		if why := cmp.Or(rows[i].care.off, kept(i).Reason()); why != "" {
+			s.originals <- markedOriginal{f.Path, errors.New(why)}
+			return true
+		}
+		startMark(i, f.File, f.final)
+		return true
+	}
 	markFile := func(i int) {
 		if known == nil || marking || i >= len(rows) || !rows[i].care.shown {
 			return
@@ -3877,14 +3930,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			word.post(time.Now(), why+".")
 			return
 		}
-		marking, markingAt = true, i
-		letGo(i)
-		file, on := known.places[releases[i]].File, !rows[i].marked
-		jobs.Go(func() {
-			choices.flush() // One that was just taken back is not to be in the way.
-			now, err := changeMark(s.lib, file, on)
-			marks <- markDone{i, now, err}
-		})
+		startMark(i, known.places[releases[i]].File, "")
 	}
 	moveFile := func(i int) {
 		if known == nil || marking || i >= len(rows) || rows[i].marked || !rows[i].care.move || rows[i].care.off != "" {
@@ -3901,7 +3947,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	markEnded := func(m markDone) error {
 		marking = false
 		if m.err != nil {
-			word.post(time.Now(), sentence(m.err))
+			if !m.list {
+				word.post(time.Now(), sentence(m.err))
+			}
 			readOn(m.at)
 			return nil
 		}
@@ -3964,10 +4012,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				return nil // It is about the names before.
 			}
 		}
+		marked := known == nil || known.marks != now.marks
 		heard, known = now, now
 		moves = now.moving.File.Path != ""
 		moving = movingText(now.moving)
 		setCare()
+		if marked {
+			listReleases()
+		}
 		for _, m := range s.ended(now.moving) {
 			if i := slices.Index(releases, m.From.Path); i >= 0 {
 				if f := m.From; m.File.Path != "" {
@@ -4019,6 +4071,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if note = word.active(time.Now()); note == wordBefore {
 				note = "" // It is not about a click in the list.
 			}
+		}
+		if known != nil && !marking {
+			s.markNext(markOriginal)
 		}
 		s.pollBuilds(note)
 		pollDesk()
@@ -4093,13 +4148,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			wordBefore = word.text
 		}
 		if key >= keyBuilds && key < keyLeaveOut || key >= keyStopBuild {
-			s.next = s.buildKey(key, func(path string) bool {
-				i := slices.Index(releases, path)
-				if i >= 0 {
-					markFile(i)
-				}
-				return i >= 0
-			})
+			s.next = s.buildKey(key)
 			return nil
 		}
 		if !desk.isOpen() {
@@ -4271,6 +4320,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			on = 1
 		}
 		renderer.call(func() { C.show_single(on) })
+		if solo {
+			board.start(sides[0]) // The list has the track in use from the start, and does not move for it later.
+		}
 		listReleases()
 		if e := pollSound(); e != nil {
 			return e
@@ -4749,6 +4801,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		seenRef, seenAt = -2, time.Time{}
 		fmt.Printf("budget_scoring=%t rate_A=%.6f rate_B=%.6f\n", budgetScoring, rateA, rateB)
 	}
+	if resume != nil {
+		if timeline.Finite(resume.at) {
+			barSeek.Store(&barPlace{at: resume.at})
+			backlog.push(keySeekTo)
+		}
+		if paused != resume.paused { // It is paused at first, but not in a run of a set length.
+			backlog.push(32)
+		}
+	}
 	resizeTick := 0
 	nextTitle := time.Time{}
 	injected := false
@@ -4787,6 +4848,24 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if key = 0; s.next != nil {
 				s.back = true
+				break
+			}
+		}
+		if key == keyMarkedHere {
+			if key = 0; known != nil && known.marks.n > 0 {
+				s.page = &known.marks.title
+			}
+		}
+		if s.page != nil {
+			if hand.on {
+				s.page = nil
+				word.post(time.Now(), "Finish the manual sync first.")
+			} else { // The players end, so nothing keeps the files from being deleted.
+				from := comeBack{slices.Clone(releases), sides, cs[0].framePTS(), paused}
+				if solo {
+					from.sides = home
+				}
+				s.from, s.back = &from, true
 				break
 			}
 		}

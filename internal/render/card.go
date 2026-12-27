@@ -55,6 +55,8 @@ type measured struct {
 	atmos, dtsX      bool   // Any of the tracks has it,
 	said             string // or only its title says so.
 	rest             string // In a line below the tags.
+	stated           string // The running time that the file states,
+	exact            bool   // and that time is that of the picture track instead.
 }
 
 func measure(s media.Source) (m measured) {
@@ -64,6 +66,7 @@ func measure(s media.Source) (m measured) {
 	v := s.Video[0]
 	if long, ok := s.Container.Duration.Get(); ok && long > 0 {
 		m.time = clock(long, max(long, 3600)) // All of them with hours, to compare them.
+		m.stated = m.time
 	}
 	m.size, m.codec = pictureSize(v), codecName(v)
 	m.hdr = kindNames[v.Color.Class.Kind]
@@ -92,6 +95,7 @@ func measure(s media.Source) (m measured) {
 // lasts sets the running time to that of the picture track.
 func (m *measured) lasts(l pictureLength) {
 	m.time, m.pictures = l.clock()
+	m.exact = true
 	if m.count = ""; l.Pictures > 0 {
 		m.count = grouped(l.Pictures) + " pictures"
 		if l.Rate > 0 {
@@ -158,21 +162,24 @@ func nameRows(rows []panelRow, paths []string) {
 // tellApart has the rows show their names where the tags and the running time are the
 // same as those of another one, or there are none yet.
 func tellApart(rows []panelRow) {
-	type look struct {
-		said titles.Release
-		is   measured
-	}
-	of := func(r panelRow) look {
-		r.is.rest, r.is.pictures, r.is.count = "", "", "" // The last two come later.
-		return look{r.said, r.is}
-	}
-	count := map[look]int{}
-	for _, r := range rows {
-		count[of(r)]++
-	}
 	for i, r := range rows {
-		rows[i].named = r.is == (measured{}) || count[of(r)] > 1
+		rows[i].named = r.is == (measured{})
+		for j := range rows {
+			rows[i].named = rows[i].named || i != j && looksLike(r, rows[j])
+		}
 	}
+}
+
+// looksLike compares the running times of the picture tracks only once both are known. They come one
+// after the other, and until then a name would go and come back, and move what is below it.
+func looksLike(a, b panelRow) bool {
+	if !a.is.exact || !b.is.exact {
+		a.is.time, b.is.time = a.is.stated, b.is.stated
+	}
+	for _, m := range []*measured{&a.is, &b.is} {
+		m.rest, m.pictures, m.count, m.stated, m.exact = "", "", "", "", false
+	}
+	return a.said == b.said && a.is == b.is
 }
 
 // headingText is the title that is compared, "" if it is not known.

@@ -152,7 +152,7 @@ Everything can be done with the mouse; the keys in the list are for speed:
 | Enter, or a click | open the title |
 | D | mark it as done, or not |
 | F or Ctrl+F | find by title or year; Escape empties the field and then leaves it |
-| Escape | show all again after a search; back from the marked files |
+| Escape | show all again after a search; back from the marked files, to the comparison if they were opened from there |
 
 B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
 opened counts as looked at. The folders are kept in `folders.json` in the config directory, what is looked at, done or kept in `titles.json` in
@@ -177,7 +177,10 @@ The last version of a title cannot be marked, nor the one in the main library wh
 This works for files in your folders. For others the buttons are off until their folder is added to the list.
 
 **Marked files...** in the list of titles shows all of them, with the title each was matched to, its path and what stays. The match goes by names and can be wrong, so look at it.
-**Delete for good...** asks once more and then deletes exactly the files that were listed. Each is checked again just before, and left alone if it has changed or if no other version is left.
+**Delete for good...** asks once more, naming each file and its folder, and then deletes exactly those that were listed when you pressed it. Each is checked again just before, and left alone if it has changed or if no other version is left.
+**Marked files...** is also at the bottom of the panel, in all three tabs, as soon as a version of the title is marked. It closes the comparison and opens the same list with the files of this title only, which the list says;
+**Show all titles** adds the others. **Delete for good...** is always about the files in sight. **Back to the comparison**, Escape or B opens the comparison again, without the deleted files: on the Picture tab, at the same time in the film,
+paused if it was, with the same versions on the left and right if they are still there.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
 
 **Building the final file.** **Build final file...** at the bottom of the panel, in all three tabs, is on as soon as a picture is picked. It opens a form with
@@ -199,7 +202,13 @@ builds since the program was started, each with **Cancel** or what became of it.
 leaves nothing behind, and what you kept is still kept.
 
 Each file is checked against the originals before it goes to its folder; see [merge](merge.md). Then nothing of the versions is kept any more, except of those where you changed what is kept since you pressed Build, and the list of builds
-has a **Mark for deletion** button for each of the other versions of the title, and **Play**, which opens the new file beside the version that its picture is from.
+names the other versions of the title. The two lines then say *Built. Click to clean up*, and the click opens that list:
+
+- **Play** opens the new file beside the version that its picture is from, or alone once the others are deleted.
+- **Mark for deletion** is there for each of the other versions, and **Mark all others for deletion** marks all that are listed, with their number and size. If one cannot be marked, the list says which and why, and the others are marked.
+  Nothing more is marked once the new file is gone from its place.
+- **Delete marked files...** opens the list of marked files, limited to this title; see *Cleaning up*. From a comparison it closes that, and the way back is the same as there.
+
 Nothing is marked or deleted by itself. If the file went to a folder that is not in the list of titles, there are no such buttons.
 
 **Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has a form for Radarr's

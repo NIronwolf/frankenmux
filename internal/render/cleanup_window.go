@@ -11,7 +11,6 @@ import "C"
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"reflect"
 	"runtime"
@@ -19,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -28,6 +26,7 @@ type libraryState struct {
 	places map[string]titles.Place
 	main   bool
 	moving titles.Moving
+	marks  marksHere
 }
 
 // heading is the title that is compared, as the list has it or by the names of the files.
@@ -67,8 +66,12 @@ func (w *libraryWatch) look() {
 }
 
 func (w *libraryWatch) run(ctx context.Context, lib *titles.Library) {
+	var view *titles.View
+	var of *[]string
+	var marks marksHere
 	for ctx.Err() == nil {
-		paths := *w.paths.Load()
+		from := w.paths.Load()
+		paths := *from
 		now := libraryState{places: map[string]titles.Place{}}
 		var places []titles.Place
 		places, now.main = lib.Places(paths)
@@ -76,7 +79,11 @@ func (w *libraryWatch) run(ctx context.Context, lib *titles.Library) {
 			now.places[paths[i]] = p
 		}
 		now.moving = lib.Moving()
-		if was := w.now.Load(); was == nil || was.main != now.main || was.moving != now.moving || !maps.Equal(was.places, now.places) {
+		if v := lib.View(); v != view || from != of {
+			view, of, marks = v, from, marksOf(v, paths)
+		}
+		now.marks = marks
+		if was := w.now.Load(); was == nil || was.main != now.main || was.moving != now.moving || was.marks != now.marks || !maps.Equal(was.places, now.places) {
 			w.now.Store(&now)
 		}
 		select {
@@ -85,23 +92,6 @@ func (w *libraryWatch) run(ctx context.Context, lib *titles.Library) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-}
-
-// changeMark marks a version or takes the mark away.
-func changeMark(lib *titles.Library, f titles.File, on bool) (titles.File, error) {
-	do := lib.Unmark
-	if on {
-		do = lib.Mark
-	}
-	now, err := do(f)
-	for range 30 { // On Windows, until what was reading the file has ended.
-		if !errors.Is(err, cleanup.ErrInUse) {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-		now, err = do(f)
-	}
-	return now, err
 }
 
 // readersBlock is that a file cannot be renamed while ffmpeg reads it. The players open
@@ -132,7 +122,7 @@ func (s *session) askQuit(key int, asking *bool) {
 			s.quit()
 			return
 		}
-		s.buildKey(keyBuildsClose, nil)
+		s.buildKey(keyBuildsClose)
 	case keyGoOn:
 		*asking = false
 	case keyStopQuit:

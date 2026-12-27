@@ -114,6 +114,36 @@ func TestSampledAnchoredBeforeFullScan(t *testing.T) {
 	})
 }
 
+// Two files measured at almost the same rate: by the rates alone a jump while paused
+// puts B one picture early. The packets show it, and B is then put right. Without that
+// the pair never matches again, and the picture from before the jump stays.
+func TestFullScanPutsPausedPairRight(t *testing.T) {
+	guiSampledEnabled(t)
+	clean := sampledFFmpeg(t, "sampled-clean", "setpts=PTS")
+	o := sampledGUIOptions(clean, clean)
+	o.IndexDelay = 6
+	runSampledExercise(t, o, func(r anchorRig) error {
+		if e := r.waitFor(5*time.Second, "the sampled rates", func() bool { return r.cs[0].hasGrid && r.cs[1].hasGrid }); e != nil {
+			return e
+		}
+		r.cs[1].grid.Rate = r.cs[0].grid.Rate * (1 - 1e-7)
+		if e := r.dispatch(48+5, 0); e != nil {
+			return e
+		}
+		apart := func() float64 { return r.cs[0].pts() - r.cs[1].pts() }
+		if len(r.cs[1].src.Timeline) != 0 || r.cs[0].pts() < 30 || math.Abs(apart()-1./24) > .002 {
+			return fmt.Errorf("the jump did not leave B a picture early before the index: A %v B %v", r.cs[0].pts(), r.cs[1].pts())
+		}
+		if e := r.waitFor(15*time.Second, "the full index", func() bool { return len(r.cs[1].src.Timeline) > 0 }); e != nil {
+			return e
+		}
+		if math.Abs(apart()) > .002 || math.Abs(r.cs[0].framePTS()-r.cs[1].framePTS()) > .002 {
+			return fmt.Errorf("the pair is still apart after the index: A %v B %v", r.cs[0].framePTS(), r.cs[1].framePTS())
+		}
+		return r.assertPaused("after the index")
+	})
+}
+
 // The label says 24 and the timestamps jitter: the sampled check passes nothing
 // to anchor on, but a declared alignment (command line) is in force from the
 // start. The full scan finds the grid off by more than a quarter picture and the

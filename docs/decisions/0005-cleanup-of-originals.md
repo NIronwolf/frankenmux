@@ -14,10 +14,15 @@ parts, and no longer needs the rest.
 
 1. The app never changes what is inside a media file.
 2. It renames or deletes a file only when the person asks for that exact file.
+   *Added 2026-12-26, the owner's decision (issue 181):* one click may mark all files that are
+   listed by name beside the button. Each is still checked by itself against the rules below; one
+   that cannot be marked is named with the reason, and the others are marked.
 3. **Marking** adds `.deleteme` to the end of the name. It can be undone, and a script
    outside the app can sweep marked files later.
 4. **Deleting** is only possible for files already marked, from a separate list with the
    total size and one confirmation, never from the comparison screen.
+   *Added 2026-12-26, the owner's decision (issue 181):* the comparison and the list of builds
+   have a button that opens this list, limited to one title. Deleting itself stays there.
 5. **One good release stays.** The last release of a film cannot be marked. A combined
    file made by the app counts as one, once it is built, checked and in its place; then
    all originals may go.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,7 +141,7 @@ func TestBuildForm(t *testing.T) {
 			}
 			if time.Now().After(end) {
 				p, b := open()
-				t.Fatalf("%s: not reached: form %+v, list %+v, bar %+v, build %+v, rows %+v, tracks %+v", what, formNow(), listNow(), b, p.build, p.rows, p.tracks)
+				t.Fatalf("%s: not reached: form %+v, list %+v, bar %+v, build %+v, rows %+v, tracks %+v, strip %q", what, formNow(), listNow(), b, p.build, p.rows, p.tracks, status.last())
 			}
 		}
 	}
@@ -448,6 +449,38 @@ func TestBuildForm(t *testing.T) {
 		p, _ := open()
 		return strings.Contains(status.last(), "\nB PTS") && !listNow().open && len(p.rows) == 3 && p.sides == [2]int{0, 1} && row(0).care.main && !row(1).marked
 	})
+	// All others at once, with no title open, and the way to the list of marked files from there.
+	all := func(row int) string { return fmt.Sprint("Mark all ", listNow().rows[row].all) }
+	page := func(cond func(s browseState) bool) func() bool {
+		// The dialog that led to it has the keys until it is drawn closed.
+		return func() bool { mu.Lock(); defer mu.Unlock(); return shown.cleaning && !ov.typing.Load() && cond(shown) }
+	}
+	back()
+	until("the sign leads to it", func() bool { s := listNow().sign; return s.clean && strings.HasPrefix(s.text, "Built. Click") })
+	click("Builds")
+	until("one is left to mark", func() bool {
+		l := listNow()
+		n, _ := countOriginals(l.rows[1].originals, false)
+		return l.open && n == 1 && len(l.rows[1].originals) == 2
+	})
+	click(all(1))
+	until("both are marked", func() bool {
+		l := listNow()
+		n, _ := countOriginals(l.rows[1].originals, true)
+		return n == 2 && !l.busy && l.note == ""
+	})
+	for _, p := range order {
+		if _, err := os.Lstat(p + cleanup.Suffix); err != nil {
+			t.Error(err)
+		}
+	}
+	click("Delete marked 2")
+	until("the page of that title", page(func(s browseState) bool {
+		files, _ := s.inPage()
+		return len(files) == 2 && strings.HasPrefix(s.only.name, "Amber Road") && !s.compared
+	}))
+	press(keyEscape, 0)
+	until("the titles after it", func() bool { mu.Lock(); defer mu.Unlock(); return !shown.cleaning })
 	injectKey(keyQuit, 1, 0)
 	if e := <-done; e != nil {
 		t.Fatal(e)
@@ -517,20 +550,29 @@ func TestBuildForm(t *testing.T) {
 	shown, panel, list, form = browseState{}, panelState{}, buildList{}, buildForm{}
 	mu.Unlock()
 	status.add("")
-	go func() { done <- Run(Options{Titles: lib, Settings: &store, Timings: older, Duration: 90}) }()
+	go func() {
+		done <- Run(Options{Titles: lib, Settings: &store, Timings: older, Duration: 150, StartPaused: true})
+	}()
 	until("the titles once more", func() bool { mu.Lock(); defer mu.Unlock(); return len(shown.titles) == 3 })
 	press(keyEnd, 0)
 	until("the last one again", func() bool { mu.Lock(); defer mu.Unlock(); return shown.at == 2 })
 	opened(2)
 	until("kept as before", func() bool { p, _ := open(); return p.picked == 0 && p.build.off == "" })
-	press(32, 0)
-	time.Sleep(300 * time.Millisecond)
+	// It is paused at first, as in the program.
+	playing := func(want bool) {
+		t.Helper()
+		time.Sleep(200 * time.Millisecond)
+		if _, b := open(); b.playing != want {
+			press(32, 0)
+		}
+		until(fmt.Sprint("playing: ", want), func() bool { _, b := open(); return b.playing == want })
+	}
+	playing(false)
 	press(keyForward, 1) // The right one by a picture,
 	time.Sleep(300 * time.Millisecond)
 	press(keyStepBack, 1) // and back.
 	time.Sleep(300 * time.Millisecond)
-	press(32, 0)
-	time.Sleep(300 * time.Millisecond)
+	playing(true)
 	strip := func(want string) func() bool { return func() bool { return strings.Contains(status.last(), want) } }
 	press(keyTab, 0)
 	until("the sound again", func() bool { p, _ := open(); return p.sound && len(p.tracks) == 2 })
@@ -588,11 +630,162 @@ func TestBuildForm(t *testing.T) {
 	if _, err := os.Lstat(hill[0]); err != nil {
 		t.Errorf("the one under the mouse: %v", err)
 	}
+
+	// All of them by one click, which comes twice: the one that is still kept is named, and the other marked.
+	var hidden titles.File
+	until("and the list has it so", func() bool { hidden = listedFile(lib, hill[1]+cleanup.Suffix); return hidden.Path != "" })
+	if _, err := lib.Unmark(hidden); err != nil {
+		t.Fatal(err)
+	}
+	cold := filepath.Join(other, "Cold River (2001) 720p.mkv")
+	if _, err := lib.Mark(listedFile(lib, cold)); err != nil {
+		t.Fatal(err)
+	}
+	press(keyEscape, 0)
+	until("the list closed", func() bool { return !listNow().open })
+	back() // As the open one did not hear of the unmarking.
+	opened(3)
+	press(48+5, 0)
+	position := func() (p float64) { fmt.Sscanf(status.last(), "A PTS %f", &p); return }
+	until("the middle", func() bool { return position() > 25 })
+	playing(false)
+	click("Builds")
+	until("none is marked", func() bool {
+		l := listNow()
+		n, _ := countOriginals(l.rows[0].originals, false)
+		return l.open && n == 2 && l.note == ""
+	})
+	buttonKeys <- keyMarkOriginal + listNow().rows[0].all
+	click(all(0))
+	until("one marked, one named", func() bool {
+		l := listNow()
+		n, _ := countOriginals(l.rows[0].originals, true)
+		return n == 1 && !l.busy && strings.HasPrefix(l.note, "Not marked: "+filepath.Base(hill[0])+". Its picture and sound are kept")
+	})
+	if _, err := os.Lstat(hill[1] + cleanup.Suffix); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(hill[0]); err != nil {
+		t.Errorf("the kept one: %v", err)
+	}
+	was, _ := open() // The marked one is not on the right any more.
+	at0 := position()
+	click("Delete marked 1")
+	until("its page", page(func(s browseState) bool {
+		files, _ := s.inPage()
+		return len(files) == 1 && len(s.marks) == 4 && s.compared && strings.HasPrefix(s.only.name, "Dark Hill")
+	}))
+	click("Marked all")
+	until("those of all titles", page(func(s browseState) bool { files, _ := s.inPage(); return len(files) == 4 && s.compared }))
+	status.add("")
+	click("Marked back")
+	until("the comparison at the same place", func() bool {
+		p, b := open()
+		return strings.Contains(status.last(), "\nB PTS") && len(p.rows) == 3 && p.sides == was.sides && math.Abs(position()-at0) < .2 && !b.playing
+	})
+	time.Sleep(time.Second)
+	if _, b := open(); b.playing || math.Abs(position()-at0) > .2 {
+		t.Errorf("left while paused at %.3f, and it is at %.3f, playing: %t", at0, position(), b.playing)
+	}
+	// The same while it plays.
+	playing(true)
+	click("Marked files here")
+	until("the page while it played", page(func(s browseState) bool { return s.compared }))
+	status.add("")
+	click("Marked back")
+	until("it plays there", func() bool { _, b := open(); return b.playing && position() > at0 && position() < at0+15 })
+	from := position()
+	until("and goes on", func() bool { _, b := open(); return b.playing && position() > from+1 })
+	playing(false)
+
+	// From the panel, in each of its tabs.
+	for i, tab := range []string{"Picture", "Sound", "Subtitles"} {
+		click(tab)
+		until("the button in "+tab, func() bool {
+			p, _ := open()
+			return p.marks.n == 1 && p.sound == (i == 1) && p.subtitles == (i == 2)
+		})
+		mu.Lock()
+		delete(places, "Marked files here")
+		mu.Unlock()
+		forceRedraw()
+		until("its place in "+tab, func() bool { mu.Lock(); defer mu.Unlock(); return places["Marked files here"] != barRect{} })
+	}
+	click("Marked files here")
+	until("the page from the panel", page(func(s browseState) bool { files, _ := s.inPage(); return len(files) == 1 && s.compared }))
+	click("Delete for good")
+	until("the question about one", func() bool { mu.Lock(); defer mu.Unlock(); return len(shown.deletion.files) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	click("Delete yes")
+	until("deleted", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.ended })
+	mu.Lock()
+	if d := shown.deletion; len(d.out) != 1 || d.out[0].Err != nil || d.out[0].Path != hill[1]+cleanup.Suffix {
+		t.Errorf("deleted: %+v", d.out)
+	}
+	mu.Unlock()
+	for _, p := range []string{cold + cleanup.Suffix, order[0] + cleanup.Suffix, order[1] + cleanup.Suffix, hill[0], built[0]} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("not asked for: %v", err)
+		}
+	}
+	if _, err := os.Lstat(hill[1] + cleanup.Suffix); err == nil {
+		t.Error("it is still there")
+	}
+	click("Delete close")
+	until("closed after it", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 })
+	status.add("")
+	press(keyEscape, 0)
+	until("the comparison without it", func() bool {
+		p, _ := open()
+		return strings.Contains(status.last(), "\nB PTS") && len(p.rows) == 2 && p.marks.n == 0
+	})
+
+	// The last original goes too, and Play then opens the new file alone.
+	until("what is kept of it", func() bool { p, _ := open(); return p.picked == 0 && row(0).kept != "" })
+	click("Pick 0")
+	click("Sound")
+	until("its sound", func() bool { p, _ := open(); return p.sound && len(p.tracks) == 2 && p.tracks[0].kept })
+	click("Keep 0")
+	until("nothing is kept of it", func() bool { return row(0).kept == "" })
+	until("and saved so too", func() bool { return lib.Kept(hill)[0].Reason() == "" })
+	click("Builds")
+	until("the last original", func() bool { l := listNow(); return l.open && len(l.rows[0].originals) == 1 })
+	click(all(0))
+	until("it is marked", func() bool { l := listNow(); return l.rows[0].originals[0].marked && !l.busy })
+	click("Delete marked 1")
+	until("the page with it", page(func(s browseState) bool { files, _ := s.inPage(); return len(files) == 1 }))
+	click("Delete for good")
+	until("the question about it", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id != 0 })
+	time.Sleep(100 * time.Millisecond)
+	click("Delete yes")
+	until("it is deleted", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.ended })
+	click("Delete close")
+	until("closed again", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 })
+	if _, err := os.Lstat(hill[0] + cleanup.Suffix); err == nil {
+		t.Error("the last original is still there")
+	}
+	alone := func() bool {
+		p, _ := open()
+		return strings.HasPrefix(status.last(), "A PTS") && p.alone && len(p.rows) == 1 && row(0).care.main && !listNow().open
+	}
+	status.add("")
+	press(keyEscape, 0)
+	until("the new file alone", alone)
+	click("Builds")
+	until("no originals", func() bool { l := listNow(); return l.open && l.rows[0].listed && len(l.rows[0].originals) == 0 })
+	status.add("")
+	click("Play 1")
+	until("Play opens it alone", alone)
 	press(keyEscape, 0)
 	injectKey(keyQuit, 1, 0)
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}
+}
+
+func listedFile(lib *titles.Library, path string) titles.File {
+	p, _ := lib.Places([]string{path})
+	return p[0].File
 }
 
 func soundPackets(t *testing.T, path string) int {

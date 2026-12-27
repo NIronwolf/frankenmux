@@ -78,7 +78,9 @@ type browseState struct {
 
 	marks    []titles.Marked // The files marked for deletion, and their size.
 	size     int64
-	cleaning bool // They are shown instead of the titles.
+	cleaning bool // They are shown instead of the titles,
+	only     onlyTitle
+	compared bool // and that was opened from a comparison, which Back goes to.
 	deletion deletion
 	moving   string // movingText.
 	asking   bool   // The question before quitting is open,
@@ -172,7 +174,10 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 	}
 	if b.cleaning {
 		if key == keyMarkedBack || key == keyBack || key == keyEscape {
-			b.cleaning = false
+			b.cleaning, b.only = false, onlyTitle{}
+		}
+		if key == keyMarkedAll {
+			b.only = onlyTitle{}
 		}
 		return nil
 	}
@@ -217,7 +222,7 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 	case keyFormCancel:
 		b.closeForm()
 	case keyMarkedFiles:
-		b.cleaning = true
+		b.cleaning, b.only = true, onlyTitle{}
 	case keyEscape:
 		b.find("")
 	}

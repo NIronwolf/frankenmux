@@ -11,9 +11,10 @@ import "C"
 
 import (
 	"context"
-	"path/filepath"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -42,7 +43,7 @@ func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *buildi
 	var view *titles.View
 	var builds []building.Build
 	had := false
-	var paths []string // What has a number: its place.
+	var paths []string // What has a number: its place. Also what allOf returns.
 	number := func(path string) int {
 		if i := slices.Index(paths, path); i >= 0 {
 			return i
@@ -52,12 +53,13 @@ func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *buildi
 	}
 	for ctx.Err() == nil {
 		now, open := queue.Builds(), w.open.Load()
-		if v := lib.View(); !slices.Equal(now, builds) || open && (v != view || !had) {
-			l := buildList{sign: signOf(now)}
+		if v := lib.View(); !slices.Equal(now, builds) || v != view || open && !had {
+			l := buildList{sign: signOf(now, v)}
 			for _, b := range now {
 				r := buildRow{Build: b}
 				if open && b.State == building.Done {
 					r.originals, r.listed = originalsOf(lib, b, number)
+					r.all = number(allOf(b, r.originals))
 				}
 				l.rows = append(l.rows, r)
 			}
@@ -156,9 +158,36 @@ func (s *session) endedBuilds() []building.Build {
 	return out
 }
 
-// buildKey does what a click in the list of builds asks for. mark marks a version that is
-// open, and reports false for others. play is the files to open now, if any.
-func (s *session) buildKey(key int, mark func(path string) bool) (play []string) {
+// markNext goes on with what clicks in the list of builds want marked. open marks a version
+// that is open and sends to s.originals what came of it, or reports false for others.
+func (s *session) markNext(open func(f toMark) bool) {
+	if s.queue == nil {
+		return
+	}
+	m := &s.marking
+	select {
+	case d := <-s.originals:
+		m.ended(d.path, d.err)
+		s.watch.look()
+	default:
+	}
+	f, ok := m.next(func(path string) bool {
+		p, _ := s.lib.Places([]string{path})
+		return p[0].File.Path != ""
+	})
+	if !ok || open != nil && open(f) {
+		return
+	}
+	lib, out := s.lib, s.originals
+	go func() {
+		_, err := markBeside(lib, f)
+		out <- markedOriginal{f.Path, err}
+	}()
+}
+
+// buildKey does what a click in the list of builds asks for. play is the files to open now,
+// if any, and s.page the title whose marked files are to be shown.
+func (s *session) buildKey(key int) (play []string) {
 	if s.queue == nil {
 		return nil
 	}
@@ -166,40 +195,49 @@ func (s *session) buildKey(key int, mark func(path string) bool) (play []string)
 	builds := s.queue.Builds()
 	switch {
 	case key == keyBuilds:
-		list.open, list.note = true, ""
+		list.open = true
 	case key == keyBuildsClose:
 		list.open = false
-	case key >= keyStopFilm && list.open:
+		if !s.marking.busy() {
+			s.marking.not = nil
+		}
+	case key >= keyDeleteOf && list.open:
+		if i := slices.IndexFunc(builds, func(b building.Build) bool { return b.ID == key-keyDeleteOf && b.State == building.Done }); i >= 0 && !s.marking.busy() {
+			if t, _ := s.lib.View().Of(builds[i].Path()); len(t.Marked) > 0 {
+				list.open = false
+				only := onlyOf(t)
+				s.page = &only
+			}
+		}
+	case key >= keyStopFilm && key < keyDeleteOf && list.open:
 		for _, r := range list.rows {
 			if r.ID == key-keyStopFilm && s.radarr != nil {
 				s.radarr.Stop(r.radarr)
 			}
 		}
 	case key >= keyMarkOriginal && key < keyStopFilm && list.open:
-		list.note = ""
 		for _, r := range list.rows {
+			var files []toMark
 			for _, f := range r.originals {
-				if f.id != key-keyMarkOriginal || f.marked || mark != nil && mark(f.Path) {
-					continue
+				if n := key - keyMarkOriginal; !f.marked && (f.id == n || r.all == n) {
+					files = append(files, toMark{f.File, r.Path()})
 				}
-				file, out := f.File, s.originals
-				go func() {
-					_, err := changeMark(s.lib, file, true)
-					out <- markedOriginal{file.Path, err}
-				}()
-				return nil
+			}
+			if len(files) > 0 {
+				s.marking.add(files...)
+				break
 			}
 		}
 	case key >= keyStopBuild && key < keyPlayBuild:
 		s.queue.Cancel(key - keyStopBuild)
 	case key >= keyPlayBuild && key < keyMarkOriginal:
 		i := slices.IndexFunc(builds, func(b building.Build) bool { return b.ID == key-keyPlayBuild && b.State == building.Done })
-		if i < 0 {
+		if i < 0 || s.marking.busy() { // The files are about to get other names.
 			return nil
 		}
 		// The new file on the left, and on the right the one that its picture is from.
 		b := builds[i]
-		versions, marked, _ := s.lib.Beside(b.Path())
+		versions, marked, listed := s.lib.Beside(b.Path())
 		var rest []string
 		for _, f := range slices.Concat(versions, marked) {
 			if cleanup.Original(f.Path) == cleanup.Original(b.Picture) {
@@ -208,9 +246,11 @@ func (s *session) buildKey(key int, mark func(path string) bool) (play []string)
 				rest = append(rest, f.Path)
 			}
 		}
-		if len(rest) == 0 {
-			rest = []string{b.Picture}
-		}
+		if !listed { // The list does not know what is beside it.
+			if _, err := os.Stat(b.Picture); err == nil {
+				rest = []string{b.Picture}
+			}
+		} // Else the others are deleted, and it is opened alone.
 		list.open = false
 		play = append([]string{b.Path()}, rest...)
 	}
@@ -225,20 +265,13 @@ func (s *session) pollBuilds(note string) {
 	if s.queue == nil {
 		return
 	}
-	select {
-	case m := <-s.originals:
-		if m.err != nil {
-			s.builds.note = filepath.Base(m.path) + ": " + sentence(m.err)
-		}
-	default:
-	}
-	now := buildList{open: s.builds.open, note: s.builds.note}
+	now := buildList{open: s.builds.open, note: strings.Join(s.marking.not, "\n"), busy: s.marking.busy()}
 	if l := s.watch.now.Load(); l != nil {
 		now.sign, now.rows = l.sign, l.rows
 	}
 	s.builds = now
 	if note != "" {
-		now.note = note
+		now.note = strings.TrimSpace(now.note + "\n" + note)
 	}
 	if !reflect.DeepEqual(now, s.buildsShown) {
 		s.buildsShown = now

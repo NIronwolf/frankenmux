@@ -219,6 +219,20 @@ func TestCard(t *testing.T) {
 	if got := named(); !slices.Equal(got, []bool{false, false, true, true}) {
 		t.Errorf("two that look the same show their names: %v", got)
 	}
+	// The exact running times come one after the other, and need not be what the files state.
+	long := pictureLength{Seconds: 70, Pictures: 1680, Rate: 24}
+	rows[2].is.lasts(long)
+	if got := named(); !slices.Equal(got, []bool{false, false, true, true}) {
+		t.Errorf("one of the two is measured: %v", got)
+	}
+	rows[3].is.lasts(long)
+	if got := named(); !slices.Equal(got, []bool{false, false, true, true}) {
+		t.Errorf("both are measured: %v", got)
+	}
+	rows[3].is.lasts(pictureLength{Seconds: 90, Pictures: 2160, Rate: 24})
+	if got := named(); !slices.Equal(got, []bool{false, false, false, false}) {
+		t.Errorf("another running time: %v", got)
+	}
 	s.Container.Duration, s.Audio = media.Opt[float64]{}, nil
 	if m := measure(s); m.time != "" || m.sound != "No sound" {
 		t.Errorf("no running time, no sound: %+v", m)

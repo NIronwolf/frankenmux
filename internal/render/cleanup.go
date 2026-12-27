@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -31,6 +33,8 @@ const (
 	keyGoOn       = 1422
 	keyStopQuit   = 1423
 
+	keyMarkedHere = 1424 // In the panel: the page with the marked files, of this title only.
+
 	// In the list of titles.
 	keyMarkedFiles = 9030 // The page with the marked files,
 	keyMarkedBack  = 9031 // and back from there.
@@ -39,6 +43,7 @@ const (
 	keyDeleteYes   = 9034
 	keyDeleteNo    = 9035 // Also closes the result.
 	keyDeleteStop  = 9036
+	keyMarkedAll   = 9037 // The page is to show all titles.
 )
 
 const addFolderFirst = "Add its folder to the list of titles first"
@@ -86,6 +91,35 @@ func (m *message) active(now time.Time) string {
 		return m.text
 	}
 	return ""
+}
+
+// changeMark marks a version or takes the mark away.
+func changeMark(lib *titles.Library, f titles.File, on bool) (titles.File, error) {
+	do := lib.Unmark
+	if on {
+		do = lib.Mark
+	}
+	now, err := do(f)
+	for range 30 { // On Windows, until what was reading the file has ended.
+		if !errors.Is(err, cleanup.ErrInUse) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+		now, err = do(f)
+	}
+	return now, err
+}
+
+// markBeside marks a version as long as the final file that is to replace it is there.
+func markBeside(lib *titles.Library, f toMark) (titles.File, error) {
+	final, err := os.Stat(f.final)
+	if err != nil || !final.Mode().IsRegular() {
+		return titles.File{}, errors.New("The new file is not there any more")
+	}
+	if s, err := os.Stat(f.Path); err == nil && os.SameFile(s, final) {
+		return titles.File{}, errors.New("This is the new file itself, in a folder that is in the list under two paths")
+	}
+	return changeMark(lib, f.File, true)
 }
 
 // movingText is the line about the moves, "" if there are none. The percent come first, as
@@ -156,6 +190,91 @@ func markedLabel(n int, size int64) string {
 	return fmt.Sprintf("Marked files (%d, %s)...", n, spaceText(size))
 }
 
+// onlyTitle is the title that the page with the marked files is limited to; none without a key.
+type onlyTitle struct{ key, name string }
+
+func onlyOf(t titles.Title) onlyTitle { return onlyTitle{t.Key, headingText(t.Name, t.Year)} }
+
+// marksHere is the marked files of the title that is open.
+type marksHere struct {
+	title onlyTitle
+	n     int
+	size  int64
+}
+
+// marksOf is that for the title that the first of the files is of that the list knows.
+func marksOf(v *titles.View, paths []string) (m marksHere) {
+	for _, p := range paths {
+		if t, ok := v.Of(p); ok {
+			m.title, m.n = onlyOf(t), len(t.Marked)
+			for _, f := range t.Marked {
+				m.size += f.Size
+			}
+			break
+		}
+	}
+	return m
+}
+
+// inPage is the marked files that the page shows, and their size. The question and Delete are
+// about exactly these.
+func (s *browseState) inPage() (files []titles.Marked, size int64) {
+	for _, m := range s.marks {
+		if s.only.key == "" || m.Key == s.only.key {
+			files = append(files, m)
+			size += m.Size
+		}
+	}
+	return files, size
+}
+
+// comeBack is a comparison that was left for the page with the marked files.
+type comeBack struct {
+	releases []string
+	sides    [2]int
+	at       float64 // Where the left one was, in seconds,
+	paused   bool
+}
+
+// now is what there still is of it: without the deleted files, and with those that were
+// unmarked under their names. It asks the disk.
+func (c comeBack) now() comeBack {
+	out := comeBack{at: c.at, paused: c.paused, sides: [2]int{-1, -1}}
+	for i, p := range c.releases {
+		other := p + cleanup.Suffix
+		if cleanup.IsMarked(p) {
+			other = cleanup.Original(p)
+		}
+		for _, q := range []string{p, other} {
+			if _, err := os.Lstat(q); err != nil || slices.Contains(out.releases, q) {
+				continue
+			}
+			for side := range c.sides {
+				if c.sides[side] == i {
+					out.sides[side] = len(out.releases)
+				}
+			}
+			out.releases = append(out.releases, q)
+			break
+		}
+	}
+	if len(out.releases) < 2 {
+		out.sides = [2]int{}
+		return out
+	}
+	// The place of a deleted one goes to the first that is free, if possible one without a mark.
+	for side := range out.sides {
+		for _, marked := range []bool{false, true} {
+			for i, p := range out.releases {
+				if out.sides[side] < 0 && out.sides[1-side] != i && cleanup.IsMarked(p) == marked {
+					out.sides[side] = i
+				}
+			}
+		}
+	}
+	return out
+}
+
 // deletion is the dialog for deleting: the question, the progress and the result.
 type deletion struct {
 	id    int // 0 while there is none. Each time it opens it is another.
@@ -172,6 +291,14 @@ func (d deletion) question() string {
 		it = filesText(len(d.files), d.size)
 	}
 	return fmt.Sprintf("Delete %s for good? This cannot be undone.", it)
+}
+
+// about is the names of the files that the question is about, each with its folder.
+func (d deletion) about() (out [][2]string) {
+	for _, f := range d.files {
+		out = append(out, [2]string{baseName(f.Path), filepath.Dir(f.Path)})
+	}
+	return out
 }
 
 // result is what was deleted, and a line for each file that was not.

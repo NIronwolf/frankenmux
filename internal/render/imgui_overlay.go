@@ -559,6 +559,14 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		h -= high
 		o.lowBox("build", left, h, w, high, o.buildButton)
 	}
+	if m := o.panel.marks; m.n > 0 {
+		high := imgui.FrameHeight() + pad.Y
+		h -= high
+		o.lowBox("marked", left, h, w, high+pad.Y, func(wide float32) {
+			o.button(barButton{label: markedLabel(m.n, m.size), key: keyMarkedHere, name: "Marked files here"}, wide)
+			tip("The files of this title that are marked for deletion. They can be deleted there.")
+		})
+	}
 	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
 	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|

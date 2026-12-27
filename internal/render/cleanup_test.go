@@ -4,6 +4,8 @@ package render
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -61,6 +63,7 @@ func TestCleanupWords(t *testing.T) {
 		{moveEnded(moved("", "", context.Canceled)), "The move was cancelled. The file stays where it was: a.mkv"},
 		{moveEnded(moved("", "", cleanup.ErrChanged)), "Not moved: a.mkv. The file has changed since it was listed."},
 		{all.question(), "Delete 2 files (3.0 GB) for good? This cannot be undone."},
+		{fmt.Sprint(deletion{files: []titles.Marked{{File: file("a.mkv"+cleanup.Suffix, 1)}, {File: titles.File{Path: filepath.Join("e", "a.mkv")}}}}.about()), "[[a.mkv d] [a.mkv e]]"},
 		{done, "1 file (2.0 GB) deleted. Not deleted: 1 file."},
 		{strings.Join(not, "|"), "b.mkv: This is the last version left."},
 	} {
@@ -135,7 +138,55 @@ func TestMarkedPage(t *testing.T) {
 		t.Errorf("not ended: %+v", b.deletion)
 	}
 	b.deletion = deletion{}
-	if b.key(keyEscape, 10, ""); b.cleaning {
+
+	// Limited to one title, as from a comparison.
+	view := l.View()
+	amber, ok := view.Of(b.titles[0].Versions[0].Path)
+	if b.only = onlyOf(amber); !ok || b.only.name != "Amber Road (1999)" {
+		t.Fatalf("the title: %+v", b.only)
+	}
+	if files, size := b.inPage(); len(files) != 1 || files[0].Key != amber.Key || size != files[0].Size {
+		t.Errorf("of one title: %+v, %d", files, size)
+	}
+	if m := marksOf(view, []string{"elsewhere", amber.Marked[0].Path}); m != (marksHere{b.only, 1, amber.Marked[0].Size}) {
+		t.Errorf("the button: %+v", m)
+	}
+	if b.key(keyMarkedAll, 10, ""); !b.cleaning || b.only.key != "" {
+		t.Errorf("all titles: %+v", b.only)
+	}
+	if files, size := b.inPage(); len(files) != 2 || size != view.MarkedSize {
+		t.Errorf("of all titles: %+v, %d", files, size)
+	}
+	b.only = onlyOf(amber)
+	if b.key(keyEscape, 10, ""); b.cleaning || b.only.key != "" {
 		t.Error("Escape does not go back")
+	}
+}
+
+// A comparison that is opened again after its marked files were looked at.
+func TestComeBack(t *testing.T) {
+	dir := t.TempDir()
+	path := func(n string) string { return filepath.Join(dir, n) }
+	for _, n := range []string{"a", "b" + cleanup.Suffix, "c", "e"} {
+		if err := os.WriteFile(path(n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone, marked := path("d"+cleanup.Suffix), path("b"+cleanup.Suffix)
+	for _, c := range []struct {
+		was, want []string
+		sides, to [2]int
+	}{
+		{[]string{path("a"), marked, path("c")}, []string{path("a"), marked, path("c")}, [2]int{2, 1}, [2]int{2, 1}},
+		// c was unmarked, and d deleted: the first that is not marked takes its place.
+		{[]string{gone, marked, path("c" + cleanup.Suffix), path("a")}, []string{marked, path("c"), path("a")}, [2]int{0, 2}, [2]int{2, 1}},
+		{[]string{gone, marked, path("a")}, []string{marked, path("a")}, [2]int{0, 2}, [2]int{0, 1}},
+		{[]string{gone, path("a")}, []string{path("a")}, [2]int{0, 1}, [2]int{0, 0}},
+		{[]string{gone}, nil, [2]int{0, 0}, [2]int{0, 0}},
+	} {
+		got := comeBack{c.was, c.sides, 7, true}.now()
+		if want := (comeBack{c.want, c.to, 7, true}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%+v, want %+v", got, want)
+		}
 	}
 }

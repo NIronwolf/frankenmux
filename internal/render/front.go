@@ -47,7 +47,12 @@ type session struct {
 	buildsShown buildList
 	built       int // How many of the builds that have ended were told.
 	originals   chan markedOriginal
+	marking     markRun
 	next        []string // Files to open instead of going back to the list.
+
+	page   *onlyTitle // The page with the marked files is to be opened for this title,
+	from   *comeBack  // from this comparison,
+	resume *comeBack  // which is to be opened again.
 
 	moved   int  // How many of the moves that have ended were told.
 	guarded bool // Quitting asks first.
@@ -280,7 +285,17 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		})
 	}
+	from := s.from
+	s.from = nil
+	openPage := func() {
+		if s.page != nil {
+			b.cleaning, b.only, s.page = true, *s.page, nil
+		}
+	}
+	openPage()
+	b.compared = from != nil
 	defer func() {
+		b.only, b.compared = onlyTitle{}, false
 		b.cleaning, b.deletion, b.asking, b.building, b.connect = false, deletion{}, false, false, connectForm{}
 	}()
 	b.settable = s.radarr != nil
@@ -372,15 +387,23 @@ func (s *session) browse(o *Options, b *browser) error {
 			s.askQuit(key, &b.asking)
 		}
 		if isBuildKey(key) && (!modal || b.building) {
-			if play := s.buildKey(key, nil); play != nil {
+			if play := s.buildKey(key); play != nil {
 				s.next = play
 			}
+			openPage()
 			key = -1
 		}
 		if o.Duration > 0 && time.Since(s.startup).Seconds() > o.Duration {
 			return nil
 		}
+		cleaning := b.cleaning
 		title := b.key(key, titlesInPage(), clickedTitle())
+		if cleaning && !b.cleaning && from != nil {
+			if now := from.now(); len(now.releases) > 0 {
+				s.releases, s.resume = now.releases, &now
+			}
+			from, b.compared = nil, false
+		}
 		opened := arrivals
 		if b.deletion.running {
 			opened = nil // After it.
@@ -449,6 +472,7 @@ func (s *session) browse(o *Options, b *browser) error {
 		if asking := b.asking && running; asking != b.asking || builds != b.builds || s.builds.open != b.building {
 			b.asking, b.builds, b.building, key = asking, builds, s.builds.open, -1
 		}
+		s.markNext(nil)
 		s.pollBuilds("")
 		if text := movingText(now); text != b.moving {
 			b.moving, key = text, -1

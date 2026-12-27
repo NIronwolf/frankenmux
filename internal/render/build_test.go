@@ -3,11 +3,14 @@ package render
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
@@ -144,9 +147,143 @@ func TestSignOf(t *testing.T) {
 		{[]building.Build{b(1, building.Failed, 0), b(2, building.Placing, 7), b(3, building.Waiting, 0)}, buildSign{text: "Moving 7% (1 more waiting)", title: "T2", percent: 7}},
 		{[]building.Build{b(1, building.Done, 0), b(2, building.Failed, 0)}, buildSign{text: "Not built", title: "T2", percent: -1, bad: true}},
 	} {
-		if got := signOf(c.builds); got != c.want {
+		if got := signOf(c.builds, &titles.View{}); got != c.want {
 			t.Errorf("%+v, want %+v", got, c.want)
 		}
+	}
+	// Built: a click leads to the clean-up as long as there is something to clean up.
+	done := []building.Build{{ID: 1, Title: "T", Folder: "d", Name: "t.mkv", State: building.Done}}
+	if got, want := signOf(done, &titles.View{}), (buildSign{text: "Built", title: "T", percent: -1}); got != want {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+	v := &titles.View{Titles: []titles.Title{{Versions: []titles.File{{Path: filepath.Join("d", "t.mkv")}, {Path: "a"}}}}}
+	if got, want := signOf(done, v), (buildSign{text: "Built. Click to clean up", title: "T", percent: -1, clean: true}); got != want {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+}
+
+// Clicks on the buttons that mark: twice, and with a file that cannot be marked.
+func TestMarkRun(t *testing.T) {
+	f := func(p string) toMark { return toMark{File: titles.File{Path: p}, final: "new"} }
+	there := map[string]bool{"a": true, "b": true, "c": true, "d": true}
+	is := func(p string) bool { return there[p] }
+	var m markRun
+	next := func(want string) {
+		t.Helper()
+		if got, ok := m.next(is); got.Path != want || ok != (want != "") {
+			t.Fatalf("next is %q, want %q", got.Path, want)
+		}
+	}
+	next("")
+	m.add(f("a"), f("b"), f("c"))
+	next("a")
+	next("") // One at a time.
+	m.add(f("a"), f("b"), f("c"))
+	m.ended("a", errors.New("No"))
+	if !reflect.DeepEqual(m.not, []string{"Not marked: a. No."}) || !m.busy() {
+		t.Errorf("%+v", m)
+	}
+	next("b")
+	delete(there, "b")
+	there["b"+cleanup.Suffix] = true
+	m.ended("b", nil)
+	m.add(f("b")) // The list did not show the mark yet.
+	next("c")
+	m.ended("c", nil)
+	next("")
+	if m.busy() || len(m.not) != 1 {
+		t.Errorf("at the end: %+v", m)
+	}
+	if m.add(f("d")); len(m.not) != 0 {
+		t.Errorf("another click: %q", m.not)
+	}
+
+	// The number of the button is another one as soon as its files are.
+	b := building.Build{ID: 1}
+	one := []original{{File: titles.File{Path: "a", Size: 5}}, {File: titles.File{Path: "b", Size: 7}, marked: true}}
+	if n, size := countOriginals(one, false); n != 1 || size != 5 {
+		t.Errorf("not marked: %d, %d", n, size)
+	}
+	was := allOf(b, one)
+	if allOf(b, append(one, original{File: titles.File{Path: "c"}})) == was || allOf(building.Build{ID: 2}, one) == was {
+		t.Error("the same button for other files")
+	}
+	one[0].Size++
+	if allOf(b, one) == was {
+		t.Error("the same button for a file that has changed")
+	}
+}
+
+// The main library is in the list twice, by its path and by a link: the new file is not one of
+// its own other versions, and cannot be marked by its other path.
+func TestMarkBesideItself(t *testing.T) {
+	library, other := t.TempDir(), t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(library, link); err != nil {
+		t.Skip("no links here: ", err)
+	}
+	const name = "Amber Road (1999) new.mkv"
+	l := testLibrary(t, other, "Amber Road (1999) 720p.mkv", "Amber Road (1999) 1080p.mkv")
+	if err := os.WriteFile(filepath.Join(library, name), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []titles.Folder{{Path: library, Kind: titles.Movies, Main: true}, {Path: link, Kind: titles.Movies}, {Path: other, Kind: titles.Movies}} {
+		if err := l.Put("", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); len(l.View().Titles) != 1 || len(l.View().Titles[0].Versions) != 4; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the new file is not there twice: %+v", l.View().Titles)
+		}
+	}
+	b := building.Build{ID: 1, State: building.Done, Folder: library, Name: name}
+	places, _ := l.Places([]string{filepath.Join(link, name)})
+	if _, err := markBeside(l, toMark{places[0].File, b.Path()}); err == nil || !strings.Contains(err.Error(), "the new file itself") {
+		t.Errorf("the new file by its other path: %v", err)
+	}
+	list, listed := originalsOf(l, b, func(string) int { return 0 })
+	if len(list) != 2 || !listed {
+		t.Fatalf("the others: %+v", list)
+	}
+	for _, f := range list {
+		if _, err := markBeside(l, toMark{f.File, b.Path()}); err != nil {
+			t.Errorf("%s: %v", f.Path, err)
+		}
+		if _, err := os.Lstat(f.Path + cleanup.Suffix); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Lstat(b.Path()); err != nil {
+		t.Errorf("the new file: %v", err)
+	}
+}
+
+// Nothing is marked in favor of a new file that is gone.
+func TestMarkBeside(t *testing.T) {
+	dir := t.TempDir()
+	l := testLibrary(t, dir, "Amber Road (1999) 720p.mkv", "Amber Road (1999) 1080p.mkv", "Amber Road (1999) new.mkv")
+	if err := l.Put("", titles.Folder{Path: dir, Kind: titles.Movies}); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); len(l.View().Titles) != 1 || len(l.View().Titles[0].Versions) != 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no title")
+		}
+	}
+	final, other := filepath.Join(dir, "Amber Road (1999) new.mkv"), filepath.Join(dir, "Amber Road (1999) 720p.mkv")
+	places, _ := l.Places([]string{other})
+	if err := os.Rename(final, final+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := markBeside(l, toMark{places[0].File, final}); err == nil {
+		t.Error("marked without the new file")
+	}
+	if err := os.Rename(final+".away", final); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := markBeside(l, toMark{places[0].File, final}); err != nil {
+		t.Error(err)
 	}
 }
 

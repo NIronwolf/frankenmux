@@ -128,8 +128,11 @@ func (o *overlay) signLine(wide float32) {
 	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(back), 3, 0)
 	tip(s.text + ": " + s.title + "\nClick for the list of the builds")
 	color := textDim
-	if s.bad {
+	switch {
+	case s.bad:
 		color = amber
+	case s.clean:
+		color = textBright
 	}
 	for i, line := range []string{s.text, s.title} {
 		line = shorten(line, func(s string) bool { return imgui.CalcTextSize(s).X <= wide-2*pad.X })
@@ -419,7 +422,28 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 	case !r.listed:
 		wrap(textDim, "It is in none of your folders, so the originals cannot be marked in its favor.")
 	case len(r.originals) > 0:
-		wrap(textDim, "The other versions. Marked ones are deleted only when you say so, in the list of titles.")
+		wrap(textDim, "The other versions. You can play the new file first. Marked ones are deleted only when you say so, in the list that Delete marked files opens.")
+		// Both are always there and as wide: a double click must not hit what has moved under it.
+		both := func(b barButton, help string, marked bool) {
+			b.room = b.label + " (99, 999.9 GB)..."
+			n, size := countOriginals(r.originals, marked)
+			if n > 0 {
+				b.label += fmt.Sprintf(" (%d, %s)", n, spaceText(size))
+			}
+			if marked {
+				b.label += "..."
+				flow(b.space().X)
+			}
+			imgui.BeginDisabledV(n == 0 || buildShown.list.busy)
+			o.button(b, 0)
+			imgui.EndDisabled()
+			tip(help)
+		}
+		// The number is in the name too: if the files change under the mouse, that press is for nothing.
+		both(barButton{label: "Mark all others for deletion", key: keyMarkOriginal + r.all, name: fmt.Sprint("Mark all ", r.all)},
+			"Marks all files that are listed below. Nothing is deleted yet.", false)
+		both(barButton{label: "Delete marked files", key: keyDeleteOf + r.ID, name: fmt.Sprint("Delete marked ", r.ID)},
+			"Opens the list of the marked files of this title. It asks before it deletes.", true)
 		for i := range r.originals {
 			f := r.originals[i]
 			mark := barButton{label: "Mark for deletion", key: keyMarkOriginal + f.id, name: "Mark original " + f.Path}
