@@ -5,6 +5,7 @@
 package render
 
 import (
+	"fmt"
 	"sync/atomic"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -23,10 +24,11 @@ type connectDrawing struct {
 	focus    bool
 	onButton bool // A button had the keys in the last frame.
 
-	raw bool // The choice for the loupe.
+	look settingsLook
 
-	entered    atomic.Pointer[radarr.Config]
-	enteredRaw atomic.Bool
+	entered     atomic.Pointer[radarr.Config]
+	enteredLook atomic.Pointer[settingsLook]
+	still       stillTexture
 }
 
 var connectShown connectDrawing
@@ -38,19 +40,119 @@ func enteredConnect() radarr.Config {
 	return radarr.Config{}
 }
 
-func enteredRaw() bool { return connectShown.enteredRaw.Load() }
+func enteredLook() settingsLook {
+	if l := connectShown.enteredLook.Load(); l != nil {
+		return *l
+	}
+	return settingsLook{}
+}
+
+// lightPart is how much light the controls keep while the film plays, with what it looks like.
+func (c *connectDrawing) lightPart(o *overlay, button func(barButton, bool), k float32) {
+	textIn(faceSection, imgui.TextLineHeight(), textBright, "While the film plays")
+	text(textDim, "The controls and the panel fade until the mouse is over them.")
+	usual := barButton{label: fmt.Sprintf("Default, %d %%", lightUsual), name: "Default light"}
+	right := imgui.WindowWidth() - 16*k
+	percent := faceStrong.wide("100 %")
+	at, high := imgui.CursorScreenPos(), imgui.FrameHeight()
+	draw, middle := imgui.WindowDrawList(), at.Y+high/2
+	x := at.X
+	for _, s := range []struct {
+		color imgui.Vec4
+		s     string
+	}{{textBright, "Light left"}, {textDim, "Gone"}} {
+		faceText.write(draw, x, middle, s.color, s.s)
+		x += faceText.wide(s.s) + 12*k
+	}
+	end := imgui.WindowPos().X + right - usual.space().X - 12*k
+	now := fmt.Sprintf("%d %%", c.look.light)
+	faceStrong.write(draw, end-faceStrong.wide(now), middle, textBright, now)
+	end -= percent + 18*k + faceText.wide("No fade")
+	faceText.write(draw, end, middle, textDim, "No fade")
+	end -= 12 * k
+
+	// ImGui has the behavior; what is seen is drawn here.
+	knob := 13 * k
+	imgui.PushStyleVarFloat(imgui.StyleVarGrabMinSize, knob)
+	none := faint(black, 0)
+	for _, col := range []imgui.Col{imgui.ColFrameBg, imgui.ColFrameBgHovered, imgui.ColFrameBgActive, imgui.ColSliderGrab, imgui.ColSliderGrabActive, imgui.ColNavCursor} {
+		imgui.PushStyleColorVec4(col, none)
+	}
+	imgui.SetCursorScreenPos(imgui.NewVec2(x, at.Y))
+	imgui.SetNextItemWidth(end - x)
+	light := int32(c.look.light)
+	if imgui.SliderIntV("##light", &light, 0, 100, "", imgui.SliderFlagsAlwaysClamp|imgui.SliderFlagsNoInput) {
+		c.look.light = int(light)
+		o.settle = max(o.settle, 3)
+	}
+	imgui.PopStyleColorV(6)
+	imgui.PopStyleVar()
+	placed("Light", imgui.NewVec2(x, at.Y), imgui.NewVec2(end, at.Y+high))
+	from, till := x+2+knob/2, end-2-knob/2
+	place := from + (till-from)*float32(c.look.light)/100
+	line := func(a, b float32, color imgui.Vec4) {
+		draw.AddRectFilledV(imgui.NewVec2(a, middle-3*k), imgui.NewVec2(b, middle+3*k), imgui.ColorU32Vec4(color), 3*k, 0)
+	}
+	line(x, end, filmEmpty)
+	line(x, place, textBright)
+	draw.AddCircleFilledV(imgui.NewVec2(place, middle), knob/2, imgui.ColorU32Vec4(white), 0)
+	if imgui.IsItemFocused() && imgui.CurrentIO().NavVisible() {
+		draw.AddCircleV(imgui.NewVec2(place, middle), knob/2+3*k, imgui.ColorU32Vec4(white), 0, 1.5*k)
+	}
+	imgui.SetCursorScreenPos(imgui.NewVec2(imgui.WindowPos().X+right-usual.space().X, at.Y))
+	if button(usual, false); imgui.IsItemDeactivated() && imgui.IsItemHovered() {
+		c.look.light = lightUsual
+		o.settle = max(o.settle, 3)
+	}
+	c.preview(right-16*k, k)
+}
+
+// preview is the film with the controls below it, as they are while it plays.
+func (c *connectDrawing) preview(wide, k float32) {
+	const film, row = 130, 46
+	draw, at := imgui.WindowDrawList(), imgui.CursorScreenPos()
+	to := imgui.NewVec2(at.X+wide, at.Y+(film+row)*k)
+	box(draw, at, to, black, faint(black, 0), buttonRound)
+	low := imgui.NewVec2(to.X, at.Y+film*k)
+	if s := titlesShown.aside.frame.still; s != nil {
+		part := film * k / (wide * float32(s.high) / float32(s.wide)) / 2
+		draw.AddImageV(*c.still.show(s), at, low, imgui.NewVec2(0, .5-part), imgui.NewVec2(1, .5+part), imgui.ColorU32Vec4(white))
+	} else {
+		draw.AddRectFilled(at, low, imgui.ColorU32Vec4(previewLight))
+	}
+	high := imgui.FrameHeight()
+	x, y := at.X+13*k, low.Y+(row*k-high)/2
+	put := func(b barButton) {
+		size := b.space().X
+		b.draw(imgui.NewVec2(x, y), imgui.NewVec2(x+size, y+high), 0, false, false)
+		x += size + 8*k
+	}
+	put(barButton{label: "Titles"})
+	put(barButton{label: "Pause"})
+	faceFigures.write(draw, x+6*k, y+high/2, textBright, "0:48:17")
+	picked, marked := barButton{label: "Picked", on: true, kept: true}, barButton{label: "Marked", bad: true}
+	x = to.X - 13*k - picked.space().X - marked.space().X - 2*ticketSmall*k - 24*k
+	for i, b := range []barButton{picked, marked} {
+		ticket(draw, i+1, x, y+(high-ticketHigh(ticketSmall))/2, ticketSmall*k)
+		x += (ticketSmall + 8) * k
+		put(b)
+	}
+	// Less light is more black over them.
+	draw.AddRectFilled(imgui.NewVec2(at.X, low.Y), to, imgui.ColorU32Vec4(faint(black, 1-float32(c.look.light)/100)))
+	placed("Preview", at, to)
+	imgui.Dummy(imgui.NewVec2(wide, (film+row)*k))
+}
 
 func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 	c := &connectShown
 	if f.id != c.id {
-		c.id, c.config, c.key, c.raw = f.id, f.config, string(f.config.Key), f.raw
-		c.enteredRaw.Store(f.raw)
+		c.id, c.config, c.key, c.look = f.id, f.config, string(f.config.Key), f.look
 		c.reveal, c.focus, c.onButton = false, f.id != 0, false
 		c.entered.Store(nil)
 	}
-	o.dialog("Settings###settings", f.id != 0, 600, w, h, k, func(fresh bool) {
+	o.dialog("Settings###settings", f.id != 0, formWide, w, h, k, func(fresh bool) {
 		enter := !fresh && !c.onButton && (imgui.IsKeyPressedBoolV(imgui.KeyEnter, false) || imgui.IsKeyPressedBoolV(imgui.KeyKeypadEnter, false))
-		was, wasRaw := c.config.On, c.raw
+		was, wasLook := c.config.On, c.look
 		if imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 			click(keySettingsCancel)
 		}
@@ -60,16 +162,26 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 			o.button(b, 0)
 			c.onButton = c.onButton || imgui.IsItemFocused()
 		}
-		textIn(faceTitle, imgui.TextLineHeight(), textBright, "Radarr")
-		wrapped(textDim, "Says whether Radarr would replace the file that you chose with another version. It changes nothing in Radarr until you press the button for that, which sets this one film to unmonitored. When this program has changed a file in the main library, it asks Radarr to rescan that film.")
-		labels := 90 * k
+		gap := imgui.NewVec2(0, 6*k)
+		c.lightPart(o, button, k)
+		imgui.Dummy(gap)
+		textIn(faceSection, imgui.TextLineHeight(), textBright, "Loupe")
+		text(textDim, "For a smaller picture, which is scaled up beside the other one. While the film plays it is always as in the picture.")
+		pick := func(raw bool) func() { return func() { c.look.raw = raw } }
+		each := faceButton.wide("Raw pixels, while paused") + 24*k
+		o.joined(k, segment{"As in the picture", "As in the picture", "", each, !c.look.raw, pick(false)}, segment{"Raw pixels, while paused", "Raw pixels, while paused", "", each, c.look.raw, pick(true)})
+		imgui.SetCursorPosX(16 * k)
+		imgui.Dummy(gap)
+		textIn(faceSection, imgui.TextLineHeight(), textBright, "Radarr")
+		wrapped(textDim, "Says whether Radarr would replace the file that you chose with another version. It changes nothing in Radarr until you press the button for that, which sets this one film to unmonitored. When this program has changed a file in a main folder, it asks Radarr to rescan that film.")
+		labels := formLabels * k
 		from := imgui.CursorScreenPos()
 		pushField(k)
 		imgui.Checkbox("Ask Radarr", &c.config.On)
 		popField()
 		placed("Ask Radarr", from, imgui.ItemRectMax())
 		if enter { // It may have changed the box too, if that has the keys.
-			c.config.On, c.raw = was, wasRaw
+			c.config.On, c.look = was, wasLook
 		}
 		field := func(label, hint string, value *string, wide float32, flags imgui.InputTextFlags) {
 			imgui.AlignTextToFramePadding()
@@ -105,6 +217,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		c.onButton = c.onButton || imgui.IsItemFocused()
 		imgui.SetCursorPosX(labels)
 		wrapped(textDim, "In Radarr: Settings, General, Security. It is kept on this computer only.")
+		y := imgui.CursorPosY() // There is always room for two lines.
 		if f.said != "" {
 			color := textBright
 			switch {
@@ -115,34 +228,20 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 			}
 			wrapped(color, f.said)
 		}
-		gap := imgui.NewVec2(0, 6*k)
-		imgui.Dummy(gap)
-		textIn(faceTitle, imgui.TextLineHeight(), textBright, "Loupe")
-		wrapped(textDim, "For a file with a smaller picture than the other one, which is scaled up beside it. While the film plays it is always as in the picture.")
-		choice := func(label string, raw bool) {
-			at := imgui.CursorScreenPos()
-			pushField(k)
-			if imgui.RadioButtonBool(label, c.raw == raw) && !enter {
-				c.raw = raw
-			}
-			popField()
-			placed(label, at, imgui.ItemRectMax())
-		}
-		choice("As in the picture", false)
-		imgui.SameLineV(0, 20*k)
-		choice("Raw pixels, while paused", true)
-		imgui.Dummy(gap)
-		c.enteredRaw.Store(c.raw)
+		imgui.SetCursorPosY(max(imgui.CursorPosY(), y+2*imgui.TextLineHeight()+12*k))
+		chosen := c.look
+		c.enteredLook.Store(&chosen)
 		c.config.Key = radarr.Secret(c.key)
 		now := c.config
 		c.entered.Store(&now) // Before a click.
 		test := barButton{label: "Test", key: keySettingsTest, name: "Settings test"}
-		save, cancel := barButton{label: "Save", key: keySettingsSave, name: "Settings save", main: true}, barButton{label: "Cancel", key: keySettingsCancel, name: "Settings cancel"}
+		save, cancel := barButton{label: "Save", key: keySettingsSave, shortcut: "Enter", cap: true, name: "Settings save", main: true}, barButton{label: "Cancel", shortcut: "Esc", cap: true, key: keySettingsCancel, name: "Settings cancel"}
+		defer tall(38)()
 		button(test, f.busy)
 		imgui.SameLineV(imgui.WindowWidth()-16*k-save.space().X-imgui.CurrentStyle().ItemSpacing().X-cancel.space().X, 0)
-		button(save, false)
-		imgui.SameLine()
 		button(cancel, false)
+		imgui.SameLine()
+		button(save, false)
 		if enter {
 			click(keySettingsSave)
 		}

@@ -64,7 +64,7 @@ func careOf(p titles.Place, now titles.Moving) fileCare {
 	c := fileCare{shown: true, main: p.Main, move: p.HasOne && !p.Main}
 	switch {
 	case p.Moving:
-		c.off, c.moving = "It is being moved to the main library", "Waiting to be moved"
+		c.off, c.moving = "It is being moved to the main folder", "Waiting to be moved"
 		if now.File.Path == p.File.Path {
 			c.moving = movingNow
 		}
@@ -148,36 +148,40 @@ func moveEnded(m titles.Move) string {
 	case m.Err != nil:
 		return fmt.Sprintf("%s: %s", name, sentence(m.Err))
 	case now != name:
-		return fmt.Sprintf("Moved to the main library. There was a file with its name already, so it is now %s", now)
+		return fmt.Sprintf("Moved to the main folder. There was a file with its name already, so it is now %s", now)
 	case m.Original.Path != "":
-		return "Copied to the main library, and the original marked for deletion: " + name
+		return "Copied to the main folder, and the original marked for deletion: " + name
 	default:
-		return "Moved to the main library: " + name
+		return "Moved to the main folder: " + name
 	}
 }
 
 // sentence is a reason with a full stop.
 func sentence(err error) string { return strings.TrimSuffix(err.Error(), ".") + "." }
 
-// versionsText is the line under a title.
-func versionsText(t titles.Title) string {
-	s := counted(len(t.Versions), "version")
-	if n := len(t.Marked); n > 0 {
-		s += fmt.Sprintf(", %d marked", n)
+// shortPath is a path, or as much of it as fits: folders in its middle go first, and names stay whole for
+// as long as there is room for one.
+func shortPath(path string, fits func(string) bool) string {
+	if fits(path) {
+		return path
 	}
-	return s + ", " + spaceText(t.Size)
-}
-
-// staysText is what is left of a title when the marked file is gone.
-func staysText(m titles.Marked) string {
-	if len(m.Stays) == 0 {
-		return "No other version is left, so this one will not be deleted"
+	cut := func(r rune) bool { return r == '/' || r == '\\' }
+	start := len(path) - len(strings.TrimLeftFunc(path, cut)) // Such as \\ before a server.
+	if i := strings.IndexFunc(path[start:], cut); i >= 0 {
+		start += i + 1
 	}
-	s := "stays: " + filepath.Base(m.Stays[0].Path)
-	if n := len(m.Stays) - 1; n > 0 {
-		s += fmt.Sprintf(", +%d more", n)
+	for _, from := range []string{path[:start], ""} {
+		for i, r := range path {
+			if s := from + "..." + path[i:]; cut(r) && i >= start && fits(s) {
+				return s
+			}
+		}
 	}
-	return s
+	name := []rune(path[strings.LastIndexFunc(path, cut)+1:])
+	for len(name) > 0 && !fits(".../"+string(name)+"...") {
+		name = name[:len(name)-1]
+	}
+	return ".../" + string(name) + "..."
 }
 
 func filesText(n int, size int64) string {

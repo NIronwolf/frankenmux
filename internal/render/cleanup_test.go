@@ -28,8 +28,8 @@ func TestCareOf(t *testing.T) {
 		{titles.Place{Folder: true, File: here}, fileCare{shown: true}},
 		{titles.Place{Folder: true, File: here, HasOne: true}, fileCare{shown: true, move: true}},
 		{titles.Place{Folder: true, File: here, Main: true, HasOne: true}, fileCare{shown: true, main: true}},
-		{titles.Place{Folder: true, File: here, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Moving..."}},
-		{titles.Place{Folder: true, File: titles.File{Path: "d/b.mkv"}, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main library", moving: "Waiting to be moved"}},
+		{titles.Place{Folder: true, File: here, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main folder", moving: "Moving..."}},
+		{titles.Place{Folder: true, File: titles.File{Path: "d/b.mkv"}, Moving: true, HasOne: true}, fileCare{shown: true, move: true, off: "It is being moved to the main folder", moving: "Waiting to be moved"}},
 	} {
 		if got := careOf(c.place, titles.Moving{File: here}); got != c.want {
 			t.Errorf("%+v: got %+v, want %+v", c.place, got, c.want)
@@ -39,7 +39,7 @@ func TestCareOf(t *testing.T) {
 
 func TestCleanupWords(t *testing.T) {
 	file := func(p string, size int64) titles.File { return titles.File{Path: filepath.Join("d", p), Size: size} }
-	a, b, c := file("a.mkv", 2e9), file("b.mkv", 1e9), file("c.mkv", 5e8)
+	a, b := file("a.mkv", 2e9), file("b.mkv", 1e9)
 	moved := func(to, original string, err error) titles.Move {
 		return titles.Move{From: a, Moved: cleanup.Moved{File: cleanup.File{Path: to}, Original: cleanup.File{Path: original}}, Err: err}
 	}
@@ -47,18 +47,13 @@ func TestCleanupWords(t *testing.T) {
 		out: []titles.Deleted{{Marked: titles.Marked{File: a}}, {Marked: titles.Marked{File: b}, Err: cleanup.ErrLast}}}
 	done, not := all.result()
 	for _, c := range [][2]string{
-		{versionsText(titles.Title{Versions: []titles.File{a}, Size: 2e9}), "1 version, 2.0 GB"},
-		{versionsText(titles.Title{Versions: []titles.File{a, b}, Marked: []titles.File{c, c, c}, Size: 3e9}), "2 versions, 3 marked, 3.0 GB"},
 		{markedLabel(17, 38e9), "Marked files (17, 38.0 GB)..."},
 		{markedLabel(0, 0), "Marked files..."},
-		{staysText(titles.Marked{Stays: []titles.File{a}}), "stays: a.mkv"},
-		{staysText(titles.Marked{Stays: []titles.File{a, b, c}}), "stays: a.mkv, +2 more"},
-		{staysText(titles.Marked{}), "No other version is left, so this one will not be deleted"},
 		{movingText(titles.Moving{}), ""},
 		{movingText(titles.Moving{File: a, Percent: 43, Waiting: 2}), "Moving 43%: a.mkv (2 more waiting)"},
-		{moveEnded(moved("m/a.mkv", "", nil)), "Moved to the main library: a.mkv"},
-		{moveEnded(moved("m/a.mkv", "d/a.mkv.x", nil)), "Copied to the main library, and the original marked for deletion: a.mkv"},
-		{moveEnded(moved("m/a (2).mkv", "d/a.mkv.x", nil)), "Moved to the main library. There was a file with its name already, so it is now a (2).mkv"},
+		{moveEnded(moved("m/a.mkv", "", nil)), "Moved to the main folder: a.mkv"},
+		{moveEnded(moved("m/a.mkv", "d/a.mkv.x", nil)), "Copied to the main folder, and the original marked for deletion: a.mkv"},
+		{moveEnded(moved("m/a (2).mkv", "d/a.mkv.x", nil)), "Moved to the main folder. There was a file with its name already, so it is now a (2).mkv"},
 		{moveEnded(moved("", "", context.Canceled)), "The move was cancelled. The file stays where it was: a.mkv"},
 		{moveEnded(moved("", "", cleanup.ErrChanged)), "Not moved: a.mkv. The file has changed since it was listed."},
 		{all.question(), "Delete 2 files (3.0 GB) for good? This cannot be undone."},
@@ -106,9 +101,6 @@ func TestMarkedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	until("the mark", func() bool { return len(b.marks) == 1 })
-	if b.words(time.Now()); !strings.HasPrefix(b.line, "1 title with more than one version and 1 with marked files, of 2 titles") {
-		t.Errorf("the line: %q", b.line)
-	}
 	if got := versionPaths(&b.titles[0]); len(got) != 2 || cleanup.IsMarked(got[0]) || !cleanup.IsMarked(got[1]) {
 		t.Errorf("opened: %q", got)
 	}
@@ -186,6 +178,26 @@ func TestComeBack(t *testing.T) {
 		got := comeBack{c.was, c.sides, 7, true}.now()
 		if want := (comeBack{c.want, c.to, 7, true}); !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestShortPath(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		most int
+		want string
+	}{
+		{"/films/new", 10, "/films/new"},
+		{"/mnt/media/films/new arrivals", 27, "/mnt/.../films/new arrivals"},
+		{"/mnt/media/films/new arrivals", 26, "/mnt/.../new arrivals"},
+		{"/mnt/media/films/new arrivals", 18, ".../new arrivals"},
+		{"/mnt/media/films/new arrivals", 12, ".../new a..."},
+		{`\\server\films\new arrivals`, 26, `\\server\...\new arrivals`},
+		{`D:\media\films\new`, 16, `D:\...\films\new`},
+	} {
+		if got := shortPath(c.path, func(s string) bool { return len(s) <= c.most }); got != c.want {
+			t.Errorf("%s in %d: %q, want %q", c.path, c.most, got, c.want)
 		}
 	}
 }

@@ -108,7 +108,7 @@ func (c *Cleaner) Move(ctx context.Context, t Title, f File, progress func(Progr
 	t.Versions = append([]File{now}, t.Versions...)
 	t.Kept = nil // What is kept of it is kept of the copy now; the caller sees to that.
 	if m.Original, err = c.mark(t, f); err != nil {
-		return m, fmt.Errorf("It is in the main library now, but the original could not be marked. %w", err)
+		return m, fmt.Errorf("It is in the main folder now, but the original could not be marked. %w", err)
 	}
 	return m, nil
 }
@@ -220,12 +220,12 @@ func target(t Title, path string) (dir string, made bool, err error) {
 		return "", false, ErrInMain
 	}
 	if p.home(path) != nil {
-		return "", false, errors.New("It is in the main library of another group")
+		return "", false, errors.New("It is in the main folder of another group")
 	}
 	return p.folder(t, path, true)
 }
 
-var errNoMain = errors.New("Choose a main library folder first")
+var errNoMain = errors.New("Choose a main folder first")
 
 // Folder is where the final file of a title goes in the main library: the folder that the title
 // has there, else the one that Move would make for the version at path. It is only made if
@@ -248,11 +248,11 @@ func Folder(t Title, path string, create bool) (dir string, made bool, err error
 func (p places) folder(t Title, path string, create bool) (dir string, made bool, err error) {
 	entries, err := os.ReadDir(t.Main)
 	if err != nil {
-		return "", false, fmt.Errorf("The main library folder cannot be read: %w", bare(err))
+		return "", false, fmt.Errorf("The main folder cannot be read: %w", bare(err))
 	}
 	// Without this a copy would go to the disk below a share that is not connected.
 	if len(entries) == 0 && t.MainUsed {
-		return "", false, errors.New("The main library folder is empty now. Is its disk or share connected?")
+		return "", false, errors.New("The main folder is empty now. Is its disk or share connected?")
 	}
 	known := false
 	there := make([]string, len(t.Versions))
@@ -269,7 +269,7 @@ func (p places) folder(t Title, path string, create bool) (dir string, made bool
 		}
 	}
 	if known {
-		return "", false, errors.New("The version in the main library cannot be read now")
+		return "", false, errors.New("The version in the main folder cannot be read now")
 	}
 
 	own := filepath.Dir(path)
@@ -282,12 +282,12 @@ func (p places) folder(t Title, path string, create bool) (dir string, made bool
 	}
 	name = strings.TrimRight(name, ". ") // Windows cannot have these at the end.
 	if name == "" {
-		return "", false, errors.New("There is no name for its folder in the main library")
+		return "", false, errors.New("Its folder in the main one would have no name")
 	}
 	dir = filepath.Join(t.Main, name)
 	// An existing one can be another of the person's folders, of this group or another.
 	if s, err := os.Stat(dir); err == nil && s.IsDir() && !p.inMain(filepath.Join(dir, "x")) {
-		return "", false, fmt.Errorf("%s is not a part of the main library", dir)
+		return "", false, fmt.Errorf("%s is not a part of the main folder", dir)
 	}
 	if !create {
 		return dir, false, nil
@@ -300,11 +300,11 @@ func (p places) folder(t Title, path string, create bool) (dir string, made bool
 		}
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("The folder in the main library could not be made: %w", bare(err))
+		return "", false, fmt.Errorf("Its folder in the main one could not be made: %w", bare(err))
 	}
 	// Once more: it may have been made by another just now.
 	if !p.inMain(filepath.Join(dir, "x")) {
-		return "", false, fmt.Errorf("%s is not a part of the main library", dir)
+		return "", false, fmt.Errorf("%s is not a part of the main folder", dir)
 	}
 	return dir, made, nil
 }

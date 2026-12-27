@@ -47,10 +47,16 @@ func inMainLibrary(rows []panelRow) int {
 type connectForm struct {
 	id     int           // 0 while there is none. Each time it opens it is another.
 	config radarr.Config // As it opens.
-	raw    bool          // The loupe with raw pixels, as it opens.
+	look   settingsLook  // As it opens.
 	busy   bool          // Being tested.
 	said   string        // What came of it,
 	bad    bool          // if that is not good.
+}
+
+// settingsLook is what is set about the comparison.
+type settingsLook struct {
+	raw   bool // The loupe with raw pixels.
+	light int  // lightNow.
 }
 
 // connectTest is what came of a test for form id.
@@ -65,7 +71,7 @@ func (b *browser) openConnect(c radarr.Config) {
 		c.On = true // Whoever opens it for the first time wants that.
 	}
 	b.forms++
-	b.connect = connectForm{id: b.forms, config: c, raw: loupeNow.Load().Raw}
+	b.connect = connectForm{id: b.forms, config: c, look: settingsLook{loupeNow.Load().Raw, int(lightNow.Load())}}
 }
 
 // testConnect reports whether c is to be tested now.
@@ -88,11 +94,10 @@ func (b *browser) testedConnect(t connectTest) {
 	}
 }
 
-// saveSettings saves what is in the form. If only the loupe was changed, Radarr's part stays as it is,
+// saveSettings saves what is in the form. If nothing was changed about Radarr, its part stays as it is,
 // and does not have to be filled in. Nothing is saved while there is something wrong with it.
-func (b *browser) saveSettings(c radarr.Config, raw bool, save func(radarr.Config) error) {
-	look := *loupeNow.Load()
-	if changed := look.Raw != raw; !changed || c != b.connect.config {
+func (b *browser) saveSettings(c radarr.Config, look settingsLook, save func(radarr.Config) error) {
+	if changed := look != b.connect.look; !changed || c != b.connect.config {
 		if b.savedConnect(c, save(c)); b.connect.id != 0 {
 			return
 		}
@@ -100,8 +105,10 @@ func (b *browser) saveSettings(c radarr.Config, raw bool, save func(radarr.Confi
 		b.connect = connectForm{}
 		b.say(time.Now(), "Saved.")
 	}
-	look.Raw = raw
-	loupeNow.Store(&look)
+	loupe := *loupeNow.Load()
+	loupe.Raw = look.raw
+	loupeNow.Store(&loupe)
+	setLight(look.light)
 }
 
 func (b *browser) savedConnect(c radarr.Config, err error) {
@@ -111,7 +118,7 @@ func (b *browser) savedConnect(c radarr.Config, err error) {
 	}
 	b.connect = connectForm{}
 	if c.On {
-		b.say(time.Now(), "Saved. Radarr is asked about the files in the main library.")
+		b.say(time.Now(), "Saved. Radarr is asked about the files in the main folders.")
 	} else {
 		b.say(time.Now(), "Saved. Radarr is not asked.")
 	}

@@ -71,6 +71,9 @@ func TestKept(t *testing.T) {
 		if got := l.Kept([]string{a, b, c, outside}); !reflect.DeepEqual(got, append(want, Keep{})) {
 			t.Errorf("kept %+v, want %+v", got, want)
 		}
+		if got := l.Chosen([]File{file(a), file(b), file(c)}); !reflect.DeepEqual(got, want) {
+			t.Errorf("chosen %+v, want %+v", got, want)
+		}
 	}
 
 	l.SetKept(map[string]Keep{a: picture, b: sound, c: {}, outside: picture})

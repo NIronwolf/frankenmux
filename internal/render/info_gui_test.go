@@ -73,11 +73,11 @@ func TestInfoOverFilm(t *testing.T) {
 	apart := func(what string) (l, r barRect) {
 		t.Helper()
 		l, r = where()
-		var unit float64
-		currentRenderer.call(func() { unit = float64(look.unit) })
+		var unit, scale float64
+		currentRenderer.call(func() { unit, scale = float64(look.unit), float64(ov.k) })
 		room := layoutNow().room
 		x0, y0, x1, y1 := float64(room.x)/unit, float64(room.y)/unit, float64(room.x+room.w)/unit, float64(room.y+room.h)/unit
-		if l.x1 <= l.x0 || r.x1 <= r.x0 || l.x1 >= r.x0 || l.y0 != r.y0 || l.y0 < y0 || l.y0 > y0+20 || math.Abs((l.x0-x0)-(x1-r.x1)) > 1 || max(l.y1, r.y1) > y1 {
+		if l.x1 <= l.x0 || r.x1 <= r.x0 || l.x1 >= r.x0 || l.y0 != r.y0 || l.y0 < y0 || l.y0 > y0+20*max(1, scale/unit) || math.Abs((l.x0-x0)-(x1-r.x1)) > 1 || max(l.y1, r.y1) > y1 {
 			t.Errorf("%s: left %v, right %v, in %.0f,%.0f to %.0f,%.0f", what, l, r, x0, y0, x1, y1)
 		}
 		return

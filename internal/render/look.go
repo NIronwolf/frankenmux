@@ -96,6 +96,17 @@ var (
 		tagState: stateFill,
 	}
 
+	// The list of titles.
+	sideBack     = rgb(0x222222) // The boxes at its right.
+	rowLine      = rgb(0x313131) // Between two rows,
+	sideLine     = rgb(0x434343) // two parts of a box
+	headLine     = rgb(0x6a6a6a) // and below the names of the columns.
+	groupBack    = rgb(0x4a4a4a) // The group whose titles are shown.
+	textNote     = rgb(0xcfcfcf)
+	brandColor   = rgb(0xe9875a) // The sign of the program.
+	rowHover     = faint(white, .05)
+	previewLight = rgb(0x4a3a2a) // The film in the settings, where there is no still.
+
 	// The small film frame (film.go).
 	filmBack  = rgb(0x0b0b0b)
 	filmHole  = rgb(0x545454)
@@ -188,6 +199,17 @@ const (
 	faceKey          // What a key does, on the drawn keyboard,
 	faceKeyName      // and what is on it.
 	faceNumber       // On a ticket. Its size goes by that.
+
+	// The list of titles.
+	faceBrand // The name of the program.
+	faceSelected
+	faceSelectedLight
+	faceSection // A heading in the list and in a form,
+	faceSectionLight
+	faceColumn // and of a column.
+	faceNote
+	faceFile       // The name of a file.
+	faceGroupLarge // A release group where there is room.
 	roles
 )
 
@@ -211,26 +233,35 @@ const (
 const textSize = 14.5 * parkEm // Of the normal text.
 
 var roleLooks = [roles]roleLook{
-	faceText:         {fontPark500, textSize, parkMiddle},
-	faceStrong:       {fontPark600, textSize, parkMiddle},
-	faceButton:       {fontPark550, 14 * parkEm, parkMiddle},
-	faceButtonSmall:  {fontPark550, 13 * parkEm, parkMiddle},
-	faceMain:         {fontPark650, 14 * parkEm, parkMiddle},
-	faceTag:          {fontPark500, 13.2 * parkEm, parkMiddle},
-	faceCap:          {fontRouted, 12 * routedEm, routedMiddle},
-	faceFigures:      {fontRouted, 15.5 * routedEm, routedMiddle},
-	faceGroup:        {fontRouted, 14.5 * routedEm, routedMiddle},
-	faceTitle:        {fontPark600, 17 * parkEm, parkMiddle},
-	faceYear:         {fontPark500, 15 * parkEm, parkMiddle},
-	faceHeading:      {fontGrenze600, 22 * grenzeEm, grenzeMiddle},
-	faceHeadingLight: {fontGrenze400, 22 * grenzeEm, grenzeMiddle},
-	faceHeadingSmall: {fontGrenze600, 20 * grenzeEm, grenzeMiddle},
-	faceGroupCard:    {fontRouted, 20.5 * routedEm, routedMiddle},
-	faceTime:         {fontRouted, 24 * routedEm, routedMiddle},
-	faceHelp:         {fontPark500, 15 * parkEm, parkMiddle},
-	faceKey:          {fontPark500, 12 * parkEm, parkMiddle},
-	faceKeyName:      {fontRouted, 13 * routedEm, routedMiddle},
-	faceNumber:       {fontRouted, .56 * routedEm, routedMiddle}, // Times the width of the ticket.
+	faceText:          {fontPark500, textSize, parkMiddle},
+	faceStrong:        {fontPark600, textSize, parkMiddle},
+	faceButton:        {fontPark550, 14 * parkEm, parkMiddle},
+	faceButtonSmall:   {fontPark550, 13 * parkEm, parkMiddle},
+	faceMain:          {fontPark650, 14 * parkEm, parkMiddle},
+	faceTag:           {fontPark500, 13.2 * parkEm, parkMiddle},
+	faceCap:           {fontRouted, 12 * routedEm, routedMiddle},
+	faceFigures:       {fontRouted, 15.5 * routedEm, routedMiddle},
+	faceGroup:         {fontRouted, 14.5 * routedEm, routedMiddle},
+	faceTitle:         {fontPark600, 17 * parkEm, parkMiddle},
+	faceYear:          {fontPark500, 15 * parkEm, parkMiddle},
+	faceHeading:       {fontGrenze600, 22 * grenzeEm, grenzeMiddle},
+	faceHeadingLight:  {fontGrenze400, 22 * grenzeEm, grenzeMiddle},
+	faceHeadingSmall:  {fontGrenze600, 20 * grenzeEm, grenzeMiddle},
+	faceGroupCard:     {fontRouted, 20.5 * routedEm, routedMiddle},
+	faceTime:          {fontRouted, 24 * routedEm, routedMiddle},
+	faceHelp:          {fontPark500, 15 * parkEm, parkMiddle},
+	faceKey:           {fontPark500, 12 * parkEm, parkMiddle},
+	faceKeyName:       {fontRouted, 13 * routedEm, routedMiddle},
+	faceNumber:        {fontRouted, .56 * routedEm, routedMiddle}, // Times the width of the ticket.
+	faceBrand:         {fontGrenze600, 31 * grenzeEm, grenzeMiddle},
+	faceSelected:      {fontGrenze600, 30 * grenzeEm, grenzeMiddle},
+	faceSelectedLight: {fontGrenze400, 30 * grenzeEm, grenzeMiddle},
+	faceSection:       {fontGrenze600, 19 * grenzeEm, grenzeMiddle},
+	faceSectionLight:  {fontGrenze400, 19 * grenzeEm, grenzeMiddle},
+	faceColumn:        {fontPark600, 13.5 * parkEm, parkMiddle},
+	faceNote:          {fontPark500, 13.3 * parkEm, parkMiddle},
+	faceFile:          {fontPark600, 15.5 * parkEm, parkMiddle},
+	faceGroupLarge:    {fontRouted, 19 * routedEm, routedMiddle},
 }
 
 // fonts are those of one ImGui context. Each window has its own, as its textures are its own.
@@ -353,6 +384,13 @@ func (r role) wide(s string) float32 {
 // write puts s at x, with the middle of its capitals at y.
 func (r role) write(draw *imgui.DrawList, x, y float32, color imgui.Vec4, s string) {
 	font, size := r.font()
+	draw.AddTextFontPtr(font, size, imgui.NewVec2(x, float32(math.Round(float64(y-size*roleLooks[r].middle)))), imgui.ColorU32Vec4(color), s)
+}
+
+// sized is write with letters that are part of their size.
+func (r role) sized(draw *imgui.DrawList, x, y, part float32, color imgui.Vec4, s string) {
+	font, size := r.font()
+	size *= part
 	draw.AddTextFontPtr(font, size, imgui.NewVec2(x, float32(math.Round(float64(y-size*roleLooks[r].middle)))), imgui.ColorU32Vec4(color), s)
 }
 
@@ -555,7 +593,7 @@ func star(draw *imgui.DrawList, x, y, radius float32, color imgui.Vec4) {
 	draw.PathFillConcave(imgui.ColorU32Vec4(color))
 }
 
-const mainWordText = "Main library"
+const mainWordText = "Main folder"
 
 func mainWordWide() float32 { return 17*look.k + faceButtonSmall.wide(mainWordText) }
 
@@ -567,4 +605,68 @@ func mainWord() {
 	star(draw, at.X+6*look.k, y, 6*look.k, textBright)
 	faceButtonSmall.write(draw, at.X+17*look.k, y, textBright, word)
 	imgui.Dummy(imgui.NewVec2(17*look.k+faceButtonSmall.wide(word), high))
+}
+
+// fit is s, or as much of its start as fits into wide, with dots.
+func (r role) fit(s string, wide float32) string {
+	if r.wide(s) <= wide {
+		return s
+	}
+	runes := []rune(s)
+	low, high := 0, len(runes) // Of so many the low ones fit.
+	for low < high {
+		if n := (low + high + 1) / 2; r.wide(string(runes[:n])+"...") <= wide {
+			low = n
+		} else {
+			high = n - 1
+		}
+	}
+	return strings.TrimRight(string(runes[:low]), " ") + "..."
+}
+
+// line writes s at x, with the middle of its capitals at y, or as much of it as fits into wide. It
+// returns where it ends.
+func (r role) line(draw *imgui.DrawList, x, y, wide float32, color imgui.Vec4, s string) float32 {
+	s = r.fit(s, wide)
+	r.write(draw, x, y, color, s)
+	return x + r.wide(s)
+}
+
+// brand is the sign of the program, high pixels high, with its upper left corner at x, y. It returns
+// its width.
+func brand(draw *imgui.DrawList, x, y, high float32) float32 {
+	s := high / 46 // It is drawn on a field of 56 x 46.
+	at := func(px, py float32) imgui.Vec2 { return imgui.NewVec2(x+px*s, y+py*s) }
+	fill, dark := imgui.ColorU32Vec4(brandColor), imgui.ColorU32Vec4(pageBack)
+	for _, p := range [][2]float32{{7, 3}, {49, 3}, {49, 32}, {42, 42}, {14, 42}, {7, 32}} {
+		draw.PathLineTo(at(p[0], p[1]))
+	}
+	draw.PathFillConvex(fill)
+	draw.AddRectFilled(at(0, 23), at(7.5, 32), fill)
+	draw.AddRectFilled(at(48.5, 23), at(56, 32), fill)
+	for px := float32(11); px < 45; px += 9.6 {
+		draw.AddRectFilled(at(px, 6.5), at(min(45, px+5), 11.5), dark)
+	}
+	line := func(wide float32, from, to imgui.Vec2) {
+		draw.PathLineTo(from)
+		draw.PathLineTo(to)
+		draw.PathStrokeV(dark, wide*s, 0)
+	}
+	line(3.6, at(13, 21), at(24, 22))
+	line(3.6, at(32, 22), at(43, 21))
+	line(3.6, at(20, 33), at(36, 33))
+	for i := range 3 {
+		px := 24 + 5*float32(i)
+		line(2, at(px, 29), at(px, 37))
+	}
+	return 56 * s
+}
+
+// pageScale is the size of things on a page that fills a window of w x h: larger where there is more
+// room than on a Full HD display, and smaller where there is less. k is the display's scaling.
+func pageScale(w, h, k float32) float32 {
+	if !(k > 0) {
+		k = 1
+	}
+	return k * max(.66, float32(math.Pow(float64(min(w/(1920*k), h/(1080*k))), .6)))
 }

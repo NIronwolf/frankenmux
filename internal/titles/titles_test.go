@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -112,15 +113,15 @@ func TestEasy(t *testing.T) {
 		}
 	}
 	files := []File{{Size: 9, Facts: big}, {Size: 5, Facts: small(func(*Facts) {})}}
-	if s := easy(files); !strings.HasPrefix(s, "Version 2 is lower") {
-		t.Errorf("%q", s)
+	if s, note := easy(files); !strings.HasPrefix(s, "Version 2 is lower") || note != "2 is lower than 1" {
+		t.Errorf("%q, %q", s, note)
 	}
 	files = append(files, File{Size: 5, Look: "x"}, File{Size: 5, Look: "x"})
-	if s := easy(files); s != "Versions 3 and 4 look the same" {
-		t.Errorf("%q", s)
+	if s, note := easy(files); s != "Versions 3 and 4 look the same" || note != "3 and 4 look the same" {
+		t.Errorf("%q, %q", s, note)
 	}
 	files[3].Look = "y"
-	if s := easy(files[2:]); s != "" {
+	if s, _ := easy(files[2:]); s != "" {
 		t.Errorf("%q", s)
 	}
 }
@@ -128,33 +129,88 @@ func TestEasy(t *testing.T) {
 func TestPick(t *testing.T) {
 	titles := []Title{
 		{Key: "a", match: "amber road 1999", Versions: make([]File, 2), Size: 5},
-		{Key: "b", match: "blue road 2001", Versions: make([]File, 4), Size: 3, Easy: "yes", Seen: true},
+		{Key: "b", match: "blue road 2001", Versions: make([]File, 4), Size: 3, Easy: "yes", Note: "yes", Seen: true},
 		{Key: "c", match: "cold river 2001", Versions: make([]File, 3), Size: 9, Done: true},
 	}
-	keys := func(search string, o Order, s Show, keep ...string) (out string) {
+	keys := func(search string, how Listing, keep ...string) (out string) {
 		k := map[string]bool{}
 		for _, key := range keep {
 			k[key] = true
 		}
-		for _, f := range Pick(titles, search, o, s, k) {
+		for _, f := range Pick(titles, search, how, k) {
 			out += f.Key
 		}
 		return
 	}
-	for got, want := range map[string]string{
-		keys("", EasyFirst, All):              "bac",
-		keys("", MostVersions, All):           "bca",
-		keys("", MostSpace, All):              "cab",
-		keys("", EasyFirst, NotSeen):          "a",
-		keys("", EasyFirst, NotSeen, "b"):     "ba",
-		keys("", EasyFirst, Done):             "c",
-		keys("ROAD 20", EasyFirst, All):       "b",
-		keys("nothing here", EasyFirst, All):  "",
-		keys("river 2001", MostVersions, All): "c",
+	for i, c := range []struct{ got, want string }{
+		{keys("", Listing{}), "bac"},
+		{keys("", Listing{By: ByTitle}), "abc"},
+		{keys("", Listing{By: ByTitle, Down: true}), "cba"},
+		{keys("", Listing{By: ByVersions}), "acb"},
+		{keys("", Listing{By: ByVersions, Down: true}), "bca"},
+		{keys("", Listing{By: BySize}), "bac"},
+		{keys("", Listing{By: BySize, Down: true}), "cab"},
+		{keys("", Listing{By: ByStatus}), "abc"},
+		{keys("", Listing{By: ByStatus, Down: true}), "cba"},
+		{keys("", Listing{By: ByEasy}), "bac"},
+		{keys("", Listing{By: ByEasy, Down: true}), "bac"},
+		{keys("", Listing{Show: NotSeen}), "a"},
+		{keys("", Listing{Show: NotSeen}, "b"), "ba"},
+		{keys("", Listing{Show: Done}), "c"},
+		{keys("ROAD 20", Listing{}), "b"},
+		{keys("nothing here", Listing{}), ""},
+		{keys("river 2001", Listing{By: ByVersions}), "c"},
 	} {
-		if got != want {
-			t.Errorf("got %q, want %q", got, want)
+		if c.got != c.want {
+			t.Errorf("%d: got %q, want %q", i, c.got, c.want)
 		}
+	}
+	if n := Counts(titles); n != [Shows]int{3, 1, 1} {
+		t.Errorf("counted %v", n)
+	}
+}
+
+// What was read by the version before is kept, but for the facts, which have more in them now.
+func TestCacheOfTheLastForm(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	for form, want := range map[int]bool{1: false, 2: true, cacheForm: true} {
+		l := Open(Options{Config: dir, Data: dir, Cache: dir})
+		if err := l.Put("", Folder{Path: root, Kind: Movies}); err != nil {
+			t.Fatal(err)
+		}
+		l.save(l.cachePath(), cached{Form: form, Folders: map[string][]File{root: {
+			{Path: filepath.Join(root, "Harbor (1999) 1.mkv"), Size: 2, Facts: &Facts{Width: 9}, Look: "a"}, {Path: filepath.Join(root, "Harbor (1999) 2.mkv"), Size: 1},
+		}}})
+		l.unsaved = false
+		l.Close()
+		l = Open(Options{Config: dir, Data: dir, Cache: dir})
+		v := l.View()
+		if (len(v.Titles) == 1) != want {
+			t.Fatalf("form %d: %+v", form, v.Titles)
+		}
+		if want && (v.Titles[0].Versions[0].Look != "a" || (v.Titles[0].Versions[0].Facts != nil) != (form == cacheForm)) {
+			t.Errorf("form %d: %+v", form, v.Titles[0].Versions[0])
+		}
+		l.Remove(root)
+		l.Close()
+	}
+}
+
+func TestListing(t *testing.T) {
+	dir := t.TempDir()
+	l := Open(Options{Config: dir, Data: dir, Cache: dir})
+	defer l.Close()
+	want := Listing{By: BySize, Down: true, Show: Done, Group: "g1", Last: "g1", Folded: []string{"movies"}, Explained: true}
+	l.KeepListed(want)
+	if got := l.Listed(); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	// That of the version before had numbers for the sorting.
+	if err := os.WriteFile(l.listedPath(), []byte(`{"sort":2,"show":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Listed(); !reflect.DeepEqual(got, Listing{Show: NotSeen}) {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -433,7 +489,7 @@ func TestMeasureTitles(t *testing.T) {
 	v := l.View()
 	opened := time.Since(start)
 	start = time.Now()
-	n := len(Pick(v.Titles, "harbor 12", EasyFirst, All, nil))
+	n := len(Pick(v.Titles, "harbor 12", Listing{}, nil))
 	t.Logf("opened again in %v; a search with %d results took %v", opened, n, time.Since(start))
 	l.Close()
 }

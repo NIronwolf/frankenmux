@@ -356,7 +356,7 @@ func TestBuildForm(t *testing.T) {
 		t.Errorf("in the staging folder: %q", got)
 	}
 	if got := files(library); len(got) != 0 {
-		t.Errorf("in the main library: %q", got)
+		t.Errorf("in the main folder: %q", got)
 	}
 	if got := lib.Kept(order); !reflect.DeepEqual(got, choices) {
 		t.Errorf("the choices are %+v, were %+v", got, choices)
@@ -409,13 +409,13 @@ func TestBuildForm(t *testing.T) {
 	until("done", at(1, building.Done))
 	until("told", message("Built and checked: "+name))
 	until("a version of the title now", func() bool { return len(func() []panelRow { p, _ := open(); return p.rows }()) == 3 })
-	until("in the main library", func() bool { return row(2).care.main })
+	until("in the main folder", func() bool { return row(2).care.main })
 	until("nothing is kept", func() bool { p, _ := open(); return p.picked < 0 && row(0).kept == "" && row(1).kept == "" })
 	if got := lib.Kept(order); !reflect.DeepEqual(got, make([]titles.Keep, 2)) {
 		t.Errorf("still kept: %+v", got)
 	}
 	if got := files(library); !slices.Equal(got, []string{name}) || len(files(staging)) != 0 {
-		t.Errorf("in the main library: %q, in the staging folder: %q", got, files(staging))
+		t.Errorf("in the main folder: %q, in the staging folder: %q", got, files(staging))
 	}
 	final := filepath.Join(folder, name)
 	checkFinal(t, final)

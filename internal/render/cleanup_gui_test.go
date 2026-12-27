@@ -148,6 +148,7 @@ func TestCleanUp(t *testing.T) {
 		var since time.Time
 		mu.Lock()
 		delete(places, n)
+		delete(places, "list")
 		mu.Unlock()
 		forceRedraw()
 		until("a place for "+n, func() bool { // What has just opened moves in its first frames.
@@ -160,6 +161,11 @@ func TestCleanUp(t *testing.T) {
 			return ok && time.Since(since) > 80*time.Millisecond
 		})
 		x, y := r.x0+10, (r.y0+r.y1)/2
+		mu.Lock()
+		if l := places["list"]; l.x0 > r.x0 && l.x0 < r.x1 { // Its card is partly scrolled out at the left.
+			x = l.x0 + 10
+		}
+		mu.Unlock()
 		injectMove(x, y)
 		time.Sleep(50 * time.Millisecond)
 		injectMouse(x, y, true, 0)
@@ -226,7 +232,7 @@ func TestCleanUp(t *testing.T) {
 	press(keyEnter)
 	opened(3)
 	if c := row(0).care; c.main || !c.move || c.off != "" {
-		t.Errorf("outside the main library: %+v", c)
+		t.Errorf("outside the main folder: %+v", c)
 	}
 
 	// Something is kept of the right one: its picture, then a sound track.
@@ -355,7 +361,7 @@ func TestCleanUp(t *testing.T) {
 	// Into the main library, by renaming.
 	click("Move 2")
 	until("moved", func() bool { return row(2).care.main })
-	until("told", message("Moved to the main library: "+name(2)))
+	until("told", message("Moved to the main folder: "+name(2)))
 	there(other, name(2), false)
 	if found, _ := filepath.Glob(filepath.Join(library, "*", name(2))); len(found) != 1 {
 		there(library, name(2), true)
@@ -375,7 +381,7 @@ func TestCleanUp(t *testing.T) {
 	press(keySwapSides)
 	until("the moving one on the right", sides(2, 0))
 	press(keyMark)
-	until("not marked while it moves", message("It is being moved to the main library."))
+	until("not marked while it moves", message("It is being moved to the main folder."))
 	press(keySwapSides)
 	until("and back", sides(0, 2))
 	click("Cancel move")
@@ -387,8 +393,8 @@ func TestCleanUp(t *testing.T) {
 	click("Pick 0")
 	until("the moving one picked", kept(0, "Its picture is kept"))
 	click("Move 0")
-	until("copied", message("Copied to the main library"))
-	until("the open one is that in the main library", func() bool { r := row(0); return r.care.main && !r.marked })
+	until("copied", message("Copied to the main folder"))
+	until("the open one is that in the main folder", func() bool { r := row(0); return r.care.main && !r.marked })
 	there(other, a, false)
 	there(other, a+cleanup.Suffix, true)
 	jump("a jump after the copy", 2)

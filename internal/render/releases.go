@@ -4,7 +4,6 @@ package render
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -278,11 +277,7 @@ func dataFacts(s media.Source) (data []string) {
 		data = append(data, rate)
 	}
 	if size, ok := s.Container.Size.Get(); ok {
-		if size >= 1e9 {
-			data = append(data, fmt.Sprintf("%.1f GB", float64(size)/1e9))
-		} else {
-			data = append(data, fmt.Sprintf("%.0f MB", math.Ceil(float64(size)/1e6)))
-		}
+		data = append(data, spaceText(size))
 	}
 	return data
 }

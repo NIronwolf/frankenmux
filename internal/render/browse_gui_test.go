@@ -235,9 +235,9 @@ func TestBrowseTitles(t *testing.T) {
 	chooserIs("folder ")
 	answers <- chosen{paths: []string{state}}
 	until("the path", func() bool { return form().Path == state })
-	click("Type")
-	click("Type: Generic")
-	click("Main library")
+	click("Group")
+	click("Group: Generic")
+	click("Main folder")
 	click("Form add")
 	until("the folder", func() bool {
 		f := folders()
@@ -245,7 +245,7 @@ func TestBrowseTitles(t *testing.T) {
 	})
 
 	// Changed with the keys: the text, Tab, and Enter.
-	click("Edit 0")
+	click("Edit " + state)
 	until("the form for a change", func() bool { return form().was == state })
 	time.Sleep(200 * time.Millisecond)
 	control(65) // Ctrl+A, C, V twice: the path twice, which is none.
@@ -258,47 +258,124 @@ func TestBrowseTitles(t *testing.T) {
 	control(65)
 	injectText(dir + "x")
 	press(259)      // Backspace.
-	press(258, 258) // Tab to Browse and to the type.
+	press(258, 258) // Tab to Browse and to the group.
 	press(258)      // To the box.
-	press(32)       // Not the main library any more.
+	press(32)       // Not the main folder any more.
 	press(keyEnter)
 	until("changed", func() bool {
 		f := folders()
 		return form().id == 0 && len(f) == 1 && f[0].Folder == titles.Folder{Path: dir, Kind: titles.Generic, Group: "generic"}
 	})
-	click("Edit 0")
+	click("Edit " + dir)
 	until("the form once more", func() bool { return form().id != 0 })
 	time.Sleep(200 * time.Millisecond)
 	injectText("q")
 	press(keyEscape)
 	until("Escape cancels", func() bool { return form().id == 0 })
-	click("Remove 0")
-	until("removed", func() bool { return len(folders()) == 0 && strings.Contains(list().line, "The files stay") })
+	click("Edit " + dir)
+	until("the form to remove it", func() bool { return form().id != 0 })
+	click("Form remove")
+	until("removed", func() bool { return len(folders()) == 0 && strings.Contains(list().line, "Its files stay") })
+
+	// A group: its form, by keys and by mouse, and what is refused.
+	click("Add group")
+	until("the form for a group", func() bool { return list().group.id != 0 })
+	time.Sleep(200 * time.Millisecond)
+	press(keyEnter)
+	until("a name is needed", func() bool { return list().group.problem != "" })
+	time.Sleep(200 * time.Millisecond)
+	injectText("Generic")
+	press(keyEnter)
+	until("the name is taken", func() bool { return strings.Contains(list().group.problem, "Generic already") })
+	click("Name")
+	control(65)
+	injectText("Encodes")
+	click("Type")
+	click("Type: Generic")
+	click("Group save")
+	until("the group", func() bool {
+		s := list()
+		return s.group.id == 0 && len(s.groups) == 2 && s.groups[1].Name == "Encodes" && s.groups[1].Kind == titles.Generic && s.how.Group == s.groups[1].ID
+	})
+	click("Edit group Encodes")
+	until("its form", func() bool { return list().group.ID != "" })
+	click("Group remove")
+	until("no such group", func() bool { s := list(); return s.group.id == 0 && len(s.groups) == 1 && s.how.Group == "" })
+	click("group Generic")
+	until("one group", func() bool { s := list(); return s.how.Group == s.groups[0].ID })
+	click("fold Generic")
+	until("folded", func() bool { return list().groups[0].folded })
+	click("fold Generic")
+	until("open again", func() bool { return !list().groups[0].folded })
+	click("All groups")
+	until("all groups", func() bool { return list().how.Group == "" })
+	click("Edit group Generic")
+	until("its form", func() bool { return list().group.ID != "" })
+	click("Group remove")
+	until("nothing is left", func() bool { return strings.HasPrefix(list().middle, "No folders yet") })
 
 	injectDrop(10, 10, dir)
 	until("the form for a dropped folder", func() bool { return form().Path == dir })
 	time.Sleep(200 * time.Millisecond)
 	press(keyEnter)
-	until("the titles", func() bool { s := list(); return len(s.titles) == 62 && strings.HasSuffix(s.line, "of 62 titles") })
+	until("the titles", func() bool { s := list(); return len(s.titles) == 62 && s.counts[titles.All] == 62 })
 	w, h, _, _ := windowState()
 
-	click("Sort")
-	click("Sort: Most versions first")
-	until("sorted", func() bool { s := list(); return s.order == titles.MostVersions && len(s.titles[0].Versions) == 3 })
-	click("Sort")
-	click("Sort: Easy ones first")
-	until("sorted back", func() bool { return list().order == titles.EasyFirst })
-	click("Show")
-	click("Show: Done")
+	click("Got it")
+	until("the explanation is gone", func() bool { return list().how.Explained })
+	click("Sort Versions")
+	click("Sort Versions")
+	until("sorted", func() bool {
+		s := list()
+		return s.how.By == titles.ByVersions && s.how.Down && len(s.titles[0].Versions) == 3
+	})
+	click("Sort Versions")
+	until("sorted back", func() bool { return list().how.By == titles.Unsorted })
+	click("Show Done")
 	until("the done ones", func() bool { return len(list().titles) == 0 })
-	click("Show")
-	click("Show: All titles")
+	click("Show All")
 	until("all titles", func() bool { return len(list().titles) == 62 })
+
+	// The files of a title, and one of them on the right.
+	press(keyEnd, keyView)
+	until("the files", func() bool {
+		f := list().files
+		return f.id != 0 && len(f.rows) == 2 && f.rows[0].read && f.rows[1].read
+	})
+	last := list().files.rows[0]
+	click("File mark " + last.Path)
+	until("marked there", func() bool { r := list().files.rows; return len(r) == 2 && r[0].marked && r[1].last })
+	click("File mark " + r0(list()).Path)
+	until("unmarked there", func() bool { r := list().files.rows; return !r[0].marked && !r[1].last })
+	shownRight := make(chan string, 1)
+	real := revealFile
+	revealFile = func(_ context.Context, path string) error { shownRight <- path; return nil }
+	click("File reveal " + last.Path)
+	select {
+	case got := <-shownRight:
+		if got != last.Path {
+			t.Errorf("shown in the file manager: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("nothing was shown in the file manager")
+	}
+	revealFile = real
+	click("File right " + last.Path)
+	opened("a title with one version on the right")
+	currentRenderer.call(func() {
+		if p := ov.panel; p.rows[p.sides[1]].file != filepath.Base(last.Path) {
+			t.Errorf("on the right: %+v", p.rows[p.sides[1]])
+		}
+	})
+	back()
+	press(keyEnter)
+	opened("the title as usual")
+	back()
 
 	press(keyEnd)
 	until("the last one", func() bool { return list().at == 61 })
 	press(keyPageUp)
-	until("a page up", func() bool { a := list().at; return a < 58 && a > 30 })
+	until("a page up", func() bool { a := list().at; return a < 58 && a > 20 })
 	at, title := list().at, name()
 	press(keyEnter)
 	opened("a title by Enter")
@@ -348,7 +425,15 @@ func TestBrowseTitles(t *testing.T) {
 	clear(places)
 	mu.Unlock()
 	forceRedraw()
-	click("title " + list().titles[2].Key)
+	third := "title " + list().titles[2].Key
+	click(third)
+	until("one click selects", func() bool { return list().at == 2 })
+	time.Sleep(500 * time.Millisecond)
+	if currentRenderer.shows() {
+		t.Error("one click opened it")
+	}
+	click(third)
+	click(third)
 	opened("a title by mouse")
 	mu.Lock()
 	clear(places)
@@ -397,6 +482,9 @@ func TestBrowseTitles(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// r0 is the first row of View files.
+func r0(s browseState) fileRow { return s.files.rows[0] }
 
 // list0 is the key of the selected title.
 func list0(s browseState) string {

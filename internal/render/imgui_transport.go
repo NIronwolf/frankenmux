@@ -13,16 +13,13 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 )
 
-// The row of controls under the film, the buttons' faces, and the list of keys that have
-// no button (transport.go has their parts that need no window).
-
-const listWide = 400 // At 100%.
+// The row of controls under the film and the buttons' faces.
+// transport.go has their parts that need no window.
 
 // position is what the position bar shows. Render owner only.
 type position struct {
@@ -802,36 +799,3 @@ var helpHook func(string)
 
 // said is what was just done, or went wrong.
 func (o *overlay) said() string { return cmp.Or(o.bar.message, o.bar.picture) }
-
-// buildList names the keys that have no button, at the left edge of the film, which is
-// at x, y. The mouse goes through it.
-func (o *overlay) buildList(x, y, w, h, k float32, panel bool) {
-	keys := keysWithoutButton(o.bar, panel)
-	if k <= 0 {
-		k = 1
-	}
-	const line, pad = 23, 12
-	k = setScale(min(k, w*.96/listWide, h*.96/float32(len(keys)*line+2*pad)))
-	imgui.PushStyleVarFloat(imgui.StyleVarAlpha, o.fade)
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	defer imgui.PopStyleVarV(2)
-	imgui.PushStyleColorVec4(imgui.ColWindowBg, overFilm)
-	defer imgui.PopStyleColor()
-	high := float32(len(keys)*line+2*pad) * k
-	at := imgui.NewVec2(x, y+(h-high)/2)
-	imgui.SetNextWindowPosV(at, imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(listWide*k, high), imgui.CondAlways)
-	imgui.BeginV("keys", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	defer imgui.End()
-	placed("keys", at, imgui.NewVec2(at.X+listWide*k, at.Y+high))
-	for i, key := range keys {
-		top := at.Y + (pad+float32(i*line))*k
-		draw, left, ink := imgui.WindowDrawList(), at.X+pad*k, faint(textBright, o.fade)
-		for _, one := range strings.Split(key.keys, " / ") {
-			keyCap(draw, left, top+line*k/2, ink, one)
-			left += capWide(one) + 4*k
-		}
-		faceText.write(draw, at.X+148*k, top+line*k/2, ink, key.edge)
-	}
-}

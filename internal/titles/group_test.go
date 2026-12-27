@@ -64,7 +64,7 @@ func TestTwoGroups(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	if !v.Folders[0].Main || !v.Folders[2].Main {
-		t.Errorf("one main library has replaced that of the other group: %+v", v.Folders)
+		t.Errorf("one main folder has replaced that of the other group: %+v", v.Folders)
 	}
 	for group, want := range map[string][]string{string(Movies): {other, inFilms}, id: {inLarge, otherLarge}} {
 		in := InGroup(v.Titles, group)
@@ -83,7 +83,7 @@ func TestTwoGroups(t *testing.T) {
 	}
 	for _, p := range []string{inFilms, inLarge} {
 		if _, err := l.Mark(listedAs(t, l, p)); err != cleanup.ErrMain {
-			t.Errorf("without a replacement in its own main library: %v", err)
+			t.Errorf("without a replacement in its own main folder: %v", err)
 		}
 	}
 	// The status is of one of the two.
@@ -149,7 +149,7 @@ func TestGroupWithoutMain(t *testing.T) {
 		t.Errorf("%+v", places)
 	}
 	l.Move(listedAs(t, l, one))
-	if m := ended(t, l, 1); m.Err == nil || !strings.Contains(m.Err.Error(), "Choose a main library") {
+	if m := ended(t, l, 1); m.Err == nil || !strings.Contains(m.Err.Error(), "Choose a main folder") {
 		t.Errorf("%+v", m)
 	}
 	if _, _, err := l.Folder(one, true); err == nil {
@@ -265,7 +265,7 @@ func TestFromFolders(t *testing.T) {
 			t.Error(err)
 		}
 		if p := l.Places([]string{clip})[0]; p.HasOne {
-			t.Errorf("clips have the main library of the films: %+v", p)
+			t.Errorf("clips have the main folder of the films: %+v", p)
 		}
 	}
 	check()

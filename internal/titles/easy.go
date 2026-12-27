@@ -15,6 +15,8 @@ type Facts struct {
 	Height    int     `json:"h,omitempty"`
 	VideoRate int64   `json:"vr,omitempty"` // Bits per second; 0 if the file does not say.
 	Rate      int64   `json:"r,omitempty"`  // Of the whole file.
+	Seconds   float64 `json:"d,omitempty"`  // How long it is.
+	Range     string  `json:"g,omitempty"`  // Its media.Kind, such as hdr10.
 	Tracks    []Track `json:"t,omitempty"`
 }
 
@@ -24,14 +26,16 @@ type Track struct {
 	Language string `json:"l,omitempty"` // "" if the file does not say.
 	Type     string `json:"y,omitempty"` // Such as commentary; "" for the ordinary one.
 	Channels int    `json:"c,omitempty"`
+	Rate     int64  `json:"r,omitempty"` // Bits per second; 0 if the file does not say.
 }
 
 func newFacts(s media.Source) *Facts {
-	f := &Facts{Rate: s.Container.BitRate.Or(0)}
+	f := &Facts{Rate: s.Container.BitRate.Or(0), Seconds: s.Container.Duration.Or(0)}
 	if len(s.Video) > 0 {
 		v := s.Video[0]
 		f.Width, f.Height = v.Width.Or(0), v.Height.Or(0)
 		f.VideoRate, _ = v.BitRate.Get()
+		f.Range = string(v.Color.Class.Kind)
 	}
 	language := func(tag media.Opt[string]) string {
 		code, ok := settings.LanguageCode(tag.Or(""))
@@ -42,7 +46,7 @@ func newFacts(s media.Source) *Facts {
 	}
 	is := func(f media.Fact[bool]) bool { return f.Known() && f.Value }
 	for _, a := range s.Audio {
-		t := Track{Sound: true, Language: language(a.Language), Channels: a.Channels.Or(0)}
+		t := Track{Sound: true, Language: language(a.Language), Channels: a.Channels.Or(0), Rate: a.BitRate.Value}
 		switch {
 		case is(a.Commentary):
 			t.Type = "commentary"
@@ -99,23 +103,31 @@ func (f *Facts) less(g *Facts) bool {
 	return true
 }
 
-// easy says why a title is an easy one, "" if it is not. The numbers are those of the
-// versions in the order of files.
-func easy(files []File) string {
+// easy says why a title is an easy one, in a sentence and in a few words; "" if it is not.
+func easy(files []File) (why, note string) {
+	number := func(i int) int {
+		if n := files[i].Number; n > 0 {
+			return n
+		}
+		return i + 1
+	}
 	for i := range files {
 		for j := i + 1; j < len(files); j++ {
 			if a, b := files[i], files[j]; a.Size == b.Size && a.Look != "" && a.Look == b.Look {
 				// Only pieces of them were compared, so no more is said.
-				return fmt.Sprintf("Versions %d and %d look the same", i+1, j+1)
+				note := fmt.Sprintf("%d and %d look the same", number(i), number(j))
+				return "Versions " + note, note
 			}
 		}
 	}
 	for i := range files {
 		for j := range files {
 			if files[i].Facts.less(files[j].Facts) {
-				return fmt.Sprintf("Version %d is lower in resolution and bit rate than %d, with no sound or subtitles that %d lacks", i+1, j+1, j+1)
+				low, high := number(i), number(j)
+				return fmt.Sprintf("Version %d is lower in resolution and bit rate than %d, with no sound or subtitles that %d lacks", low, high, high),
+					fmt.Sprintf("%d is lower than %d", low, high)
 			}
 		}
 	}
-	return ""
+	return "", ""
 }

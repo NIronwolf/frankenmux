@@ -367,6 +367,7 @@ func popoutRelease() {
 		popoutBack()
 	}
 	pop.o, pop.failed, pop.cost = newOverlay(), false, 0
+	pop.last = 0 // GLFW's clock starts again with the next main window.
 	popoutSays("", false)
 	pop.Lock()
 	pop.released = true

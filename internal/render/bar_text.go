@@ -31,20 +31,20 @@ func forgetTitle() {}
 // The list of titles needs the drawing.
 func showTitles(browseState) {}
 
-func clickedTitle() string { return "" }
+func clickedOn() string { return "" }
 
 func titlesInPage() int { return 1 }
 
 func searchText() string { return "" }
 
-func pointedMark() string { return "" }
-
 func drawnMarks() []titles.Marked { return nil }
 
 func enteredForm() titles.Folder { return titles.Folder{} }
 
+func enteredGroup() titles.Group { return titles.Group{} }
+
 func enteredConnect() radarr.Config { return radarr.Config{} }
-func enteredRaw() bool              { return false }
+func enteredLook() settingsLook     { return settingsLook{} }
 
 // Nor is there a form for the final file.
 func showBuildForm(buildForm) {}

@@ -6,7 +6,7 @@ What the program asks Radarr, and how it decides whether a file would be replace
 ## What is compared
 
 The file is compared with each other version of its title: what Radarr finds later is a
-release like one of them. In the panel the file is the version in the main library (a final
+release like one of them. In the panel the file is the version in the main folder (a final
 file before its originals). In the list of final files it is the new file, compared also with
 the versions it was built from, if they are gone by then.
 
@@ -40,7 +40,7 @@ itself for a file of more than a week, though a search still does.
 
 ## After a change
 
-When this program has placed, moved, marked, unmarked or deleted a file in the main library, it asks
+When this program has placed, moved, marked, unmarked or deleted a file in the main folder, it asks
 Radarr to rescan that film: `POST /api/v3/command` with `{"name":"RescanMovie","movieId":N}`.
 Otherwise Radarr would judge the film by the old file until its own rescan, once a day by default.
 

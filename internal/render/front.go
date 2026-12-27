@@ -13,6 +13,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -22,7 +23,9 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/chooser"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/reveal"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -170,6 +173,7 @@ func setTitle(s string) {
 var (
 	chooseFolder = chooser.Folder
 	chooseFiles  = chooser.Files
+	revealFile   = reveal.File
 )
 
 // picked is what the person chose in one of them.
@@ -286,23 +290,63 @@ func (s *session) browse(o *Options, b *browser) error {
 	defer b.lib.Pause(true)
 	defer onMain(func() { C.set_typing(0) })
 	setTitle("frankenmux")
+	// What is said about the selected title, and about the files of one.
+	defer b.asides.end()
+	var asked titles.Title
+	filesDone := make(chan filesView)
+	filesKnown, filesAsked, filesMoving := &gosync.Map{}, filesView{}, titles.Moving{}
+	stopFiles := func() {}
+	askFiles := func(v filesView) {
+		stopFiles()
+		until, stop := context.WithCancel(ctx)
+		stopFiles = stop
+		known := filesKnown
+		jobs.Go(func() {
+			defer stop()
+			for _, read := range []func(titles.File) (media.Source, error){nil, func(f titles.File) (media.Source, error) { return b.lib.Probe(until, f.Path) }} {
+				rows := readFiles(until, b.lib, v.title, known, read)
+				select {
+				case filesDone <- filesView{id: v.id, rows: rows}:
+				case <-until.Done():
+					return
+				}
+				if !slices.ContainsFunc(rows, func(r fileRow) bool { return !r.read }) {
+					return
+				}
+			}
+		})
+	}
+	reveals := make(chan error)
+	showFile := func(path string) {
+		go func() { // Not waited for at the end: another program may take its time.
+			err := revealFile(ctx, path)
+			select {
+			case reveals <- err:
+			case <-ctx.Done():
+			}
+		}()
+	}
 	// What is said about the marked files, and the deleting of them.
-	unmarks := make(chan error)
+	type markEnd struct {
+		on  bool
+		err error
+	}
+	unmarks := make(chan markEnd)
 	gone := make(chan titles.Deleted)
 	stopDeleting := func() {}
-	unmark := func(path string) {
-		i := slices.IndexFunc(b.marks, func(m titles.Marked) bool { return m.Path == path })
-		if i < 0 {
-			return
-		}
-		file := b.marks[i].File
+	setMark := func(file titles.File, on bool) {
 		jobs.Go(func() {
-			_, err := changeMark(b.lib, file, false)
+			_, err := changeMark(b.lib, file, on)
 			select {
-			case unmarks <- err:
+			case unmarks <- markEnd{on, err}:
 			case <-ctx.Done():
 			}
 		})
+	}
+	unmark := func(path string) {
+		if i := slices.IndexFunc(b.marks, func(m titles.Marked) bool { return m.Path == path }); i >= 0 {
+			setMark(b.marks[i].File, false)
+		}
 	}
 	remove := func(files []titles.Marked) {
 		until, stop := context.WithCancel(ctx)
@@ -331,6 +375,7 @@ func (s *session) browse(o *Options, b *browser) error {
 	defer func() {
 		b.only, b.compared = onlyTitle{}, false
 		b.cleaning, b.deletion, b.asking, b.building, b.connect = false, deletion{}, false, false, connectForm{}
+		b.group, b.files = groupForm{}, filesView{}
 	}()
 	b.settable = s.radarr != nil
 	tests := make(chan connectTest)
@@ -345,7 +390,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		}
 		key, _ := decodeInput(event)
-		modal := b.asking || b.building || b.deletion.id != 0 || b.connect.id != 0
+		modal := b.dialog()
 		if modal && (key == keySearched || key == keyOpenFiles || key == keyBrowseFolder || key == keyFormAdd) {
 			key = 0 // It came before the dialog.
 		}
@@ -373,11 +418,23 @@ func (s *session) browse(o *Options, b *browser) error {
 			if b.enter(enteredForm()) {
 				check(b.form.id, b.form.was, b.form.Folder)
 			}
-		case keyFormCancel:
+		case keyFormCancel, keyFormRemove:
 			closeChooser()
+		case keyGroupSave:
+			b.saveGroup(enteredGroup())
+		case keyFileReveal:
+			showFile(clickedOn())
+		case keyFileMove:
+			if r := b.files.row(clickedOn()); r != nil && r.moveOff() == "" {
+				b.lib.Move(r.File)
+			}
+		case keyFileMark:
+			if r := b.files.row(clickedOn()); r != nil && r.markOff() == "" {
+				setMark(r.File, !r.marked)
+			}
 		case keyUnmarkFile:
 			if !modal {
-				unmark(pointedMark())
+				unmark(clickedOn())
 			}
 		case keyDeleteAsk:
 			if !modal {
@@ -412,7 +469,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		case keySettingsSave:
 			if b.connect.id != 0 {
-				b.saveSettings(enteredConnect(), enteredRaw(), s.radarr.Save)
+				b.saveSettings(enteredConnect(), enteredLook(), s.radarr.Save)
 			}
 		case keySettingsCancel:
 			b.connect = connectForm{}
@@ -433,7 +490,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			return nil
 		}
 		cleaning := b.cleaning
-		title := b.key(key, titlesInPage(), clickedTitle())
+		title := b.key(key, titlesInPage(), clickedOn())
 		if cleaning && !b.cleaning && from != nil {
 			if now := from.now(); len(now.releases) > 0 {
 				s.releases, s.resume = now.releases, &now
@@ -445,10 +502,30 @@ func (s *session) browse(o *Options, b *browser) error {
 			opened = nil // After it.
 		}
 		select {
-		case err := <-unmarks:
+		case m := <-unmarks:
+			key = -1
+			switch {
+			case m.err != nil && m.on:
+				b.say(time.Now(), "Not marked. "+sentence(m.err))
+			case m.err != nil:
+				b.say(time.Now(), "The mark stays. "+sentence(m.err))
+			case m.on:
+				b.say(time.Now(), "Marked for deletion. Nothing is deleted yet.")
+			}
+		case a := <-b.asides.found:
+			key = -1
+			if a.key == b.selected().Key {
+				b.aside = a
+			}
+		case v := <-filesDone:
+			key = -1
+			if v.id == b.files.id {
+				b.files.rows = v.rows
+			}
+		case err := <-reveals:
 			key = -1
 			if err != nil {
-				b.say(time.Now(), "The mark stays. "+sentence(err))
+				b.say(time.Now(), sentence(err))
 			}
 		case t := <-tests:
 			key = -1
@@ -458,7 +535,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			b.deleted(d)
 		case d := <-drops:
 			key = -1
-			if b.asking || b.building || b.deletion.id != 0 || b.connect.id != 0 {
+			if b.dialog() {
 				break // The dialog comes first.
 			}
 			if onlyFolders(d.paths) {
@@ -499,6 +576,10 @@ func (s *session) browse(o *Options, b *browser) error {
 		}
 		if title != nil {
 			s.releases = versionPaths(title)
+			if sides, ok := sidesFor(s.releases, b.right); ok {
+				s.resume = &comeBack{releases: s.releases, sides: sides, at: math.NaN(), paused: true}
+			}
+			b.right = ""
 			b.say(time.Now(), "Opening "+title.Name+"...")
 		}
 		now := b.lib.Moving()
@@ -517,6 +598,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			b.message, b.until = moveEnded(m), time.Now().Add(3*noticeDuration)
 		}
 		for _, e := range s.endedBuilds() {
+			asked = titles.Title{} // What is chosen can be another now.
 			b.message, b.until = buildEnded(e), time.Now().Add(3*noticeDuration)
 		}
 		if s.radarr != nil && time.Now().After(b.until) {
@@ -525,6 +607,20 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		}
 		changed := b.refresh()
+		if now := b.selected(); !sameFiles(now, asked) {
+			if asked = now; b.aside.key != now.Key {
+				b.aside, key = aside{}, -1
+			}
+			b.asides.ask(now)
+		}
+		if v, moves := b.files, (titles.Moving{File: now.File, Waiting: now.Waiting, Ended: now.Ended}); v.id != filesAsked.id || v.id != 0 && (!sameFiles(v.title, filesAsked.title) || moves != filesMoving) {
+			if v.id != filesAsked.id {
+				filesKnown = &gosync.Map{}
+			}
+			if filesAsked, filesMoving = v, moves; v.id != 0 {
+				askFiles(v)
+			}
+		}
 		changed = b.words(time.Now()) || changed || key != 0 || fresh
 		if bar.help != help.on || fresh {
 			bar.help = help.on

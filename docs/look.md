@@ -18,7 +18,7 @@ The mouse outside ImGui, the areas that take a click and the tests count in unit
 - The outlines around the film are blue for the left file and pink for the right one, and nothing else is. Each goes around the file's whole image, bars included.
 - Everything else is gray on gray: the page `pageBack`, cards `cardBack`, dialogs `dialogBack`, fields `fieldBack`.
   Text is `textBright`, or `textDim` where it comes second.
-- The main library has a white star, not a color.
+- The main folder has a white star, not a color.
 
 ## The ticket
 
@@ -97,6 +97,17 @@ From top to bottom, or from side to side: the film, the controls, the panel. The
 - Around the film it is black. With Info open it is gray (`filmAround`), so that black bars, which are hatched then, are not taken for the empty part of the window.
 - The cards of Info lie beside the film where there is room, else over it. The loupe is over them.
 - The keyboard (`keyboard.go`) takes the place of a panel below or above the film; elsewhere it lies over the lower part of the film. It has only keys that act on this page: a new key goes in there and into the list in `controls.go`.
+
+## The list of titles
+
+One line for each title, all the same height; only those in sight are drawn, so thousands of them cost nothing. The columns are as wide as
+the list allows, and the same for all titles. What is selected has its details in the boxes at the right, which keep their places and
+heights: the title with its film frame, the folders by group, and the marked files. A box scrolls inside itself if it has more.
+
+- The arrows at the head of a column sort by it. They have their place there whether it is sorted by or not.
+- A path that is too long is shortened in the middle, between two folders (`shortPath`). The whole one is in the sentence that comes with the mouse.
+- A dialog lies over the darkened page and has the room for its error from the start.
+- What the disk must be asked is asked in the background, also for a form: until the answer is there the form stays as it is, with its button off.
 
 ## What never moves
 

@@ -33,11 +33,11 @@ var (
 	ErrLast    = errors.New("This is the last version left")
 	ErrSame    = errors.New("The only other version is this same file under another name")
 	ErrOther   = errors.New("The other version has changed since it was listed")
-	ErrMain    = errors.New("Move the new one into the main library first")
+	ErrMain    = errors.New("Move the new one into the main folder first")
 	ErrChanged = errors.New("The file has changed since it was listed")
 	ErrGone    = errors.New("The file is not there any more")
 	ErrTaken   = errors.New("There is already a file with that name")
-	ErrInMain  = errors.New("It is in the main library already")
+	ErrInMain  = errors.New("It is in the main folder already")
 	ErrInUse   = errors.New("a program has it open") // Only on Windows.
 )
 
@@ -413,7 +413,7 @@ type places struct {
 func newPlaces(t Title) (p places, err error) {
 	if t.Main != "" {
 		if p.main, err = os.Stat(t.Main); err != nil {
-			return p, fmt.Errorf("The main library folder cannot be read: %w", err)
+			return p, fmt.Errorf("The main folder cannot be read: %w", err)
 		}
 	}
 	// One of another group that cannot be read now holds no file that can.

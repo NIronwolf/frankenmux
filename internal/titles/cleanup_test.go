@@ -39,7 +39,7 @@ func TestCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := settled(t, l)
-	if len(v.Titles) != 2 || v.Total != 2 || len(v.Titles[1].Versions) != 1 || len(v.Titles[1].Marked) != 1 || v.Titles[1].Size != 1 || v.Folders[1].Files != 3 {
+	if len(v.Titles) != 2 || v.Total != 2 || len(v.Titles[1].Versions) != 1 || len(v.Titles[1].Marked) != 1 || v.Titles[1].Size != 8 || v.Folders[1].Files != 3 {
 		t.Fatalf("%+v", v)
 	}
 	if len(v.Marked) != 2 || v.MarkedSize != 12 || v.Marked[0].Name != "Cold River" || v.Marked[0].Year != 2001 || len(v.Marked[0].Stays) != 1 || v.Marked[1].Name != "Lost" || len(v.Marked[1].Stays) != 0 {

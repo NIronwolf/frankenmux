@@ -547,7 +547,7 @@ func (d *buildDesk) show(c buildChoice) {
 			blocked = blocked || p.no != ""
 			at++
 		}
-		f.size = "About " + spaceText(d.plan.Size)
+		f.size = firstUpper(aboutText(spaceText(d.plan.Size)))
 	}
 	name := strings.TrimSpace(f.name)
 	f.nameNo = ""

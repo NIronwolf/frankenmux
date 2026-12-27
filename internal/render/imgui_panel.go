@@ -556,7 +556,7 @@ func (o *overlay) mainPart(i int, x, y, wide float32) {
 	switch {
 	case c.main:
 		a := o.panel.radarr
-		help := "This file is in the main library."
+		help := "This file is in the main folder."
 		about := a.number == r.number && a.State != radarr.Off
 		if about {
 			help += " " + a.Text
@@ -584,11 +584,11 @@ func (o *overlay) mainPart(i int, x, y, wide float32) {
 	case c.moving == movingNow:
 		o.put(barButton{label: "Cancel move", key: keyCancelMove, name: "Cancel move"}, x, y, wide, "Stops the move. The file stays where it was.")
 	case c.moving != "":
-		o.put(barButton{label: "Waiting", name: fmt.Sprint("Move ", i), dead: true}, x, y, wide, "It is moved to the main library after the one before it.")
+		o.put(barButton{label: "Waiting", name: fmt.Sprint("Move ", i), dead: true}, x, y, wide, "It is moved to the main folder after the one before it.")
 	case r.marked && c.move:
 		o.put(barButton{label: "Move to main", name: fmt.Sprint("Move ", i), dead: true}, x, y, wide, "It is marked for deletion.")
 	case c.move:
-		help := "Moves this file to the main library."
+		help := "Moves this file to the main folder."
 		if c.off != "" {
 			help = c.off + "."
 		}

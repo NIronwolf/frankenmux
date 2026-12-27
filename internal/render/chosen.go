@@ -50,12 +50,15 @@ func aboutSize(rows []panelRow, picked int, board *soundBoard) string {
 			bytes += size
 		}
 	}
-	return "About " + sizeText(max(bytes, float64(rows[picked].size)/10))
+	return firstUpper(aboutText(sizeText(max(bytes, float64(rows[picked].size)/10))))
 }
 
 func sizeText(bytes float64) string {
 	if bytes >= 1e9 {
 		return fmt.Sprintf("%.1f GB", bytes/1e9)
+	}
+	if bytes < 1e6 {
+		return tinySize
 	}
 	return fmt.Sprintf("%.0f MB", bytes/1e6)
 }

@@ -150,7 +150,7 @@ func TestMarkRefused(t *testing.T) {
 	}
 
 	p.refused("alone", ErrLast.Error(), mark(p.title(a), a))
-	p.refused("alone, in the main library", ErrLast.Error(), mark(p.title(inMain), inMain))
+	p.refused("alone, in the main folder", ErrLast.Error(), mark(p.title(inMain), inMain))
 	p.refused("no replacement", ErrMain.Error(), mark(p.title(inMain, a, b), inMain))
 	p.refused("not a full path", "not a full path", mark(p.title(b), File{Path: "a.mkv"}))
 	p.refused("no file", ErrGone.Error(), mark(p.title(b), File{Path: filepath.Join(p.recycle, "none.mkv")}))
@@ -180,7 +180,7 @@ func TestMarkRefused(t *testing.T) {
 
 	away := p.title(a, b)
 	away.Main = filepath.Join(p.main, "away")
-	p.refused("no main library to look at", "main library folder cannot be read", mark(away, b))
+	p.refused("no main folder to look at", "main folder cannot be read", mark(away, b))
 	p.refused("no data folder", "no data folder", func() error { return second((&Cleaner{}).Mark(p.title(a, b), b)) })
 
 	// An empty file can go, and one in the main library once there is another.
@@ -201,7 +201,7 @@ func TestInnermostFolder(t *testing.T) {
 	m := p.put(filepath.Join(p.main, "m.mkv"), "two")
 	title := p.title(a, m)
 	title.Folders = append(title.Folders, inner)
-	p.refused("the replacement is not in the main library", ErrMain.Error(), func() error { return second(p.c.Mark(title, m)) })
+	p.refused("the replacement is not in the main folder", ErrMain.Error(), func() error { return second(p.c.Mark(title, m)) })
 	if _, err := p.c.Mark(title, a); err != nil {
 		t.Error(err)
 	}
@@ -244,7 +244,7 @@ func TestLinks(t *testing.T) {
 	// The main library, by another way.
 	same := p.now(filepath.Join(second2, "b.mkv"))
 	p.refused("the same folder twice", ErrSame.Error(), func() error { return second(p.c.Mark(p.title(b, same), b)) })
-	p.refused("in the main library by another way", ErrMain.Error(), func() error { return second(p.c.Mark(p.title(same, a), same)) })
+	p.refused("in the main folder by another way", ErrMain.Error(), func() error { return second(p.c.Mark(p.title(same, a), same)) })
 	p.refused("moved to where it is", ErrInMain.Error(), func() error { return second(p.c.Move(context.Background(), p.title(same, a), same, nil)) })
 }
 
@@ -438,7 +438,7 @@ func TestFolder(t *testing.T) {
 	none := p.title(a)
 	none.Main = ""
 	if _, _, err := Folder(none, a.Path, false); err == nil {
-		t.Error("no main library")
+		t.Error("no main folder")
 	}
 }
 
@@ -453,7 +453,7 @@ func TestMoveRefused(t *testing.T) {
 	p.refused("a share that is not connected", "connected", move(used, a))
 	noMain := p.title(a)
 	noMain.Main = ""
-	p.refused("no main library", "Choose a main library", move(noMain, a))
+	p.refused("no main folder", "Choose a main folder", move(noMain, a))
 	p.refused("the one there is gone", "cannot be read now", move(p.title(a, File{Path: filepath.Join(p.main, "Old", "o.mkv")}), a))
 	p.refused("changed", ErrChanged.Error(), move(p.title(a), File{a.Path, a.Size, 1}))
 	p.refused("marked", "marked for deletion", move(p.title(a), p.put(filepath.Join(p.recycle, "m.mkv.deleteme"), "x")))
@@ -464,7 +464,7 @@ func TestMoveRefused(t *testing.T) {
 	p.put(filepath.Join(p.main, "Inner", "d.mkv"), "x")
 	title := p.title(c)
 	title.Folders = append(title.Folders, filepath.Join(p.main, "Inner"))
-	p.refused("not a part of it", "not a part of the main library", move(title, c))
+	p.refused("not a part of it", "not a part of the main folder", move(title, c))
 	stop, cancel := context.WithCancel(context.Background())
 	cancel()
 	p.c.Rename = Apart
@@ -649,6 +649,6 @@ func TestFolderOfAnother(t *testing.T) {
 	p.put(filepath.Join(theirs, "b.mkv"), "two")
 	title.Folders = append(title.Folders, theirs)
 	for _, create := range []bool{false, true} {
-		p.refused("the folder of another group", "not a part of the main library", func() error { _, _, err := Folder(title, a.Path, create); return err })
+		p.refused("the folder of another group", "not a part of the main folder", func() error { _, _, err := Folder(title, a.Path, create); return err })
 	}
 }

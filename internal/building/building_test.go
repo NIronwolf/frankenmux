@@ -284,7 +284,7 @@ func TestFolderOfAnotherGroup(t *testing.T) {
 	}
 	b.add(j)
 	b.until("refused", b.is(1, Failed))
-	if why := b.queue.Builds()[0].Why; !strings.Contains(why, "not a part of the main library") {
+	if why := b.queue.Builds()[0].Why; !strings.Contains(why, "not a part of the main folder") {
 		t.Error(why)
 	}
 	b.empty(j.Folder)

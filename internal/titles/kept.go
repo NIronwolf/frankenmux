@@ -244,6 +244,32 @@ func (l *Library) Kept(paths []string) []Keep {
 	return out
 }
 
+// Chosen is what is kept of each version of one title, which files are. It is quick, for a list
+// where another title is selected with every key, but does not know what another window of the
+// program has saved since. It can wait for the disk.
+func (l *Library) Chosen(files []File) []Keep {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]Keep, len(files))
+	var pictures, sounds, subtitles int
+	for i, f := range files {
+		out[i] = l.keepLocked(shown(f))
+		if out[i].Picture {
+			pictures++
+		}
+		if out[i].defaultSound() {
+			sounds++
+		}
+		if out[i].defaultSubtitle() {
+			subtitles++
+		}
+	}
+	for i := range out {
+		out[i].Unsettled = Unsettled{pictures > 1 && out[i].Picture, sounds > 1 && out[i].defaultSound(), subtitles > 1 && out[i].defaultSubtitle()}
+	}
+	return out
+}
+
 // SetKept saves what is kept of files, by path; an empty Keep lets one go. Files that are
 // not in the list are left out. Give all versions that were asked for with Kept. A title has one picture, one default sound track and
 // one default subtitle track, so these replace those of its other versions.

@@ -5,7 +5,11 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -16,17 +20,7 @@ import (
 // The drawing of what cleanup.go has: the buttons of a version, the line about a move, the
 // page with the marked files, and the dialogs.
 
-var (
-	markPointed atomic.Pointer[string]          // The marked file whose button the mouse is on.
-	marksDrawn  atomic.Pointer[[]titles.Marked] // Those in the page when its button was pressed.
-)
-
-func pointedMark() string {
-	if p := markPointed.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
+var marksDrawn atomic.Pointer[[]titles.Marked] // Those in the page when its button was pressed.
 
 func drawnMarks() []titles.Marked {
 	if p := marksDrawn.Load(); p != nil {
@@ -37,7 +31,14 @@ func drawnMarks() []titles.Marked {
 
 // tip explains the last button while the mouse is on it.
 func tip(s string) {
-	if s == "" || !imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
+	if s != "" && imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
+		tipHere(s)
+	}
+}
+
+// tipHere says s at the mouse, unless it is empty.
+func tipHere(s string) {
+	if s == "" {
 		return
 	}
 	k := look.k
@@ -257,90 +258,167 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 	})
 }
 
-// markedPage is the marked files, in the place of the titles. foot is the height below it.
-func (o *overlay) markedPage(foot, k float32) {
-	l := &titlesShown
-	gap := imgui.CurrentStyle().ItemSpacing().X
+// Sizes of the page with the marked files at 100% display scaling, in a window of 1920 x 1080.
+const (
+	marksEdge     = 26
+	marksHead     = 98  // What is above the list,
+	marksFoot     = 118 // and below it.
+	markCard      = 83
+	staysCard     = 63
+	markGap       = 7
+	marksTitle    = 46 // From the line above a title to its cards.
+	marksUnder    = 17
+	marksLeftPart = .5455 // Of the room for both columns.
+)
+
+// markedTitle is the marked files of a title, and what stays of it.
+type markedTitle struct {
+	marks []titles.Marked
+	high  float32
+}
+
+// markedTitles are those of all the files, which are in the order of the titles.
+func markedTitles(marks []titles.Marked) (out []markedTitle) {
+	for i, m := range marks {
+		if i == 0 || marks[i-1].Key != m.Key {
+			out = append(out, markedTitle{})
+		}
+		t := &out[len(out)-1]
+		t.marks = append(t.marks, m)
+	}
+	for i := range out {
+		t := &out[i]
+		left, right := len(t.marks)*(markCard+markGap), max(1, len(t.marks[0].Stays))*(staysCard+markGap)
+		t.high = marksTitle + float32(max(left, right)) - markGap + marksUnder
+	}
+	return out
+}
+
+// markedPage is the marked files instead of the titles: at the left what is marked, at the right
+// what stays.
+func (o *overlay) markedPage(w, h, k float32) {
+	l, draw := &titlesShown, imgui.WindowDrawList()
 	marks, size := l.inPage()
-	back := barButton{label: "Titles", key: keyMarkedBack, name: "Marked back"}
+	edge := marksEdge * k
+	back := barButton{label: "Titles", shortcut: "Esc", key: keyMarkedBack, cap: true, name: "Marked back"}
+	help := "Goes back to the list of titles."
 	if l.compared {
-		back.label = "Back to the comparison"
+		back.label, help = "Back to the comparison", "Goes back to the comparison."
 	}
-	o.button(back, 0)
-	imgui.SameLineV(0, 2*gap)
-	textIn(faceHeading, imgui.FrameHeight(), textBright, "Files marked for deletion")
+	at := w - 20*k - back.space().X
+	imgui.SetCursorPos(imgui.NewVec2(at, 21*k))
+	o.helped(back, 0, help)
+	of := "All titles"
 	if l.only.key != "" {
-		all := barButton{label: "Show all titles", key: keyMarkedAll, name: "Marked all"}
-		imgui.AlignTextToFramePadding()
-		room := imgui.ContentRegionAvail().X - all.space().X - 2*gap
-		text(textBright, shorten("Only this title is shown: "+l.only.name, func(s string) bool { return imgui.CalcTextSize(s).X <= room }))
-		imgui.SameLineV(0, 2*gap)
-		o.button(all, 0)
+		of = l.only.name
+		all := barButton{label: fmt.Sprintf("Show all titles (%d)", len(l.marks)), key: keyMarkedAll, name: "Marked all"}
+		at -= all.space().X + 12*k
+		imgui.SetCursorPos(imgui.NewVec2(at, 21*k))
+		o.helped(all, 0, "Shows the marked files of all titles.")
 	}
-	imgui.BeginChildStrV("marks", imgui.NewVec2(0, -foot-imgui.FrameHeight()-2*gap), 0, 0)
-	for _, m := range marks {
-		o.markedFile(m, k)
+	x := 21 * k
+	faceHeading.write(draw, x, 37*k, textBright, "Marked files")
+	x += faceHeading.wide("Marked files") + 10*k
+	faceHeadingLight.line(draw, x, 37*k, at-20*k-x, textDim, of)
+
+	wide := w - 2*edge
+	left := (wide - 24*k) * marksLeftPart
+	right := left + 24*k // Where the second column begins.
+	faceColumn.write(draw, edge, 79*k, textDim, "Marked for deletion")
+	faceColumn.write(draw, edge+right, 79*k, textDim, "Stays")
+	draw.AddRectFilled(imgui.NewVec2(0, marksHead*k-hairline()), imgui.NewVec2(w, marksHead*k), imgui.ColorU32Vec4(headLine))
+
+	bottom := h - marksFoot*k
+	imgui.SetCursorPos(imgui.NewVec2(edge, marksHead*k))
+	imgui.BeginChildStrV("marks", imgui.NewVec2(w-edge, bottom-marksHead*k), 0, 0)
+	list, from, scroll, room := imgui.WindowDrawList(), imgui.CursorScreenPos(), imgui.ScrollY(), imgui.WindowHeight()
+	y := float32(0)
+	for _, t := range markedTitles(marks) {
+		if y+t.high*k >= scroll && y <= scroll+room {
+			o.markedTitle(list, t, from.X, from.Y+y, left, right, wide, k)
+		}
+		y += t.high * k
 	}
 	if len(marks) == 0 {
-		text(textDim, "None")
+		faceText.write(list, from.X, from.Y+30*k, textDim, "No file is marked.")
 	}
+	imgui.SetCursorScreenPos(from)
+	imgui.Dummy(imgui.NewVec2(1, y))
 	o.takeScrollBar()
 	imgui.EndChild()
 
-	o.button(barButton{label: "Delete for good...", key: keyDeleteAsk, name: "Delete for good", bad: true, dead: len(marks) == 0}, 0)
+	middle := h - 73*k
+	done := tall(38)
+	defer done()
+	ask := barButton{label: "Delete for good...", key: keyDeleteAsk, name: "Delete for good", dead: len(marks) == 0}
+	end := w - edge - ask.space().X
+	imgui.SetCursorPos(imgui.NewVec2(end, middle-imgui.FrameHeight()/2))
+	o.helped(ask, 0, "Lists these files once more and asks before it deletes them.")
 	if imgui.IsItemActivated() { // What was in sight at the press is what is meant, whatever is marked before the release.
 		marksDrawn.Store(&marks)
 	}
 	if len(marks) > 0 {
-		imgui.SameLineV(0, 2*gap)
-		text(textBright, "Together "+filesText(len(marks), size))
+		s := counted(len(marks), "file") + ", " + spaceText(size) + ". "
+		faceStrong.write(draw, edge, middle, textBright, s)
+		x := edge + faceStrong.wide(s)
+		faceText.line(draw, x, middle, end-20*k-x, textDim, "Each title keeps at least one version. Deleted files do not go to the trash.")
 	}
 }
 
-// markedFile is one of them.
-func (o *overlay) markedFile(m titles.Marked, k float32) {
+// markedTitle is one title with its cards.
+func (o *overlay) markedTitle(draw *imgui.DrawList, t markedTitle, x, y, left, right, wide, k float32) {
+	l, first := &titlesShown, &t.marks[0]
+	name := faceSection.line(draw, x, y+28*k, wide-80*k, textBright, first.Name)
+	if first.Year > 0 {
+		faceSectionLight.write(draw, name+5*k, y+28*k, textDim, fmt.Sprint(first.Year))
+	}
+	top := y + marksTitle*k
+	for i := range t.marks {
+		o.markedFile(draw, &t.marks[i], x, top+float32(i)*(markCard+markGap)*k, left, k)
+	}
+	for i, f := range first.Stays {
+		at := imgui.NewVec2(x+right, top+float32(i)*(staysCard+markGap)*k)
+		to := imgui.NewVec2(x+wide, at.Y+staysCard*k)
+		box(draw, at, to, faint(black, 0), plainLine, buttonRound)
+		ticket(draw, cmp.Or(f.Number, versionNumber(f.Path)), at.X+12*k, (at.Y+to.Y-ticketHigh(ticketNormal))/2, ticketNormal*k)
+		facts := joinedFacts(versionFacts(f), spaceText(f.Size))
+		if l.inMain(f.Path) {
+			facts += ", main folder"
+		}
+		inner := to.X - 12*k - at.X - 78*k
+		faceText.line(draw, at.X+78*k, at.Y+21*k, inner, textBright, baseName(f.Path))
+		faceText.line(draw, at.X+78*k, at.Y+42*k, inner, textDim, facts)
+	}
+	if len(first.Stays) == 0 {
+		faceText.line(draw, x+right, top+staysCard*k/2, wide-right, textBright, "No other version is left, so this file will not be deleted.")
+	}
+	under := y + t.high*k
+	draw.AddRectFilled(imgui.NewVec2(x, under-hairline()), imgui.NewVec2(x+wide, under), imgui.ColorU32Vec4(sideLine))
+}
+
+func joinedFacts(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ", ")
+}
+
+// markedFile is the card of a marked file.
+func (o *overlay) markedFile(draw *imgui.DrawList, m *titles.Marked, x, y, wide, k float32) {
 	imgui.PushIDStr(m.Path)
 	defer imgui.PopID()
+	box(draw, imgui.NewVec2(x, y), imgui.NewVec2(x+wide, y+markCard*k), markedBack, markedFill, buttonRound)
+	ticket(draw, cmp.Or(m.Number, versionNumber(m.Path)), x+12*k, y+(markCard*k-ticketHigh(ticketNormal))/2, ticketNormal*k)
 	unmark := barButton{label: "Unmark", key: keyUnmarkFile, name: "Unmark " + m.Path}
-	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 10*k
-	size := unmark.space()
-	left := pad
-	n := versionNumber(m.Path)
-	if n > 0 {
-		left += (ticketSmall + 10) * k
+	end := x + wide - 12*k - unmark.space().X
+	inner := end - 12*k - x - 78*k
+	faceStrong.line(draw, x+78*k, y+21*k, inner, textBright, baseName(m.Path))
+	folder := filepath.Dir(m.Path)
+	short := shortPath(folder, func(s string) bool { return faceText.wide(s) <= inner })
+	faceText.write(draw, x+78*k, y+42*k, textOnRed, short)
+	if short != folder || faceStrong.wide(baseName(m.Path)) > inner {
+		imgui.SetCursorScreenPos(imgui.NewVec2(x+78*k, y))
+		imgui.Dummy(imgui.NewVec2(inner, markCard*k))
+		tip(m.Path)
 	}
-	inner := wide - size.X - 2*pad - left
-	name := m.Name
-	if m.Year > 0 {
-		name += fmt.Sprintf(" (%d)", m.Year)
-	}
-	facts := spaceText(m.Size) + "; " + staysText(m)
-	color := textOnRed
-	if len(m.Stays) == 0 {
-		color = textBright
-	}
-	line := imgui.CurrentStyle().ItemSpacing().Y / 2
-	high := imgui.CalcTextSizeV(name, false, inner).Y + imgui.CalcTextSizeV(m.Path, false, inner).Y + imgui.CalcTextSizeV(facts, false, inner).Y + 2*line + pad
-	box(imgui.WindowDrawList(), at, imgui.NewVec2(at.X+wide, at.Y+high), markedBack, markedFill, cardRound)
-	if n > 0 {
-		ticket(imgui.WindowDrawList(), n, at.X+pad, at.Y+(high-ticketHigh(ticketSmall))/2, ticketSmall*k)
-	}
-	y := at.Y + pad/2
-	for _, p := range []struct {
-		color imgui.Vec4
-		s     string
-	}{{textBright, name}, {textOnRed, m.Path}, {color, facts}} {
-		imgui.SetCursorScreenPos(imgui.NewVec2(at.X+left, y))
-		imgui.PushTextWrapPosV(imgui.CursorPosX() + inner)
-		text(p.color, p.s)
-		imgui.PopTextWrapPos()
-		y += imgui.CalcTextSizeV(p.s, false, inner).Y + line
-	}
-	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size.X, at.Y+(high-size.Y)/2))
-	o.button(unmark, 0)
-	if imgui.IsItemHovered() || imgui.IsItemActive() {
-		markPointed.Store(&m.Path)
-	}
-	imgui.SetCursorScreenPos(at)
-	imgui.Dummy(imgui.NewVec2(wide, high))
+	faceText.line(draw, x+78*k, y+62*k, inner, textBright, joinedFacts(versionFacts(m.File), spaceText(m.Size)))
+	imgui.SetCursorScreenPos(imgui.NewVec2(end, y+(markCard*k-imgui.FrameHeight())/2))
+	o.about(unmark, 0, "Takes the mark away, so this file stays.", m.Path)
 }

@@ -43,6 +43,10 @@ type File struct {
 	// into the main library.
 	As string `json:"a,omitempty"`
 
+	// Number is that of the version within its title, from 1: by bit rate, marked for deletion or
+	// not, as a comparison numbers them.
+	Number int `json:"-"`
+
 	name   name
 	failed bool // Not to be read again in this run.
 }
@@ -56,8 +60,9 @@ type Title struct {
 	Year     int // 0 if the names do not say.
 	Versions []File
 	Marked   []File
-	Size     int64
+	Size     int64  // Of all of them.
 	Easy     string // Why it is an easy one, or "".
+	Note     string // The same in a few words.
 	Seen     bool   // It was opened.
 	Done     bool
 
@@ -104,7 +109,7 @@ const (
 	readers = 4 // and files.
 
 	saveEvery = 20 * time.Second
-	cacheForm = 2 // Raise it when Facts or the reading of names means something else.
+	cacheForm = 3 // Raise it when Facts or the reading of names means something else.
 )
 
 type mark struct {
@@ -161,7 +166,15 @@ func Open(o Options) *Library {
 	l.load(l.marksPath(), &l.marks)
 	var c cached
 	l.load(l.cachePath(), &c)
-	if c.Form != cacheForm {
+	switch c.Form {
+	case cacheForm:
+	case 2: // It only had fewer facts, so the titles need not be gone until all is read again.
+		for _, files := range c.Folders {
+			for i := range files {
+				files[i].Facts = nil
+			}
+		}
+	default:
 		c.Folders = nil
 	}
 	for _, f := range list {
@@ -240,6 +253,11 @@ func (l *Library) Close() {
 	l.cancel()
 	l.jobs.Wait()
 	l.saveFiles()
+}
+
+// Probe reads what is in a file, as Options has it. It waits for the disk.
+func (l *Library) Probe(ctx context.Context, path string) (media.Source, error) {
+	return l.o.Probe(ctx, path)
 }
 
 // View is what there is to show now.
@@ -488,8 +506,11 @@ func (l *Library) groupLocked() map[string][]File {
 func (l *Library) buildLocked() {
 	v := &View{Groups: slices.Clone(l.groups)}
 	for key, files := range l.groupLocked() {
+		largestFirst(files)
+		for i := range files {
+			files[i].Number = i + 1
+		}
 		versions, marked := split(files)
-		largestFirst(versions)
 		title := Title{Key: key, Group: l.ownerLocked(files[0].Path).Group, Versions: versions, Marked: marked, Seen: l.marks[key].Seen, Done: l.marks[key].done(len(versions))}
 		for _, file := range slices.Concat(versions, marked) {
 			if n := file.name; title.Name == "" || title.Year == 0 && n.year != 0 {
@@ -507,15 +528,14 @@ func (l *Library) buildLocked() {
 		if len(files) < 2 {
 			continue
 		}
-		for i, file := range versions {
+		for _, file := range title.Files() {
 			title.Size += file.Size
-			facts, look := title.needs(i)
-			if facts || look {
+			if facts, look := title.needs(file); facts || look {
 				v.Reading++
 			}
 		}
-		title.Easy = easy(title.Versions)
-		title.match = strings.ToLower(title.Name)
+		title.Easy, title.Note = easy(title.Versions)
+		title.match = fold(title.Name)
 		if title.Year > 0 {
 			title.match += fmt.Sprintf(" %d", title.Year)
 		}
@@ -548,16 +568,23 @@ func largestFirst(files []File) {
 		return cmp.Or(f.Facts.VideoRate, f.Facts.Rate)
 	}
 	slices.SortFunc(files, func(a, b File) int {
-		return cmp.Or(cmp.Compare(rate(b), rate(a)), cmp.Compare(b.Size, a.Size), strings.Compare(a.Path, b.Path))
+		return cmp.Or(cmp.Compare(rate(b), rate(a)), cmp.Compare(b.Size, a.Size), strings.Compare(cleanup.Original(a.Path), cleanup.Original(b.Path)))
 	})
 }
 
 // needs reports what is still to be read of a version: its facts, and its look if
 // another one has the same size.
-func (f *Title) needs(i int) (facts, look bool) {
-	a := &f.Versions[i]
-	if a.failed {
+func (t *Title) needs(f File) (facts, look bool) {
+	if f.failed {
 		return false, false
 	}
-	return a.Facts == nil, a.Look == "" && slices.ContainsFunc(f.Versions, func(b File) bool { return b.Path != a.Path && b.Size == a.Size })
+	same := !cleanup.IsMarked(f.Path) && slices.ContainsFunc(t.Versions, func(b File) bool { return b.Path != f.Path && b.Size == f.Size })
+	return f.Facts == nil, f.Look == "" && same
+}
+
+// Files is all versions by their number, those that are marked for deletion too.
+func (t *Title) Files() []File {
+	all := slices.Concat(t.Versions, t.Marked)
+	slices.SortStableFunc(all, func(a, b File) int { return cmp.Compare(a.Number, b.Number) })
+	return all
 }

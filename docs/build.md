@@ -151,15 +151,21 @@ desktop would take the new program because none was chosen by hand, the one it u
 Windows: see [below](#open-with-on-windows).
 
 **The list of titles.** Without files the program shows the titles that have more than one version, in the folders that
-you added. **Add folder...** opens a form with the folder, its type and whether it is the main library. **Browse...** in it opens the
-system's own chooser (on Linux that of the program `zenity`; without it the path can be typed). A folder dropped on the list opens
-the form with its path filled in. The folders are at the right, each with **Edit...** and **Remove**; removing one leaves its files where they are.
-**Open files...** opens videos right away, without a folder. A folder is of
-one of two types: *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
-goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4`
-are one title. The folders of a type are one group. The versions of a title can be in different folders of its group, but not in two groups. They are in order of
-bit rate, so the largest opens on the left and the next on the right. Until the media information is read they go by file size.
-One folder of each type can be the main library: see *Cleaning up* below.
+you added. The folders are in groups, at the lower right. Each group is one collection: the versions of a title can be in different folders of its group, but not in two groups.
+
+- **Add folder...** opens a form with the folder, its group, and whether it is the main folder of that. **Browse...** in it opens the
+  system's own chooser (on Linux that of the program `zenity`; without it the path can be typed). A folder dropped on the list opens the form with its path filled in.
+- **Add group...** opens a form with a name and a type. *Movies* goes by the IMDb ID in the name of the file or its folder, and else by title and year. *Generic*
+  goes by the name alone, without what describes the encoding: `big_buck_bunny_crf18.mkv` and `Big Buck Bunny 4000k.mp4` are one title.
+- **Edit...** beside a group or a folder opens the same form for it, with the button that removes it. Removing one leaves the files where they are.
+- A click on a group shows its titles only, and **All groups** those of all. The buttons over the list do the same.
+
+One folder of each group can be the main folder: see *Cleaning up* below. **Open files...** opens videos right away, without a folder.
+
+A click selects a title, and a double click or **Compare** opens it. The box at the right has the selected one: what is chosen for its final file so far,
+and its versions, in order of bit rate, so the largest opens on the left and the next on the right. Until the media information is read they go by file size.
+**View files** lists all files of the title with everything the program knows about each, down to every sound and subtitle track. There a file can be compared, shown in the
+file manager, moved to the main folder and marked for deletion.
 
 The folders are looked through in the background at each start, while the list from the last time is already there. The media information is
 read only for titles with several versions, and only for new or changed files. Nothing is synced ahead of time.
@@ -170,14 +176,15 @@ A title is called easy, with the reason in its row, if
 - one version is lower in resolution and in bit rate than another, and has no sound or subtitle track (by language, type and
   channels) that the other lacks. A track without a language never counts as covered. Subtitles in files of their own are not looked at.
 
-The program chooses nothing by itself. **Sort** and **Show** over the list sort it (easy ones, most versions or most space first) and
-choose which titles are in it (all, those not looked at yet, or those done). Both choices are remembered. In the form Tab goes to the next field, Enter adds and Escape cancels.
+The program chooses nothing by itself. A click on the head of a column sorts by it, and another one turns the order round; at first the easy ones come first. The buttons over the list
+choose which titles are in it: all, those not looked at yet, or those done. All this is remembered. The question mark beside *Status* and *Easy note* says what they mean. In a form Tab goes to the next field, Enter saves and Escape cancels.
 Everything can be done with the mouse; the keys in the list are for speed:
 
 | Key | |
 | --- | --- |
 | Up / Down, PgUp / PgDn, Home / End | another title; the mouse wheel scrolls |
-| Enter, or a click | open the title |
+| Enter, or a double click | compare its versions |
+| V | view its files |
 | D | mark it as done, or not |
 | F or Ctrl+F | find by title or year; Escape empties the field and then leaves it |
 | Escape | show all again after a search; back from the marked files, to the comparison if they were opened from there |
@@ -191,28 +198,28 @@ Before there were groups the folders were in `folders.json`. That is still read,
 that file is renamed to `folders.old.json` and `groups.json` is written. An older version of the program then finds no folders, and as long as none is added there it marks, moves and deletes nothing.
 If a folder is inside another one, its files belong to the inner one and its group.
 A folder that is in another group already by another path, such as a link, is refused. If the list has such a pair from before, nothing there is marked, moved or deleted until one of the two is removed.
-Folders cannot be changed while a file is being moved to the main library or a final file to its folder.
+Folders cannot be changed while a file is being moved to the main folder or a final file to its folder.
 If a title comes together from two groups with a picked picture in each, neither pick counts and neither file can be marked until you pick again. The same goes for
 versions from two groups that are compared with each other. What was saved of them stays until then, and a default track too.
 
-**Cleaning up.** In a comparison the card of the version in the main library has a star and says *Main library*, and each version has these buttons:
+**Cleaning up.** In a comparison the card of the version in the main folder has a star and says *Main folder*, and each version has these buttons:
 
 - **Mark for deletion**. On a marked one it is red and says **Marked**, and a click takes the mark away. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
   so the mark is there after a restart and in any file manager. Marked versions are red as a whole and keep their place in the list. **Del** does the same for the version on the
   right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
-- **Move to main library** (**Move to main** where there is little room), if there is a main library for its group and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
+- **Move to main**, if there is a main folder for its group and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
   it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
   Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.
 
 A version that something is kept from cannot be marked or deleted until the final file is built (see *Building the final file*): the picked one, and each with a kept sound or subtitle track, a separate subtitle file included.
-Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a track of it takes its mark away. It can be moved to the main library; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
+Take the pick or the track back to mark it. The other way round, picking a marked version or keeping a track of it takes its mark away. It can be moved to the main folder; the choice goes along. What is picked and kept, with the default track and the shift of kept tracks,
 is saved in `titles.json` for files in your folders, and is there again when the title is opened. If such a file has changed or is gone, it no longer counts as kept.
 
-The last version of a title cannot be marked, nor the one in the main library while no other version is there. The reason is shown over the picture.
+The last version of a title cannot be marked, nor the one in the main folder while no other version is there. The reason is shown over the picture.
 This works for files in your folders. For others the buttons are off until their folder is added to the list.
 
-**Marked files...** in the list of titles shows all of them, with the title each was matched to, its path and what stays. The match goes by names and can be wrong, so look at it.
+**Marked files...** in the list of titles shows all of them, title by title: at the left the marked ones, at the right what stays. The match goes by names and can be wrong, so look at it.
 **Delete for good...** asks once more, naming each file and its folder, and then deletes exactly those that were listed when you pressed it. Each is checked again just before, and left alone if it has changed or if no other version is left.
 **Marked files...** is also in the panel, on all three pages, and on as soon as a version of the title is marked. It closes the comparison and opens the same list with the files of this title only, which the list says;
 **Show all titles** adds the others. **Delete for good...** is always about the files in sight. **Back to the comparison**, Escape or B opens the comparison again, without the deleted files: on the Picture page, at the same time in the film,
@@ -224,7 +231,7 @@ A log of all this is in the data directory. The rules are in [ADR 0005](decision
 - the parts in the order they get in the file: the picture, the sound with the default track first, commentaries, subtitles. Each has its version, format and group.
   What cannot be used has a red border and the reason, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
 - the name, which you can change. **Use proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
-- the folder. The proposed one is the title's folder in the main library, as with **Move to main library**. Without a main library it is that of the version with the picture;
+- the folder. The proposed one is the title's folder in the main folder, as with **Move to main folder**. Without a main folder it is that of the version with the picture;
 - in red that the file would have no sound track, if a version has one and none is kept. A commentary alone does not count. **Build** stays off until one is kept.
   **Add playing track** keeps the one in use in the Sound tab, playing or paused, and is there unless that is a commentary. If no version has a sound track the file is built without one, and nothing is said;
 - in gray that no subtitles are kept, though a version has some. The file can be built all the same;
@@ -247,10 +254,10 @@ names the other versions of the title. The two lines then say *Built. Click to c
 
 Nothing is marked or deleted by itself. If the file went to a folder that is not in the list of titles, there are no such buttons.
 
-**Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has a form for Radarr's
-address and API key, with **Test**. It is off until that is saved with **Ask Radarr** on. Then a few lines at the bottom of the panel say whether Radarr would replace the version in the main library
+**Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has, below how far the controls fade while the film plays and what the loupe shows, a form for Radarr's
+address and API key, with **Test**. It is off until that is saved with **Ask Radarr** on. Then a few lines at the bottom of the panel say whether Radarr would replace the version in the main folder
 with one like any of the title's other versions, and why, and the list of final files says so for each new file. The quality and score of each version are in that list, and in the panel while the mouse is on the lines.
-**Stop Radarr replacing it** is only there if it would. It sets that one film to unmonitored, and is the only setting that this program ever changes in Radarr. A few seconds after a file in the main library was placed, moved there, marked, unmarked or deleted, Radarr is also asked to rescan that film. If that fails, a line says so, and Radarr finds the change at its daily rescan. How it decides: [radarr](radarr.md).
+**Stop Radarr replacing it** is only there if it would. It sets that one film to unmonitored, and is the only setting that this program ever changes in Radarr. A few seconds after a file in the main folder was placed, moved there, marked, unmarked or deleted, Radarr is also asked to rescan that film. If that fails, a line says so, and Radarr finds the change at its daily rescan. How it decides: [radarr](radarr.md).
 
 **Several versions.** Give two or more files of one title:
 
@@ -268,7 +275,7 @@ lists all of them. Each version has a card with
   *Atmos* and *DTS:X* are there if any of its sound tracks has them. Without a ground, only with a thin line, a name says so but nothing was found in the file.
   Source (Remux, Blu-ray, WEB-DL, WEBRip, HDTV, DVD), edition and group are only in the file's name, so they are as the name says; what it does not say has no tag;
 - picture rate, bit rate and file size, with a bar for the last two against the largest of the title. What is clearly the best of the title is underlined, and the bit rate if it is clearly the better one of the two that are compared;
-- a star and *Main library* if it is there, marked or not. The version you picked is green as a whole, a marked one red.
+- a star and *Main folder* if it is there, marked or not. The version you picked is green as a whole, a marked one red.
 
 The part of the name that differs is there only where the tags and the running time are the same as those of another version, and while a file is being read.
 Rest the mouse on a card for the whole name and the number of pictures, and on a tag for what it means. The bit rate is that of the video;

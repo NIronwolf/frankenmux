@@ -9,88 +9,149 @@ import (
 	"strings"
 )
 
-// Order is how the list is sorted, and Show which titles are in it.
+// Column is what the list is sorted by, and Show which titles are in it.
 type (
-	Order int
-	Show  int
+	Column string
+	Show   int
 )
 
 const (
-	EasyFirst Order = iota
-	MostVersions
-	MostSpace
-	Orders // How many there are.
+	Unsorted   Column = "" // The easy ones first, then by title.
+	ByTitle    Column = "title"
+	ByVersions Column = "versions"
+	BySize     Column = "size"
+	ByStatus   Column = "status"
+	ByEasy     Column = "easy"
 )
+
+// Columns are those that can be sorted by, in their order.
+var Columns = []Column{ByTitle, ByVersions, BySize, ByStatus, ByEasy}
 
 const (
 	All Show = iota
 	NotSeen
 	Done
-	Shows
+	Shows // How many there are.
 )
 
-func (o Order) String() string {
-	return [...]string{"Easy ones first", "Most versions first", "Most space first"}[o]
-}
+func (s Show) String() string { return [...]string{"All", "Not looked at", "Done"}[s] }
 
-// listed is how the person had the list the last time. New orders and shows go at the end,
-// as these are kept as numbers.
-type listed struct {
-	Order Order `json:"sort"`
-	Show  Show  `json:"show"`
+// Listing is how the person has the list. It is kept from run to run.
+type Listing struct {
+	By        Column   `json:"by,omitempty"`
+	Down      bool     `json:"down,omitempty"` // The largest first.
+	Show      Show     `json:"show,omitempty"`
+	Group     string   `json:"group,omitempty"`  // Only the titles of this one; "" for all.
+	Last      string   `json:"last,omitempty"`   // The group that was shown last.
+	Folded    []string `json:"folded,omitempty"` // Groups whose folders are not shown.
+	Explained bool     `json:"explained,omitempty"`
 }
 
 func (l *Library) listedPath() string { return filepath.Join(l.o.Data, "list.json") }
 
-// Listed is the sorting and choice of titles that KeepListed has kept, also from an
-// earlier run.
-func (l *Library) Listed() (Order, Show) {
-	var v listed
+// Listed is what KeepListed has kept, also from an earlier run.
+func (l *Library) Listed() Listing {
+	var v Listing
 	l.load(l.listedPath(), &v)
-	if v.Order < 0 || v.Order >= Orders {
-		v.Order = EasyFirst
+	if v.By != Unsorted && !slices.Contains(Columns, v.By) {
+		v.By = Unsorted
 	}
 	if v.Show < 0 || v.Show >= Shows {
 		v.Show = All
 	}
-	return v.Order, v.Show
+	return v
 }
 
-func (l *Library) KeepListed(o Order, s Show) { l.save(l.listedPath(), listed{o, s}) }
+func (l *Library) KeepListed(v Listing) { l.save(l.listedPath(), v) }
 
-func (s Show) String() string { return [...]string{"All titles", "Not looked at yet", "Done"}[s] }
+// Status is how far the person is with a title: 0 it was never opened, 1 it was, 2 it is done.
+func (t *Title) Status() int {
+	switch {
+	case t.Done:
+		return 2
+	case t.Seen:
+		return 1
+	}
+	return 0
+}
+
+// Count is how many versions there are, those marked for deletion too.
+func (t *Title) Count() int { return len(t.Versions) + len(t.Marked) }
+
+// in reports whether show has the title.
+func (t *Title) in(show Show) bool {
+	switch show {
+	case NotSeen:
+		return t.Status() == 0
+	case Done:
+		return t.Done
+	}
+	return true
+}
+
+// Counts is how many of the titles each Show has.
+func Counts(titles []Title) (n [Shows]int) {
+	for i := range titles {
+		for s := range Shows {
+			if titles[i].in(s) {
+				n[s]++
+			}
+		}
+	}
+	return n
+}
 
 // Pick is the titles that have every word of search, sorted. Those in keep are there
-// whatever show says, so that a title does not go away under the person's hands.
-func Pick(titles []Title, search string, order Order, show Show, keep map[string]bool) []Title {
-	words := strings.Fields(strings.ToLower(search))
-	var out []Title
+// whatever Show says, so that a title does not go away under the person's hands. The titles are to
+// be sorted by name, and of one group already (InGroup).
+func Pick(titles []Title, search string, how Listing, keep map[string]bool) []Title {
+	words := strings.Fields(fold(search))
+	at := make([]int, 0, len(titles)) // Sorting these is quicker than sorting titles.
 next:
-	for _, f := range titles {
-		if !keep[f.Key] && (show == NotSeen && (f.Seen || f.Done) || show == Done && !f.Done) {
+	for i := range titles {
+		if t := &titles[i]; !keep[t.Key] && !t.in(how.Show) {
 			continue
 		}
 		for _, w := range words {
-			if !strings.Contains(f.match, w) {
+			if !strings.Contains(titles[i].match, w) {
 				continue next
 			}
 		}
-		out = append(out, f)
+		at = append(at, i)
 	}
-	slices.SortStableFunc(out, func(a, b Title) int { // Else they stay by title.
-		switch order {
-		case MostVersions:
-			return cmp.Compare(len(b.Versions), len(a.Versions))
-		case MostSpace:
-			return cmp.Compare(b.Size, a.Size)
-		}
-		if (a.Easy != "") != (b.Easy != "") {
-			if a.Easy != "" {
-				return -1
-			}
+	last := func(is bool) int { // What does not have it comes last, whichever way it is sorted.
+		if is {
 			return 1
 		}
 		return 0
+	}
+	slices.SortStableFunc(at, func(i, j int) int { // Else they stay by title.
+		a, b, by := &titles[i], &titles[j], 0
+		switch how.By {
+		case Unsorted:
+			return cmp.Compare(last(a.Easy == ""), last(b.Easy == ""))
+		case ByTitle:
+			by = cmp.Compare(i, j)
+		case ByVersions:
+			by = cmp.Compare(a.Count(), b.Count())
+		case BySize:
+			by = cmp.Compare(a.Size, b.Size)
+		case ByStatus:
+			by = cmp.Compare(a.Status(), b.Status())
+		case ByEasy:
+			if (a.Easy == "") != (b.Easy == "") {
+				return cmp.Compare(last(a.Easy == ""), last(b.Easy == ""))
+			}
+			by = strings.Compare(a.Note, b.Note)
+		}
+		if how.Down {
+			by = -by
+		}
+		return by
 	})
+	out := make([]Title, len(at))
+	for i, j := range at {
+		out[i] = titles[j]
+	}
 	return out
 }

@@ -131,7 +131,7 @@ func overlayMode() string { return "" }
 
 func (o *overlay) closed() {
 	ov = newOverlay()
-	titlesShown.fresh = true
+	titlesShown = titleList{fresh: true} // Its texture went with the window too.
 }
 
 // showBar sets what the next frame shows. It runs on the render owner.
@@ -386,11 +386,7 @@ func frankenmuxOverlayFrame(l *C.layout) {
 	if o.bar.browse {
 		// All of the window is the list's.
 		o.beside.Store(&barRect{})
-		w, h := float32(l.w), float32(l.h)
-		o.buildBrowse(w, h, scale)
-		if o.fade > 0 {
-			o.buildList(0, 0, w, h, scale, pop.ctx != nil)
-		}
+		o.buildBrowse(float32(l.w), float32(l.h), scale)
 		o.pos.letGo()
 	} else {
 		o.compare(l, scale)

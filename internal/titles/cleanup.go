@@ -84,7 +84,7 @@ func (l *Library) tell(t cleanup.Title, path string) {
 }
 
 var (
-	errMoving   = errors.New("It is being moved to the main library")
+	errMoving   = errors.New("It is being moved to the main folder")
 	errBuilding = errors.New("It is needed for a final file that is being built")
 )
 
@@ -244,7 +244,7 @@ func split(files []File) (versions, marked []File) {
 
 func sortMarked(m []Marked) {
 	slices.SortFunc(m, func(a, b Marked) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Year, b.Year), strings.Compare(a.Path, b.Path))
+		return cmp.Or(strings.Compare(fold(a.Name), fold(b.Name)), cmp.Compare(a.Year, b.Year), strings.Compare(a.Path, b.Path))
 	})
 }
 

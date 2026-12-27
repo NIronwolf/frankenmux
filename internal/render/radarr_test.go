@@ -50,3 +50,28 @@ func TestConnectForm(t *testing.T) {
 		t.Errorf("closed although it was not saved: %+v", b.connect)
 	}
 }
+
+func TestSaveSettings(t *testing.T) {
+	defer func(was loupeLook) { loupeNow.Store(&was); setLight(lightUsual) }(*loupeNow.Load())
+	b := browser{lib: nil}
+	asked := 0
+	save := func(err error) func(radarr.Config) error {
+		return func(radarr.Config) error { asked++; return err }
+	}
+	b.openConnect(radarr.Config{})
+	config := b.connect.config
+	b.saveSettings(config, settingsLook{true, 10}, save(errors.New("no")))
+	if asked != 0 || b.connect.id != 0 || !loupeNow.Load().Raw || lightNow.Load() != 10 {
+		t.Errorf("only the look: Radarr's part was saved %d times, %+v", asked, b.connect)
+	}
+	b.openConnect(radarr.Config{})
+	config.Address = "x"
+	b.saveSettings(config, settingsLook{false, 90}, save(errors.New("no")))
+	if asked != 1 || b.connect.id == 0 || !loupeNow.Load().Raw || lightNow.Load() != 10 {
+		t.Errorf("saved although Radarr's part is wrong: %+v, light %d", b.connect, lightNow.Load())
+	}
+	b.saveSettings(config, settingsLook{false, 90}, save(nil))
+	if b.connect.id != 0 || loupeNow.Load().Raw || lightNow.Load() != 90 {
+		t.Errorf("not saved: %+v, light %d", b.connect, lightNow.Load())
+	}
+}

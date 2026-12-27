@@ -144,9 +144,11 @@ func (l *Library) read() {
 		var todo []job
 		for _, done := range []bool{false, true} {
 			for _, title := range l.View().Titles {
-				for i := range title.Versions {
-					if facts, look := title.needs(i); title.Done == done && (facts || look) && len(todo) < 16*readers {
-						f := title.Versions[i]
+				if title.Done != done || len(todo) >= 16*readers {
+					continue
+				}
+				for _, f := range title.Files() {
+					if facts, look := title.needs(f); facts || look {
 						todo = append(todo, job{f.Path, f.Size, f.Time, facts, look})
 					}
 				}

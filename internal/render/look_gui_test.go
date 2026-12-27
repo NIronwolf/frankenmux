@@ -74,6 +74,45 @@ func lookFilms(t *testing.T, dir, library string) {
 	}
 }
 
+// saveFrame has the next frame of a window saved as a picture.
+func saveFrame(t *testing.T, wait *sync.WaitGroup, path string, hook *func(w, h int, rgba []byte), o *overlay) {
+	t.Helper()
+	time.Sleep(400 * time.Millisecond)
+	frames := make(chan *image.RGBA, 1)
+	currentRenderer.call(func() {
+		*hook = func(w, h int, rgba []byte) {
+			*hook = nil
+			f := image.NewRGBA(image.Rect(0, 0, w, h))
+			for y := range h {
+				copy(f.Pix[y*f.Stride:(y+1)*f.Stride], rgba[(h-1-y)*w*4:])
+			}
+			for i := 3; i < len(f.Pix); i += 4 {
+				f.Pix[i] = 255
+			}
+			frames <- f
+		}
+		o.settle = 4
+		forceRedraw()
+	})
+	select {
+	case f := <-frames:
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			out, err := os.Create(path)
+			if err == nil {
+				err = png.Encode(out, f)
+				out.Close()
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	case <-time.After(5 * time.Second):
+		t.Fatal("no frame for " + path)
+	}
+}
+
 // Pictures of every screen of the program, for a look at them: as large as the display, with made-up
 // files. It checks little by itself. Visible window, about a minute.
 //
@@ -118,40 +157,7 @@ func TestLook(t *testing.T) {
 	var wait sync.WaitGroup
 	saveOf := func(name string, hook *func(w, h int, rgba []byte), o *overlay) {
 		t.Helper()
-		time.Sleep(400 * time.Millisecond)
-		frames := make(chan *image.RGBA, 1)
-		currentRenderer.call(func() {
-			*hook = func(w, h int, rgba []byte) {
-				*hook = nil
-				f := image.NewRGBA(image.Rect(0, 0, w, h))
-				for y := range h {
-					copy(f.Pix[y*f.Stride:(y+1)*f.Stride], rgba[(h-1-y)*w*4:])
-				}
-				for i := 3; i < len(f.Pix); i += 4 {
-					f.Pix[i] = 255
-				}
-				frames <- f
-			}
-			o.settle = 4
-			forceRedraw()
-		})
-		select {
-		case f := <-frames:
-			wait.Add(1)
-			go func() {
-				defer wait.Done()
-				out, err := os.Create(filepath.Join(shots, name+".png"))
-				if err == nil {
-					err = png.Encode(out, f)
-					out.Close()
-				}
-				if err != nil {
-					t.Error(err)
-				}
-			}()
-		case <-time.After(5 * time.Second):
-			t.Fatal("no frame for " + name)
-		}
+		saveFrame(t, &wait, filepath.Join(shots, name+".png"), hook, o)
 	}
 	defer wait.Wait()
 	save := func(name string) { t.Helper(); saveOf(name, &frameHook, &ov) }

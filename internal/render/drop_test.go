@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -22,7 +24,11 @@ func TestReadDrop(t *testing.T) {
 		}
 		return p
 	}
-	film := make(`Été [1978] "映画" 100%.mkv`, "-f", "lavfi", "-i", "testsrc=s=64x36:d=1")
+	name := `Été [1978] "映画" 100%.mkv`
+	if runtime.GOOS == "windows" { // It allows no double quote in a name.
+		name = strings.ReplaceAll(name, `"`, "")
+	}
+	film := make(name, "-f", "lavfi", "-i", "testsrc=s=64x36:d=1")
 	photo := make("photo.jpg", "-f", "lavfi", "-i", "testsrc=s=64x36", "-frames:v", "1")
 	png := make("photo.png", "-f", "lavfi", "-i", "testsrc=s=64x36", "-frames:v", "1")
 	sound := make("sound.mka", "-f", "lavfi", "-i", "sine=d=1")

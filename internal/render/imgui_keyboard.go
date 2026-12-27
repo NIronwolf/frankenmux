@@ -6,7 +6,6 @@ package render
 
 import (
 	"math"
-	"strings"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 )
@@ -108,28 +107,32 @@ func (b boardKey) draw(draw *imgui.DrawList, p place, tall bool) {
 	box(draw, p.from(), p.to(), faint(black, 0), line, buttonRound)
 	draw.PushClipRectV(p.from(), p.to(), true)
 	defer draw.PopClipRect()
-	x, room := p.x+7*k, p.w-10*k
-	font, size := faceKey.font()
+	x := p.x + 7*k
 	if !tall {
 		faceKeyName.write(draw, x, p.y+p.h/2, ink, b.name)
 		x += faceKeyName.wide(b.name) + 8*k
 		faceKey.write(draw, x, p.y+p.h/2, textBright, shorten(b.does, func(s string) bool { return faceKey.wide(s) <= p.x+p.w-4*k-x }))
 		return
 	}
-	faceKeyName.write(draw, x, p.y+min(10*k, p.h/2), ink, b.name)
+	faceKeyName.write(draw, x, p.y+min(9.5*k, p.h/2), ink, b.name)
 	if b.does == "" {
 		return
 	}
-	// Up to two lines, broken between words.
-	var lines []string
-	for _, word := range strings.Fields(b.does) {
-		if n := len(lines); n > 0 && font.CalcTextSizeA(size, math.MaxFloat32, 0, lines[n-1]+" "+word).X <= room {
-			lines[n-1] += " " + word
-		} else {
-			lines = append(lines, word)
+	// In one line, or broken between words where the longer of two is shortest.
+	lines, widest := []string{b.does}, faceKey.wide(b.does)
+	room := p.w - 15*k
+	if widest > room {
+		for i, r := range b.does {
+			if r != ' ' {
+				continue
+			}
+			if two := max(faceKey.wide(b.does[:i]), faceKey.wide(b.does[i+1:])); two < widest {
+				lines, widest = []string{b.does[:i], b.does[i+1:]}, two
+			}
 		}
 	}
-	for i, s := range lines[:min(2, len(lines))] {
-		faceKey.write(draw, x, p.y+(24+float32(i)*12.5)*k, textBright, s)
+	part := max(.75, min(1, room/widest))
+	for i, s := range lines {
+		faceKey.sized(draw, x, p.y+(21.5+float32(i)*11.5)*k, part, textBright, s)
 	}
 }
