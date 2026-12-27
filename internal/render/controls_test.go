@@ -195,7 +195,7 @@ func TestStepLanding(t *testing.T) {
 func TestHelpKeys(t *testing.T) {
 	// Keys already handled by dispatchControl or the native callback.
 	bound := map[int]string{
-		32: "space", 44: "comma", 46: "period", 68: "D", 81: "Q", 256: "Escape",
+		32: "space", 44: "comma", 46: "period", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
 		keySetAnchor: "Enter", keyManualSync: "Y", keyMute: "M", keyLater: "H", keyFullscreen: "F11",
 	}
@@ -228,7 +228,7 @@ func TestHelpText(t *testing.T) {
 		if !strings.Contains(text, glossaryPath) {
 			t.Fatal("help does not point to the glossary")
 		}
-		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "mpv options", "Enter", "  M ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
+		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "Enter", "  M ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("help is missing %q", want)
 			}
@@ -350,7 +350,7 @@ func TestInputBacklogKeepsOrder(t *testing.T) {
 // Only controls that never touch a core's picture may jump the backlog during a
 // pause transaction; every frame-affecting key must keep its order.
 func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
-	for _, key := range []int{keyDumpOptions, keyInfo, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel, keyPullPanel, keyPutPanel} {
+	for _, key := range []int{keyInfo, keyFullscreen, keyHelp, keyMute, keyQuieter, keyLouder, keySizeHalf, keySizeFull, keySizeDouble, keySizeFit, keyPanel, keyPullPanel, keyPutPanel} {
 		if !isUIKey(key) {
 			t.Errorf("key %d should run immediately", key)
 		}
@@ -367,9 +367,9 @@ func TestUIKeysOnlyCommuteWithPause(t *testing.T) {
 // the backlog behind a pause transaction).
 func TestSyncKeys(t *testing.T) {
 	taken := map[int]string{
-		32: "space", 44: "comma", 46: "period", 68: "D", 47: "slash", 81: "Q", 256: "Escape",
+		32: "space", 44: "comma", 46: "period", 47: "slash", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
-		65: "A", 74: "J", 76: "L", 83: "S", 75: "K",
+		65: "A", 68: "D", 74: "J", 76: "L", 83: "S", 75: "K",
 	}
 	for k := 48; k <= 57; k++ {
 		taken[k] = "digit"

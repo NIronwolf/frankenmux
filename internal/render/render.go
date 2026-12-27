@@ -810,7 +810,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	var hand manualSync // Manual sync mode.
 	var pause func(bool) error
 	var backlog inputBacklog
-	var uiControl func(key int) // set once dumpOptions exists; see isUIKey
+	var uiControl func(key int) // set further down; see isUIKey
 	var holdService func() error
 	holdService = func() error {
 		var intent C.forward_state
@@ -955,7 +955,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	//
 	// Input stays serviced while it waits: input() polls window events and keeps
 	// the split following the mouse, quit is honoured at once, and the pure
-	// window/print controls (isUIKey: help, fullscreen, options dump) run
+	// window/print controls (isUIKey: help, fullscreen, info) run
 	// immediately. Other dequeued key events go to the backlog and are dispatched
 	// in order by the main loop. A frame-affecting control pressed in the window
 	// still waits for the remainder of it: it must not count the late picture as
@@ -967,7 +967,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return nil
 		}
 		key, _ := decodeInput(event)
-		if key != keyQuit && isUIKey(key) && !(hand.on && key == keyDumpOptions) {
+		if key != keyQuit && isUIKey(key) {
 			uiControl(key) // runs now: it cannot reorder against a frame control
 			return nil
 		}
@@ -1231,12 +1231,6 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return
 	}
-	dumpOptions := func() {
-		for i := range cs {
-			C.dump_options(cs[i].p.mpv, C.int(i))
-			fmt.Printf("core=%d audio-pitch-correction=%s speed=%s\n", i, cs[i].get("options/audio-pitch-correction"), cs[i].get("speed"))
-		}
-	}
 	asked := -1. // The scale of the last size key while another version opens, else -1.
 	uiControl = func(key int) {
 		tapResume = false // as for any key other than a forward tap
@@ -1254,8 +1248,6 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		case keyPullPanel, keyPutPanel:
 			s.panelOut = key == keyPullPanel
 			placePanel(panelOn, s.panelOut)
-		case keyDumpOptions:
-			dumpOptions()
 		case keyInfo:
 			if infoOn = !infoOn; !barBuilt || o.Measure {
 				fmt.Print(infoText(info()))
@@ -1279,7 +1271,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 	}
 	if o.Debug {
-		dumpOptions()
+		for i := range cs {
+			C.dump_options(cs[i].p.mpv, C.int(i))
+			fmt.Printf("core=%d audio-pitch-correction=%s speed=%s\n", i, cs[i].get("options/audio-pitch-correction"), cs[i].get("speed"))
+		}
 	}
 	stamp("interactive")
 	if o.Fullscreen {

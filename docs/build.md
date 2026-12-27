@@ -353,7 +353,7 @@ far B has moved from the sync there was, for example `B 3 pictures later (0.125 
 - **Cancel** (Escape) returns to the sync, the place and the playing there were before.
 - 0 to 9 jump as always, both sides, and keep the correction so far, to check it elsewhere.
 - The other player keys do nothing in the mode. F11, the size keys, the sound keys (M, -, =) and the help work, and Q
-  quits without locking. D prints the mpv options only outside the mode.
+  quits without locking.
 
 In full screen the mode works too, and its buttons stay while it is on.
 
@@ -428,8 +428,8 @@ let go in place) lets it follow the mouse, from the next time the mouse moves; a
 where it is. A thin white line marks it and fades out about a second after the mouse rests. The
 split stays where it was when the mouse leaves the picture, and the row, the panel and the buttons do not move it. A double click leaves the split alone. The split
 keeps still while the button is down, and a drag moves the window instead. The sound
-panel shows one picture, without a split. D prints all effective
-mpv options for both cores to stdout; `--debug` also prints them at startup.
+panel shows one picture, without a split. `--debug` prints all effective
+mpv options for both cores to stdout at startup.
 A build without the `imgui` tag has no row and no buttons; there ? prints the list of all keys to stdout. The [status glossary](status-glossary.md) explains every term in the status
 strip, title and console warnings.
 The title shows playing/paused, both PTS, HDR and playback-health warnings.
