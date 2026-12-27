@@ -60,6 +60,11 @@ WAYLAND_DISPLAY=fmtest DISPLAY= FRANKENMUX_GUI_SYNC=smoke go test ...
 
 `TestPanelWindowRealKeys` sends keys and a mouse to the whole desktop through Mutter, so it is for such a display only: run Mutter and the test in the
 same `dbus-run-session` and set `FRANKENMUX_GUI_MUTTER_INPUT=1`; without that it skips. It needs Python with GObject introspection.
+On Wayland it checks that the panel stays in front only with the GLFW of `make app` ([build](build.md#linux)).
+
+For X11, start Mutter without `--no-x11` and give the test Mutter's own `DISPLAY` (`mutter ... -- command` sets it), `XDG_SESSION_TYPE=x11` and
+`WAYLAND_DISPLAY=none`. Do not just unset `WAYLAND_DISPLAY`: GLFW then takes `wayland-0`, which is the desktop of the person at the machine. A new empty
+`XDG_RUNTIME_DIR` for Mutter and the test rules that out. The test's output must say `platform: X11/Win32`.
 
 For display scaling, set it on that display with `gdctl` from the same D-Bus session. The scale
 must divide the size into whole units: 2800x1750 for 1.75.
@@ -131,8 +136,8 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestRadarr` (visible, about 30 seconds, only with the `imgui` tag): the settings form, and what the panel and the list of final files say of
   a version and a built file, with the button that sets the film to unmonitored, the rescan after the build and the line when one fails, against a Radarr made up for the test on this computer.
   And `TestPanelWindow` (visible, about 30 seconds, only with the `imgui` tag): the panel in a window of its own, out and back on each tab, by C and
-  with a title closed and opened, the page with the marked files and back, the main window's size through all of it, and what is remembered. `TestPanelWindowRealKeys` (about 15 seconds): the keys, typing and the
-  mouse there, as real input.
+  with a title closed and opened, the page with the marked files and back, the main window's size through all of it, and what is remembered. `TestPanelWindowRealKeys` (about 30 seconds): the keys, typing and the
+  mouse there, as real input, and that the window stays in front of the film in full screen after a click on that.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the four
   `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow` and `TestPanelWindowPace`. The two unanchored diagnostics

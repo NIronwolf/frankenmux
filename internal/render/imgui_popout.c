@@ -7,12 +7,21 @@
 #include <GLFW/glfw3.h>
 #include <GL/glcorearb.h>
 #include <stdint.h>
+#ifdef _WIN32
+#include <windows.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#else
+#include <dlfcn.h>
+#define GLFW_EXPOSE_NATIVE_X11
+#endif
+#include <GLFW/glfw3native.h>
 #include "imgui_platform.h"
 #include "imgui_popout.h"
 
 extern void popout_key(int key, int scancode, int action, int mods); // native.c
 extern void popout_focus(int focused);
-extern void film_with_panel(int out, void *panel);
+extern void film_with_panel(int out);
+extern void *main_window(void);
 extern int char_is_text(void);
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxDrop(int count, char **paths, int side);
@@ -43,6 +52,32 @@ static void on_change(GLFWwindow *w) { (void)w; frankenmuxPopoutChanged(); }
 static void on_place(GLFWwindow *w, int x, int y) { (void)x; (void)y; on_change(w); }
 static void on_scale(GLFWwindow *w, float x, float y) { (void)x; (void)y; on_change(w); }
 
+// The window belongs to the main one, so the desktop keeps it in front of that, also in full
+// screen, and not in front of other programs. Wayland takes this only for a window that is shown;
+// the others take it best before that.
+#ifdef _WIN32
+int popout_stays_in_front(void) { return 1; }
+static void belong_hidden(GLFWwindow *p) {
+  SetWindowLongPtrW(glfwGetWin32Window(p), GWLP_HWNDPARENT, (LONG_PTR)glfwGetWin32Window(main_window()));
+}
+static void belong_shown(GLFWwindow *p) { (void)p; }
+#else
+// From third_party/glfw/drag.patch. With the system's GLFW it is NULL, and the window can end up behind.
+extern void glfwSetWaylandWindowParent(GLFWwindow *, GLFWwindow *) __attribute__((weak));
+int popout_stays_in_front(void) { return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND || glfwSetWaylandWindowParent; }
+static void belong_hidden(GLFWwindow *p) {
+  if (glfwGetPlatform() != GLFW_PLATFORM_X11) return;
+  // GLFW has loaded the library; the program is not linked with it.
+  void *x11 = dlopen("libX11.so.6", RTLD_LAZY);
+  int (*transient)(Display *, Window, Window) = x11 ? (int (*)(Display *, Window, Window))dlsym(x11, "XSetTransientForHint") : NULL;
+  if (transient) transient(glfwGetX11Display(), glfwGetX11Window(p), glfwGetX11Window(main_window()));
+  if (x11) dlclose(x11);
+}
+static void belong_shown(GLFWwindow *p) {
+  if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND && glfwSetWaylandWindowParent) glfwSetWaylandWindowParent(p, main_window());
+}
+#endif
+
 void *popout_open(int w, int h, int placed, int x, int y) {
   glfwDefaultWindowHints();
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -58,14 +93,17 @@ void *popout_open(int w, int h, int placed, int x, int y) {
     glfwWindowHint(GLFW_POSITION_X, x);
     glfwWindowHint(GLFW_POSITION_Y, y);
   }
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
   // It shares nothing with the main window, as ImGui makes its own font texture here. So
   // that one's context can stay current on the render owner meanwhile; Windows would not
   // allow that with sharing.
-  film_with_panel(1, NULL); // Before the new window takes the focus.
+  film_with_panel(1); // Before the new window takes the focus.
   GLFWwindow *p = glfwCreateWindow(w, h, "frankenmux - panel", NULL, NULL);
   glfwDefaultWindowHints();
-  if (!p) { film_with_panel(0, NULL); return NULL; }
-  film_with_panel(1, p);
+  if (!p) { film_with_panel(0); return NULL; }
+  belong_hidden(p);
+  glfwShowWindow(p);
+  belong_shown(p);
   glfwSetKeyCallback(p, on_key);
   glfwSetCharCallback(p, on_char);
   glfwSetWindowFocusCallback(p, on_focus);
@@ -100,7 +138,7 @@ void popout_destroy(void *p) {
   for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; key++)
     if (glfwGetKey(p, key) == GLFW_PRESS) popout_key(key, glfwGetKeyScancode(key), GLFW_RELEASE, 0);
   glfwDestroyWindow(p);
-  film_with_panel(0, NULL);
+  film_with_panel(0);
 }
 int popout_attribute(void *p, int which) { return glfwGetWindowAttrib(p, which); }
 void popout_pointer(void *p, double *x, double *y) { glfwGetCursorPos(p, x, y); }

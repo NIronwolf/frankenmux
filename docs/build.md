@@ -21,12 +21,12 @@ For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
 
 `make app` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
-let the mouse move its window, to know which half of the picture a file is dropped on, and to fill the display its window is on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
+let the mouse move its window, to know which half of the picture a file is dropped on, to fill the display its window is on, and to keep the panel's own window in front of the film, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
 adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
 curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
 `curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev`.
 
-A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only those three things on Wayland (a dropped file is just added to the list, and full screen goes to the first display). To
+A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only those four things on Wayland (a dropped file is just added to the list, full screen goes to the first display, and a click on the film can hide the panel's own window behind it). To
 test with ours (`CGO_LDFLAGS` is needed: Go's build cache does not notice what pkg-config finds):
 
 ```sh
@@ -263,6 +263,7 @@ more than a third of the window. A build without the `imgui` tag has the keys bu
 the panel on another. The main window keeps its size, and the picture may use the panel's room. **Put panel back**, or closing the panel's
 window, ends that; C hides and shows the panel wherever it is. All keys do the same from both windows, and what is typed goes to the main one.
 Only dragging a version onto the picture does not work from there. Forms and questions stay in the main window, and the panel waits for them.
+The panel's window belongs to the main one: it stays in front of the film, in full screen too, but not in front of other programs, and it is minimized with the main window.
 While the panel is out, a film in full screen stays when another window takes the focus; otherwise it is minimized then.
 Whether the panel is out, and its window's size, are remembered for the next start in `panel.json` in the data directory. Its place is remembered on
 Windows and X11, as long as that display is there. A window that is too large for that display, or hangs over its edge, is made to fit there. On Wayland a program cannot know or choose where its window is, so the desktop decides each time.

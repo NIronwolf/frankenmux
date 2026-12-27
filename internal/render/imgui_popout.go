@@ -355,7 +355,9 @@ func (o *overlay) buildAway(w, h, k float32) {
 	o.button(barPutBack, 0)
 }
 
-// popoutFocused, mainMinimizes and popoutPointer are for GUI tests, on the startup thread.
+// popoutStaysInFront, popoutFocused, mainMinimizes and popoutPointer are for GUI tests, on the startup thread.
+func popoutStaysInFront() bool { return C.popout_stays_in_front() != 0 }
+
 func popoutFocused() bool {
 	return pop.window != nil && C.popout_attribute(pop.window, C.GLFW_FOCUSED) != 0
 }

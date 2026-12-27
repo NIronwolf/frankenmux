@@ -318,15 +318,15 @@ func TestPanelWindow(t *testing.T) {
 }
 
 // Real keys and a real mouse while the panel's window has the focus: they do the same as in the
-// main window. Only on a hidden Mutter with a D-Bus session of its own (docs/validation.md),
-// because the input goes to that whole desktop. Visible windows, about 15 seconds.
+// main window, and that window stays in front of the film. Only on a hidden Mutter with a D-Bus
+// session of its own (docs/validation.md), because the input goes to that whole desktop. Visible
+// windows, about 30 seconds.
 //
 //	FRANKENMUX_GUI_MUTTER_INPUT=1 FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run TestPanelWindowRealKeys -v -count=1
 func TestPanelWindowRealKeys(t *testing.T) {
 	if os.Getenv("FRANKENMUX_GUI_MUTTER_INPUT") != "1" {
 		t.Skip("sends input to the whole desktop: only for a hidden one, with FRANKENMUX_GUI_MUTTER_INPUT=1")
 	}
-	r := startPanelRun(t, Options{})
 	cmd := exec.Command("python3", "testdata/mutter_input.py")
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
@@ -346,7 +346,7 @@ func TestPanelWindowRealKeys(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	// Linux's key codes.
-	const enter, space, period, swap, b, f11, q, shift = 28, 57, 52, 45, 48, 87, 16, 42
+	const enter, space, period, swap, b, c, f11, q, shift = 28, 57, 52, 45, 48, 46, 87, 16, 42
 	tap := func(codes ...int) {
 		t.Helper()
 		for _, code := range codes {
@@ -355,6 +355,9 @@ func TestPanelWindowRealKeys(t *testing.T) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
+	// A hidden desktop has a keyboard only from the first key on, and on X11 GLFW reads it at the start.
+	tap(shift)
+	r := startPanelRun(t, Options{})
 	focus := func() {
 		t.Helper()
 		r.until("the focus on the panel's window", func() (on bool) { onMain(func() { on = popoutFocused() }); return })
@@ -362,7 +365,8 @@ func TestPanelWindowRealKeys(t *testing.T) {
 	position := func() (p float64) { fmt.Sscanf(r.status.last(), "A PTS %f", &p); return }
 	moves := func() bool { p := position(); time.Sleep(300 * time.Millisecond); return position() != p }
 
-	tap(shift) // A hidden desktop has a keyboard only from the first key on.
+	tap(shift)
+	time.Sleep(time.Second) // For the focus.
 	tap(enter)
 	r.until("a title", func() bool { return strings.Contains(r.status.last(), "\nB PTS") && moves() })
 	r.press("Pull panel out", 0)
@@ -410,6 +414,38 @@ func TestPanelWindowRealKeys(t *testing.T) {
 			t.Fatal("the mouse never came into the panel's window")
 		}
 	}
+	// In full screen a click on the film leaves the panel in front of it: the mouse still gets to
+	// it. So it does after C has made its window anew.
+	front := func(what string) {
+		t.Helper()
+		walk()
+		for inside := true; inside; {
+			send("move 100 0")
+			onMain(func() { _, _, inside = popoutPointer() })
+		}
+		send("button 1")
+		send("button 0")
+		r.until(what+": the focus on the film", func() (on bool) { onMain(func() { on = !popoutFocused() }); return })
+		time.Sleep(300 * time.Millisecond)
+		walk()
+	}
+	stays := false
+	onMain(func() { stays = popoutStaysInFront() })
+	if stays {
+		tap(f11)
+		r.until("full screen again", func() bool { _, _, _, full := windowState(); return full })
+		front("full screen")
+		tap(c)
+		r.until("no panel", func() bool { return !panelOut() })
+		tap(c)
+		r.until("the panel's window", panelOut)
+		front("after C twice")
+		tap(f11)
+		r.until("the window again", func() bool { _, _, _, full := windowState(); return !full })
+	} else {
+		t.Log("not checked that the panel stays in front: this GLFW cannot do it on Wayland")
+	}
+
 	walk()
 	before = panelSides()
 	to := r.place([]string{"card 0", "card 1"}[before[1]]) // The card of the version on the right.

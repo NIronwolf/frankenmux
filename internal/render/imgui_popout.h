@@ -14,6 +14,7 @@ void popout_read(void *p, popout_state *s);
 int popout_asked_to_close(void *p); // once for each time
 void popout_destroy(void *p);
 int popout_displays(int *areas, float *scales, int most); // x, y, w, h of each, and its scaling; the main one first
+int popout_stays_in_front(void); // Whether it belongs to the main window; for GUI tests.
 int popout_attribute(void *p, int which);
 void popout_pointer(void *p, double *x, double *y);
 // Render owner.

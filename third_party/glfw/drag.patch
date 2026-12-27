@@ -2,14 +2,15 @@ Altered version of GLFW 3.5.1, for frankenmux. GLFW is
 Copyright (c) 2002-2006 Marcus Geelnard, Copyright (c) 2006-2019 Camilla Löwy,
 under the zlib licence; so is this change.
 
-It adds one function, glfwDragWaylandWindow. A Wayland window can only be moved or
-resized through its xdg_toplevel, which GLFW does not give out. And glfwGetCursorPos in a
+It adds two functions, glfwDragWaylandWindow and glfwSetWaylandWindowParent. A Wayland
+window can only be moved or resized, or belong to another one, through its xdg_toplevel,
+which GLFW does not give out. And glfwGetCursorPos in a
 drop callback gives the place of the drop on Wayland too. Full screen on Wayland is on the
 display the window is on, whichever monitor the program names.
 
 --- a/include/GLFW/glfw3native.h
 +++ b/include/GLFW/glfw3native.h
-@@ -554,6 +554,20 @@
+@@ -554,6 +554,32 @@
   *  @ingroup native
   */
  GLFWAPI struct wl_surface* glfwGetWaylandWindow(GLFWwindow* window);
@@ -27,6 +28,18 @@ display the window is on, whichever monitor the program names.
 + *  @thread_safety This function must only be called from the main thread.
 + */
 +GLFWAPI void glfwDragWaylandWindow(GLFWwindow* window, int edges);
++
++/*! @brief Says that a window belongs to another one, which it stays in front of.
++ *
++ *  Added by frankenmux; not in the official GLFW.  Both windows have to be shown,
++ *  and hiding either of them ends it.
++ *
++ *  @param[in] window The window.
++ *  @param[in] parent The window that it belongs to.
++ *
++ *  @thread_safety This function must only be called from the main thread.
++ */
++GLFWAPI void glfwSetWaylandWindowParent(GLFWwindow* window, GLFWwindow* parent);
  #endif
  
  #if defined(GLFW_EXPOSE_NATIVE_EGL)
@@ -122,7 +135,7 @@ display the window is on, whichever monitor the program names.
              _glfwInputDrop(_glfw.wl.dragFocus, count, (const char**) paths);
  
              for (int i = 0; i < count; i++)
-@@ -3616,5 +3630,39 @@
+@@ -3616,5 +3630,72 @@
      return window->wl.surface;
  }
  
@@ -158,6 +171,39 @@ display the window is on, whichever monitor the program names.
 +    // The compositor has the pointer now and keeps the release to itself
 +    _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE,
 +                         _glfw.wl.xkb.modifiers);
++}
++
++// frankenmux: the toplevel of a window, whoever draws its frame
++//
++static struct xdg_toplevel* getToplevel(_GLFWwindow* window)
++{
++    if (window->wl.libdecor.frame)
++        return libdecor_frame_get_xdg_toplevel(window->wl.libdecor.frame);
++
++    return window->wl.xdg.toplevel;
++}
++
++// frankenmux: not in the official GLFW, see glfw3native.h
++//
++GLFWAPI void glfwSetWaylandWindowParent(GLFWwindow* handle, GLFWwindow* parentHandle)
++{
++    _GLFW_REQUIRE_INIT();
++
++    if (_glfw.platform.platformID != GLFW_PLATFORM_WAYLAND)
++    {
++        _glfwInputError(GLFW_PLATFORM_UNAVAILABLE,
++                        "Wayland: Platform not initialized");
++        return;
++    }
++
++    assert(handle != NULL);
++    assert(parentHandle != NULL);
++
++    struct xdg_toplevel* toplevel = getToplevel((_GLFWwindow*) handle);
++    struct xdg_toplevel* parent = getToplevel((_GLFWwindow*) parentHandle);
++
++    if (toplevel && parent)
++        xdg_toplevel_set_parent(toplevel, parent);
 +}
 +
  #endif // _GLFW_WAYLAND

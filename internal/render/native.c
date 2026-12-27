@@ -1186,21 +1186,18 @@ int split_held(void) { return split_hold; }
 void title(const char *s) { glfwSetWindowTitle(window, s); }
 // While the panel has a window of its own, a film in full screen stays when that takes the
 // focus: GLFW would minimize it. GLFW also puts it above all windows on Windows. That goes too,
-// or Alt+Tab would bring other programs up behind the film, and the panel goes in front of it.
+// or Alt+Tab would bring other programs up behind the film. The panel's window belongs to this
+// one (imgui_popout.c), so Windows gives it the same place, in front of the film.
 // Without the panel's window all is as GLFW does it.
 static int panel_out;
-static GLFWwindow *panel_window; // NULL while it is being made.
 static void stack_film(void) {
 #ifdef _WIN32
   if (!glfwGetWindowMonitor(window)) return;
-  const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-  SetWindowPos(glfwGetWin32Window(window), panel_out ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, flags);
-  if (panel_window) SetWindowPos(glfwGetWin32Window(panel_window), HWND_TOP, 0, 0, 0, 0, flags);
+  SetWindowPos(glfwGetWin32Window(window), panel_out ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 #endif
 }
-void film_with_panel(int out, void *panel) {
+void film_with_panel(int out) {
   panel_out = out;
-  panel_window = panel;
   glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, !out);
   stack_film();
 }
