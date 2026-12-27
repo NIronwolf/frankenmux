@@ -21,44 +21,54 @@ const (
 // files these are, below where they are. low is how much of the lower edge is taken. It lies
 // behind all windows of the layer and is none itself, so the mouse goes through it.
 func (o *overlay) buildInfo(x, y, w, h, low, k float32) {
+	k = setScale(k)
 	for side, r := range o.bar.info {
-		o.corner(fmt.Sprint("info ", side), r.lines(), x, y, w, h, .6*h, k, side == 1, false, func(s string) imgui.Vec4 {
+		lines := r.lines()
+		if len(lines) > 0 && lines[0] == r.number { // Its ticket says it.
+			lines = lines[1:]
+		}
+		o.corner(fmt.Sprint("info ", side), r.ticket, lines, x, y, w, h, .6*h, k, side == 1, false, func(s string) (role, imgui.Vec4) {
 			switch s {
-			case r.number:
-				return amber
 			case r.title, r.file:
-				return textBright
+				return faceStrong, textBright
 			}
-			return textDim
+			return faceText, textDim
 		})
 		if r.place != "" {
-			o.corner(fmt.Sprint("place ", side), strings.Split(r.place, "\n"), x, y, w, h-low, .25*h, k, side == 1, true, func(string) imgui.Vec4 { return textBright })
+			o.corner(fmt.Sprint("place ", side), 0, strings.Split(r.place, "\n"), x, y, w, h-low, .25*h, k, side == 1, true, func(string) (role, imgui.Vec4) { return faceText, textBright })
 		}
 	}
+	setScale(k)
 }
 
-// corner writes lines into a corner of the film, at most most high.
-func (o *overlay) corner(name string, lines []string, x, y, w, h, most, k float32, right, below bool, color func(string) imgui.Vec4) {
+// corner writes lines into a corner of the film, at most most high. n is the version whose ticket
+// is above them, 0 for none.
+func (o *overlay) corner(name string, n int, lines []string, x, y, w, h, most, k float32, right, below bool, as func(string) (role, imgui.Vec4)) {
 	if len(lines) == 0 {
 		return
 	}
-	if k <= 0 {
-		k = 1
-	}
-	draw, font := imgui.BackgroundDrawList(), imgui.CurrentFont()
+	draw := imgui.BackgroundDrawList()
 	film := imgui.NewVec4(x, y, x+w, y+h)
 	// Each side has at most 40% of the film's width, which holds about 65 letters. Long
 	// names wrap; the text gets smaller where that is too high.
-	letter := font.CalcTextSizeA(panelFont, math.MaxFloat32, 0, "n").X
-	k = max(k, infoWide*w/(infoLetters*letter))
+	look.k = k
+	letter := faceText.wide("nnnnnnnnnn") / 10
+	k = max(k, k*infoWide*w/(infoLetters*letter))
 	measure := func(s string, wrap float32) imgui.Vec2 {
-		return font.CalcTextSizeA(panelFont*k, math.MaxFloat32, wrap, s)
+		r, _ := as(s)
+		font, size := r.font()
+		return font.CalcTextSizeA(size, math.MaxFloat32, wrap, s)
 	}
-	var wide, high, pad, gap, inner float32
+	var wide, high, pad, gap, inner, head float32
 	for {
-		pad, gap = 8*k, 3*k
+		look.k = k
+		pad, gap = 10*k, 1*k
 		inner = infoWide*w - 2*pad
-		wide, high = 0, 2*pad-gap
+		wide, high, head = 0, 2*pad-gap, 0
+		if n > 0 {
+			wide, head = ticketNormal*k, ticketHigh(ticketNormal)+6*k
+			high += head
+		}
 		for _, s := range lines {
 			size := measure(s, inner)
 			wide, high = max(wide, size.X), high+size.Y+gap
@@ -76,13 +86,17 @@ func (o *overlay) corner(name string, lines []string, x, y, w, h, most, k float3
 		from.Y = y + h - high
 	}
 	to := imgui.NewVec2(from.X+wide+2*pad, from.Y+high)
-	back := panelBack
-	back.W = .9
-	draw.AddRectFilled(from, to, imgui.ColorU32Vec4(back))
+	box(draw, from, to, infoBack, infoLine, 0)
 	placed(name, from, to)
 	top := from.Y + pad
+	if n > 0 {
+		ticket(draw, n, from.X+pad, top, ticketNormal*k)
+		top += head
+	}
 	for _, s := range lines {
-		draw.AddTextFontPtrV(font, panelFont*k, imgui.NewVec2(from.X+pad, top), imgui.ColorU32Vec4(color(s)), s, inner, &film)
+		r, color := as(s)
+		font, size := r.font()
+		draw.AddTextFontPtrV(font, size, imgui.NewVec2(from.X+pad, top), imgui.ColorU32Vec4(color), s, inner, &film)
 		top += measure(s, inner).Y + gap
 	}
 }

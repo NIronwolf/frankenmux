@@ -22,27 +22,26 @@ type tagKind int
 const (
 	tagSource tagKind = iota
 	tagEdition
-	tagPicture // Size and codec.
-	tagHDR
+	tagSize
+	tagRange
+	tagCodec
 	tagSound
-	tagGroup
-	tagLossless // The format of a sound track,
-	tagLossy
 	tagObjects     // Dolby Atmos and DTS:X,
 	tagObjectsSaid // also where only a name says so,
-	tagChannels
-	tagRate
-	tagCommentary
-	tagForced
-	tagSDH
-	tagSeparate
+	tagSubtitles
+	tagOther // What a track is for.
+	tagState
+	tagGroup // A name in capitals.
+	tagRate  // These have only a line around them.
+	tagPlain
 )
 
 type cardTag struct {
 	kind tagKind
 	text string
-	less string // Instead of text where the tags would need a second line; "" for text.
-	tip  string // Shown while the mouse rests on it.
+	less string    // Instead of text where the tags would need a second line; "" for text.
+	of   string    // What it is about, where that is not text (tagabout.go).
+	says []tagLine // What there is to say about it, where the table does not know.
 }
 
 // measured is what a card says that was read from the file.
@@ -50,8 +49,8 @@ type measured struct {
 	time, pictures   string // The running time, and the pictures after its last full second.
 	count            string // All of the pictures, in words.
 	size, hdr, codec string
+	sizeSays         tagLine
 	sound            string // The first track, and how many more there are.
-	soundTip         string
 	atmos, dtsX      bool   // Any of the tracks has it,
 	said             string // or only its title says so.
 	rest             string // In a line below the tags.
@@ -68,13 +67,13 @@ func measure(s media.Source) (m measured) {
 		m.time = clock(long, max(long, 3600)) // All of them with hours, to compare them.
 		m.stated = m.time
 	}
-	m.size, m.codec = pictureSize(v), codecName(v)
+	m.size, m.sizeSays, m.codec = pictureSize(v), sizeLine(v), codecName(v)
 	m.hdr = kindNames[v.Color.Class.Kind]
 	if len(s.Audio) == 0 {
 		m.sound = "No sound"
 	} else {
 		f := soundFormatOf(s.Audio[0])
-		m.sound, m.soundTip = f.card(), f.about
+		m.sound = f.card()
 		if more := len(s.Audio) - 1; more > 0 && m.sound != "" {
 			m.sound += fmt.Sprintf(" +%d more", more)
 		}
@@ -118,8 +117,8 @@ func (r panelRow) tags() []cardTag {
 	var out []cardTag
 	for _, t := range []cardTag{
 		{kind: tagSource, text: r.said.Source}, {kind: tagEdition, text: r.said.Edition},
-		{kind: tagPicture, text: r.is.size}, {kind: tagHDR, text: r.is.hdr}, {kind: tagPicture, text: r.is.codec},
-		{kind: tagSound, text: r.is.sound, tip: r.is.soundTip}, r.objects(dolbyAtmos, r.is.atmos), r.objects(dtsX, r.is.dtsX),
+		{kind: tagSize, text: r.is.size, says: []tagLine{r.is.sizeSays}}, {kind: tagRange, text: r.is.hdr}, {kind: tagCodec, text: r.is.codec},
+		{kind: tagSound, text: r.is.sound}, r.objects(dolbyAtmos, r.is.atmos), r.objects(dtsX, r.is.dtsX),
 		{kind: tagGroup, text: r.said.Group},
 	} {
 		if t.text != "" {
@@ -147,7 +146,7 @@ func (r panelRow) objects(what string, found bool) cardTag {
 // groupTags are the ones that name a version over a list of its tracks.
 func (r panelRow) groupTags() []cardTag {
 	return slices.DeleteFunc(r.tags(), func(t cardTag) bool {
-		return t.kind == tagHDR || t.kind == tagSound || t.kind == tagPicture && t.text != r.is.size
+		return t.kind == tagRange || t.kind == tagSound || t.kind == tagCodec
 	})
 }
 

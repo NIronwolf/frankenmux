@@ -39,9 +39,6 @@ type buildDrawing struct {
 
 var buildShown buildDrawing
 
-// red is for what is in the way. The ground of the marked ones is too dark for words.
-var red = imgui.NewVec4(1, .47, .42, 1)
-
 func showBuildForm(f buildForm) {
 	b := &buildShown
 	fresh := f.id != b.form.id
@@ -89,16 +86,14 @@ func (o *overlay) lowBox(name string, x, y, w, h float32, fill func(wide float32
 	imgui.BeginV(name, nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
 		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
 	defer imgui.End()
-	o.placed = append(o.placed, barRect{float64(x), float64(y), float64(x + w), float64(y + h)})
+	o.cover(x, y, x+w, y+h)
 	fill(imgui.ContentRegionAvail().X)
 }
 
 // buildButton opens the form.
 func (o *overlay) buildButton(wide float32) {
 	off := o.panel.build.off
-	imgui.BeginDisabledV(off != "")
-	o.button(barButton{label: "Build final file...", key: keyBuild, name: "Build"}, wide)
-	imgui.EndDisabled()
+	o.button(barButton{label: "Build final file...", key: keyBuild, name: "Build", main: true, dead: off != ""}, wide)
 	if off == "" {
 		off = "Makes one file of the picked picture and the tracks that are kept"
 	}
@@ -121,16 +116,16 @@ func (o *overlay) signLine(wide float32) {
 	o.take(at, to)
 	placed("Builds", at, to)
 	draw := imgui.WindowDrawList()
-	back := rowShown
+	back := cardBack
 	if imgui.IsItemHovered() {
-		back = rowHovered
+		back = cardHover
 	}
-	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(back), 3, 0)
+	box(draw, at, to, back, faint(black, 0), buttonRound)
 	tip(s.text + ": " + s.title + "\nClick for the list of the builds")
 	color := textDim
 	switch {
 	case s.bad:
-		color = amber
+		color = textBad
 	case s.clean:
 		color = textBright
 	}
@@ -139,8 +134,8 @@ func (o *overlay) signLine(wide float32) {
 		draw.AddTextVec2(imgui.NewVec2(at.X+pad.X, at.Y+pad.Y+float32(i)*imgui.TextLineHeight()), imgui.ColorU32Vec4(color), line)
 	}
 	if s.percent >= 0 {
-		thick := max(2, imgui.FrameHeight()/10)
-		draw.AddRectFilled(imgui.NewVec2(at.X, to.Y-thick), imgui.NewVec2(at.X+wide*float32(s.percent)/100, to.Y), imgui.ColorU32Vec4(amber))
+		thick := 3 * look.k
+		percentBar(draw, imgui.NewVec2(at.X, to.Y-thick), wide, thick, float32(s.percent)/100)
 	}
 }
 
@@ -162,12 +157,11 @@ func (o *overlay) buildDialog(w, h, k float32) {
 		}
 		b.onButton = false
 		button := func(p barButton, off bool) {
-			imgui.BeginDisabledV(off)
+			p.dead = off
 			o.button(p, 0)
 			b.onButton = b.onButton || imgui.IsItemFocused()
-			imgui.EndDisabled()
 		}
-		wrapped(textBright, f.title)
+		textIn(faceTitle, imgui.TextLineHeight(), textBright, f.title)
 		imgui.BeginChildStrV("parts", imgui.NewVec2(0, max(imgui.FrameHeight(), min(b.high, h*.42))), 0, 0)
 		top := imgui.CursorPosY()
 		for i := range f.parts {
@@ -181,7 +175,7 @@ func (o *overlay) buildDialog(w, h, k float32) {
 		imgui.EndChild()
 
 		if f.noSound != "" {
-			wrapped(red, f.noSound)
+			notice(true, f.noSound)
 			if f.playing != "" {
 				button(barButton{label: "Add playing track", key: keyBuildPlaying, name: "Add playing"}, false)
 				imgui.SameLine()
@@ -190,7 +184,7 @@ func (o *overlay) buildDialog(w, h, k float32) {
 			}
 		}
 		if f.noSubtitles != "" {
-			wrapped(amber, f.noSubtitles)
+			notice(false, f.noSubtitles)
 		}
 
 		labels := 90 * k
@@ -218,13 +212,19 @@ func (o *overlay) buildDialog(w, h, k float32) {
 				wrapped(color, s)
 			}
 		}
+		warn := func(stops bool, s string) {
+			if s != "" {
+				imgui.SetCursorPosX(labels)
+				notice(stops, s)
+			}
+		}
 		field("Name", fmt.Sprint("##name", b.nameField), &b.name, barButton{label: "Use proposed name", key: keyBuildProposed, name: "Proposed"}, false, keyBuildName)
-		below(red, f.nameNo)
+		warn(true, f.nameNo)
 		field("Folder", fmt.Sprint("##folder", b.folderField), &b.folder, barButton{label: "Browse...", key: keyBuildBrowse, name: "Browse folder"}, f.choosing, keyBuildFolder)
-		below(red, f.folderNo)
-		below(amber, f.folderNote)
+		warn(true, f.folderNo)
+		warn(false, f.folderNote)
 		if f.stagingNo != "" {
-			wrapped(red, f.stagingNo)
+			notice(true, f.stagingNo)
 			button(barButton{label: "Browse for another one...", key: keyBuildStaging, name: "Browse staging"}, f.choosing)
 			imgui.SameLine()
 			imgui.AlignTextToFramePadding()
@@ -238,12 +238,12 @@ func (o *overlay) buildDialog(w, h, k float32) {
 			below(textDim, facts)
 		}
 		for _, s := range append(append([]string{}, f.warnings...), f.space...) {
-			below(amber, s)
+			warn(false, s)
 		}
-		below(red, f.problem)
+		warn(true, f.problem)
 		below(textDim, f.state)
 
-		build, cancel := barButton{label: "Build", key: keyBuildGo, name: "Build go"}, barButton{label: "Cancel", key: keyBuildCancel, name: "Build cancel"}
+		build, cancel := barButton{label: "Build", key: keyBuildGo, name: "Build go", main: true}, barButton{label: "Cancel", key: keyBuildCancel, name: "Build cancel"}
 		gap := imgui.CurrentStyle().ItemSpacing().X
 		imgui.SetCursorPosX(imgui.CursorPosX() + imgui.ContentRegionAvail().X - build.space().X - gap - cancel.space().X)
 		button(build, !f.ready)
@@ -259,7 +259,7 @@ func (o *overlay) buildDialog(w, h, k float32) {
 func (o *overlay) buildPart(i int, k float32, button func(barButton, bool)) {
 	p := buildShown.form.parts[i]
 	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 8*k
-	line := imgui.FrameHeight()
+	line, small := imgui.FrameHeight(), ticketHigh(ticketSmall)
 	leave := barButton{label: "Leave out", key: p.key, room: "Leave out", name: fmt.Sprint("Leave out ", i)}
 	if p.out {
 		leave.label = "Put back"
@@ -268,26 +268,26 @@ func (o *overlay) buildPart(i int, k float32, button func(barButton, bool)) {
 	if p.no != "" || p.out {
 		space = leave.space().X + pad
 	}
-	nameAt, tagsAt := at.X+pad+95*k, at.X+wide*.56
+	nameAt, ticketAt := at.X+pad+95*k, at.X+wide*.56
+	tagsAt := ticketAt + (ticketSmall+9)*k
 	var tags []cardTag
-	tags = append(tags, cardTag{kind: tagGroup, text: fmt.Sprint("Version ", p.number)})
 	if p.format != "" {
-		tags = append(tags, cardTag{kind: tagSound, text: p.format})
+		tags = append(tags, cardTag{kind: p.formatKind(), text: p.format})
 	}
 	if p.group != "" {
 		tags = append(tags, cardTag{kind: tagGroup, text: p.group})
 	}
 	if p.first {
-		tags = append(tags, cardTag{kind: tagPicture, text: "Default"})
+		tags = append(tags, cardTag{kind: tagState, text: "Default"})
 	}
 	places, tall := placeTags(tags, at.X+wide-pad-space-tagsAt, k)
-	name := imgui.CalcTextSizeV(p.name, false, tagsAt-pad-nameAt).Y
-	high := max(line, name+6*k, tall+4*k)
+	name := imgui.CalcTextSizeV(p.name, false, ticketAt-pad-nameAt).Y
+	high := max(line+4*k, small+8*k, name+6*k, tall+4*k)
 	type more struct {
 		color imgui.Vec4
 		s     string
 	}
-	lines := []more{{textDim, p.nudge}, {amber, p.note}, {red, p.no}}
+	lines := []more{{textDim, p.nudge}, {textBright, p.note}, {textBright, p.no}}
 	if p.out {
 		lines = []more{{textDim, "Left out of this file"}}
 	}
@@ -301,24 +301,36 @@ func (o *overlay) buildPart(i int, k float32, button func(barButton, bool)) {
 	all += 4 * k
 	draw := imgui.WindowDrawList()
 	to := imgui.NewVec2(at.X+wide, at.Y+all)
-	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(groupBack), 4*k, 0)
+	ground, edge, strong := cardBack, faint(black, 0), float32(1)
 	if p.no != "" && !p.out {
-		draw.AddRectV(at, to, imgui.ColorU32Vec4(red), 4*k, max(1, k), 0)
+		ground, edge = markedBack, noLine
 	}
-	bright, strong := textBright, float32(1)
 	if p.out {
-		bright, strong = imgui.NewVec4(.55, .55, .55, 1), .45
+		strong = .45
 	}
+	box(draw, at, to, ground, edge, buttonRound)
 	write := func(color imgui.Vec4, s string, x, y, room float32) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
 		imgui.PushTextWrapPosV(imgui.CursorPosX() + room)
 		text(color, s)
 		imgui.PopTextWrapPos()
 	}
-	y := at.Y + 5*k
-	write(textDim, p.kind, at.X+pad, y, 95*k)
-	write(bright, p.name, nameAt, y, tagsAt-pad-nameAt)
-	drawTags(places, tagsAt, y-k, k, strong)
+	y := at.Y + (high-imgui.TextLineHeight())/2
+	if name > imgui.TextLineHeight()*1.5 {
+		y = at.Y + (high-name)/2
+	}
+	write(faint(textDim, strong), p.kind, at.X+pad, y, 95*k)
+	write(faint(textBright, strong), p.name, nameAt, y, ticketAt-pad-nameAt)
+	ticket(draw, p.number, ticketAt, at.Y+(high-small)/2, ticketSmall*k)
+	top := at.Y + (high-tall+tagGap*k)/2
+	drawTags(places, tagsAt, top, p.no != "" && !p.out, strong)
+	if imgui.IsMouseHoveringRect(at, to) && imgui.IsWindowHovered() {
+		if says := tagTip(places, tagsAt, top); says != "" {
+			imgui.SetCursorScreenPos(at)
+			imgui.Dummy(imgui.NewVec2(wide, all))
+			o.nameTip(says)
+		}
+	}
 	y = at.Y + high + 2*k
 	for _, m := range lines {
 		if m.s != "" {
@@ -357,7 +369,7 @@ func (o *overlay) buildsDialog(w, h, k float32) {
 		o.takeScrollBar()
 		imgui.EndChild()
 		if l.note != "" {
-			wrapped(amber, l.note)
+			notice(false, l.note)
 		}
 		o.answers(fresh, barButton{label: "Close", key: keyBuildsClose, name: "Builds close"})
 	})
@@ -389,32 +401,30 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 	back := func(y float32) { imgui.SetCursorScreenPos(imgui.NewVec2(at.X+pad, y)) }
 	switch {
 	case r.State == building.Done:
-		atRight(barButton{label: "Play", key: keyPlayBuild + r.ID, name: fmt.Sprint("Play ", r.ID)}, y)
+		atRight(barButton{label: "Play", key: keyPlayBuild + r.ID, name: fmt.Sprint("Play ", r.ID), main: true}, y)
 	case !r.State.Ended():
 		atRight(barButton{label: "Cancel", key: keyStopBuild + r.ID, name: fmt.Sprint("Stop build ", r.ID)}, y)
 	}
 	back(y)
-	imgui.AlignTextToFramePadding()
-	text(textBright, r.Title)
+	textIn(faceTitle, imgui.FrameHeight(), textBright, r.Title)
 	imgui.SameLineV(0, 14*k)
+	imgui.AlignTextToFramePadding()
 	color := textDim
 	switch r.State {
 	case building.Failed:
-		color = red
+		color = textBad
 	case building.Done:
-		color = imgui.NewVec4(.45, .85, .55, 1)
+		color = textBright
 	}
 	text(color, stateText(r.Build))
 	if !r.State.Ended() && r.State != building.Waiting {
-		imgui.PushStyleColorVec4(imgui.ColPlotHistogram, amber)
-		imgui.PushStyleColorVec4(imgui.ColFrameBg, panelBack)
-		imgui.ProgressBarV(float32(r.Percent)/100, imgui.NewVec2(inner, 6*k), "")
-		imgui.PopStyleColorV(2)
+		percentBar(draw, imgui.CursorScreenPos(), inner, 6*k, float32(r.Percent)/100)
+		imgui.Dummy(imgui.NewVec2(inner, 6*k))
 	}
 	wrap(textBright, r.Name)
 	wrap(textDim, "In "+r.Folder)
 	if r.Why != "" {
-		wrap(red, r.Why)
+		wrap(textBad, r.Why)
 	}
 	o.radarrOfBuild(r, wrap)
 	switch {
@@ -430,13 +440,13 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 			if n > 0 {
 				b.label += fmt.Sprintf(" (%d, %s)", n, spaceText(size))
 			}
+			b.dead = n == 0 || buildShown.list.busy
 			if marked {
 				b.label += "..."
+				b.bad = true
 				flow(b.space().X)
 			}
-			imgui.BeginDisabledV(n == 0 || buildShown.list.busy)
 			o.button(b, 0)
-			imgui.EndDisabled()
 			tip(help)
 		}
 		// The number is in the name too: if the files change under the mouse, that press is for nothing.
@@ -447,39 +457,52 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 		for i := range r.originals {
 			f := r.originals[i]
 			mark := barButton{label: "Mark for deletion", key: keyMarkOriginal + f.id, name: "Mark original " + f.Path}
-			y := imgui.CursorScreenPos().Y
-			imgui.PushIDInt(int32(i))
-			size := float32(0)
+			line, high := imgui.FrameHeight(), imgui.FrameHeight()+6*k
+			from := imgui.CursorScreenPos()
+			dim := textDim
+			if f.marked { // The marks are taken away in the list of the marked files.
+				dim = textOnRed
+				box(draw, from, imgui.NewVec2(from.X+inner, from.Y+high), markedBack, markedFill, buttonRound)
+			}
+			y := from.Y + (high-line)/2
+			size := mark.space().X
 			if f.marked {
-				const word = "Marked for deletion"
-				size = imgui.CalcTextSize(word).X + 8*k
-				chip(word, markedRed, textBright, at.X+wide-pad-size, y, k)
+				const word = "Marked"
+				chip(word, markedFill, at.X+wide-pad-8*k-faceTag.wide(word)-2*tagPad*k, y)
 			} else {
-				size = atRight(mark, y)
+				imgui.PushIDInt(int32(i))
+				imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, y))
+				o.button(mark, 0)
+				imgui.PopID()
 			}
-			imgui.PopID()
-			back(y)
-			imgui.AlignTextToFramePadding()
+			left := from.X + 8*k
+			if n := versionNumber(f.Path); n > 0 {
+				left = ticket(draw, n, left, from.Y+(high-ticketHigh(ticketSmall))/2, ticketSmall*k).X + 9*k
+			}
 			facts := spaceText(f.Size)
+			room := inner - (left - from.X) - size - faceFigures.wide(facts) - 34*k
 			if f.main {
-				facts += ", main library"
+				room -= 24 * k
 			}
-			room := inner - size - imgui.CalcTextSize(facts).X - 24*k
 			name := shorten(baseName(f.Path), func(s string) bool { return imgui.CalcTextSize(s).X <= room })
-			color := textBright
-			if f.marked {
-				color = textDim
-			}
-			text(color, name)
+			imgui.SetCursorScreenPos(imgui.NewVec2(left, y))
+			imgui.AlignTextToFramePadding()
+			text(textBright, name)
 			tip(f.Path)
-			imgui.SameLineV(0, 10*k)
-			text(textDim, facts)
+			next, middle := imgui.ItemRectMax().X+12*k, y+line/2
+			if f.main {
+				star(draw, next+6*k, middle, 6*k, textBright)
+				next += 20 * k
+			}
+			faceFigures.write(draw, next, middle, dim, facts)
+			imgui.SetCursorScreenPos(from)
+			imgui.Dummy(imgui.NewVec2(inner, high))
 		}
 	}
 	imgui.EndGroup()
 	end := imgui.ItemRectMax().Y + pad*.7
 	draw.ChannelsSetCurrent(0)
-	draw.AddRectFilledV(at, imgui.NewVec2(at.X+wide, end), imgui.ColorU32Vec4(groupBack), 4*k, 0)
+	box(draw, at, imgui.NewVec2(at.X+wide, end), cardBack, faint(black, 0), cardRound)
 	draw.ChannelsMerge()
 	imgui.SetCursorScreenPos(at)
 	imgui.Dummy(imgui.NewVec2(wide, end-at.Y))

@@ -5,38 +5,27 @@
 package render
 
 import (
+	"cmp"
 	"math"
 	"strings"
 
 	"github.com/AllenDang/cimgui-go/imgui"
-
-	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 )
 
 // The drawing of what card.go has, and the title at the top of the panel.
 
-// tagColors are the grounds of the tags. Amber, dark green and red mean something else here:
-// the main library, what is kept, and what is marked for deletion.
-var tagColors = map[tagKind]imgui.Vec4{
-	tagSource:   imgui.NewVec4(.13, .33, .60, 1),
-	tagEdition:  imgui.NewVec4(.44, .25, .62, 1),
-	tagPicture:  imgui.NewVec4(.33, .37, .43, 1),
-	tagHDR:      imgui.NewVec4(.62, .20, .34, 1),
-	tagSound:    imgui.NewVec4(.06, .40, .44, 1),
-	tagLossless: imgui.NewVec4(.36, .84, .84, 1), // Dark words on this one.
-	tagLossy:    imgui.NewVec4(.13, .31, .34, 1),
-	tagObjects:  imgui.NewVec4(.76, .63, 1, 1), // And on this one.
-	tagChannels: imgui.NewVec4(.33, .37, .43, 1),
-
-	tagCommentary: imgui.NewVec4(.44, .25, .62, 1),
-	tagForced:     imgui.NewVec4(.44, .25, .62, 1),
-	tagSDH:        imgui.NewVec4(.13, .33, .60, 1),
-}
-
 // tagPlace is a tag as it is drawn, from the upper left corner of all of them.
 type tagPlace struct {
 	cardTag
-	x, y, wide, high float32
+	x, y, wide float32
+}
+
+// room is the width of a tag with the word s.
+func (t cardTag) room(s string) float32 {
+	if t.kind == tagGroup {
+		return groupWide(s) + 2*look.k
+	}
+	return faceTag.wide(s) + 2*tagPad*look.k
 }
 
 // placeTags puts the tags in as many lines as they need within wide, and returns how high
@@ -45,61 +34,67 @@ func placeTags(tags []cardTag, wide, k float32) (out []tagPlace, tall float32) {
 	if len(tags) == 0 {
 		return nil, 0
 	}
-	font, size := imgui.CurrentFont(), imgui.FontSize()*tagFont
-	pad, gap, high := 5*k, 4*k, size+4*k
-	measure := func(s string) float32 { return font.CalcTextSizeA(size, math.MaxFloat32, 0, s).X }
+	gap := float32(tagGap * k)
 	all := -gap
 	for _, t := range tags {
-		all += measure(t.text) + 2*pad + gap
+		all += t.room(t.text) + gap
 	}
 	x, y := float32(0), float32(0)
 	for _, t := range tags {
 		if all > wide && t.less != "" {
-			t.text = t.less
+			t.of, t.text = cmp.Or(t.of, t.text), t.less
 		}
-		t.text = shorten(t.text, func(s string) bool { return measure(s) <= wide-2*pad })
-		w := measure(t.text) + 2*pad
+		if short := shorten(t.text, func(s string) bool { return t.room(s) <= wide }); short != t.text {
+			t.says, t.text = t.about(), short
+		}
+		w := t.room(t.text)
 		if x > 0 && x+w > wide {
-			x, y = 0, y+high+gap
+			x, y = 0, y+tagHigh*k+gap
 		}
-		out = append(out, tagPlace{t, x, y, w, high})
+		out = append(out, tagPlace{t, x, y, w})
 		x += w + gap
 	}
-	return out, y + high + gap
+	return out, y + tagHigh*k + gap
 }
 
-const tagFont = .88 // Of the size of the other text.
-
-// drawTags draws them from x, y on. strong is how much they stand out, 1 for all they can.
-func drawTags(tags []tagPlace, x, y, k, strong float32) {
+// drawTags draws them from x, y on. On a red ground all of them are dark. strong is how much
+// they stand out, 1 for all they can.
+func drawTags(tags []tagPlace, x, y float32, red bool, strong float32) {
 	draw := imgui.WindowDrawList()
+	x, y = float32(math.Round(float64(x))), float32(math.Round(float64(y)))
 	for _, t := range tags {
-		from, to := imgui.NewVec2(x+t.x, y+t.y), imgui.NewVec2(x+t.x+t.wide, y+t.y+t.high)
-		ground, ink := tagColors[t.kind], textBright
-		if t.kind == tagLossless || t.kind == tagObjects {
-			ink = textDark
+		left, top := x+float32(math.Round(float64(t.x))), y+float32(math.Round(float64(t.y)))
+		from, to := imgui.NewVec2(left, top), imgui.NewVec2(left+t.wide, top+float32(math.Round(float64(tagHigh*look.k))))
+		middle := (from.Y + to.Y) / 2
+		if t.kind == tagGroup {
+			writeGroup(draw, left, middle, faint(textGroup, strong), t.text)
+			continue
 		}
-		ground.W, ink.W = strong, .3+.7*strong
-		if t.kind == tagGroup || t.kind == tagSeparate || t.kind == tagRate || t.kind == tagObjectsSaid || t.text == kindNames[media.KindSDR] { // Only an outline.
-			line := textDim
-			line.W = .6 * strong
-			if t.kind == tagObjectsSaid {
-				line = tagColors[tagObjects]
-				line.W = .8 * strong
-			}
-			draw.AddRectV(from, to, imgui.ColorU32Vec4(line), 3*k, max(1, k), 0)
-		} else {
-			draw.AddRectFilledV(from, to, imgui.ColorU32Vec4(ground), 3*k, 0)
+		none := faint(black, 0)
+		ground, line := tagFills[t.kind], none
+		switch t.kind {
+		case tagRate, tagPlain, tagObjectsSaid:
+			ground, line = none, plainLine
+		case tagObjects:
+			ground = tagFills[tagSound]
 		}
-		draw.AddTextFontPtr(imgui.CurrentFont(), imgui.FontSize()*tagFont, imgui.NewVec2(from.X+5*k, from.Y+2*k), imgui.ColorU32Vec4(ink), t.text)
+		if red && line == none {
+			ground = onMarked
+		}
+		box(draw, from, to, faint(ground, strong), faint(line, strong), tagRound)
+		faceTag.write(draw, left+tagPad*look.k, middle, faint(textBright, strong), t.text)
 	}
 }
 
 // tagTip is what there is to say about the tag that the mouse is on, of those drawn at x, y.
 func tagTip(tags []tagPlace, x, y float32) string {
 	for _, t := range tags {
-		if imgui.IsMouseHoveringRect(imgui.NewVec2(x+t.x, y+t.y), imgui.NewVec2(x+t.x+t.wide, y+t.y+t.high)) {
-			return t.tip
+		if imgui.IsMouseHoveringRect(imgui.NewVec2(x+t.x, y+t.y), imgui.NewVec2(x+t.x+t.wide, y+t.y+tagHigh*look.k)) {
+			var lines []string
+			for _, l := range t.about() {
+				lines = append(lines, l.String())
+			}
+			return strings.Join(lines, "\n")
 		}
 	}
 	return ""
@@ -124,6 +119,8 @@ func (o *overlay) heading(room bool) {
 	if title == "" {
 		return
 	}
+	faceTitle.push()
+	defer imgui.PopFont()
 	wide, most := imgui.ContentRegionAvail().X, imgui.TextLineHeight()*1.5
 	if room {
 		most = imgui.TextLineHeight() * 2.5

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
@@ -112,6 +113,25 @@ func numberRows(rows []panelRow) {
 	for n, i := range order {
 		rows[i].number = n + 1
 	}
+}
+
+// versionNumbers has the numbers of the files that were compared since the start of the program, by
+// their names before any mark: the lists of files elsewhere show the same tickets.
+var versionNumbers sync.Map
+
+func rememberNumbers(paths []string, rows []panelRow) {
+	for i, r := range rows[:min(len(rows), len(paths))] {
+		if r.number > 0 {
+			versionNumbers.Store(cleanup.Original(paths[i]), r.number)
+		}
+	}
+}
+
+// versionNumber is that of a file, 0 if it was not compared.
+func versionNumber(path string) int {
+	n, _ := versionNumbers.Load(cleanup.Original(path))
+	number, _ := n.(int)
+	return number
 }
 
 // inOrder is the indexes of the rows as they are listed.

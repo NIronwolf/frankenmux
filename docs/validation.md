@@ -141,6 +141,9 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   the originals markable only afterwards; and that the form waits for the sync. The system's folder chooser is replaced.
   And `TestRadarr` (visible, about 30 seconds, only with the `imgui` tag): the settings form, with the choice for the loupe, and what the panel and the list of final files say of
   a version and a built file, with the button that sets the film to unmonitored, the rescan after the build and the line when one fails, against a Radarr made up for the test on this computer.
+  And `TestLook` (visible, about 30 seconds, only with the `imgui` tag, and only with `FRANKENMUX_GUI_SHOTS=<folder>`): saves a picture of every
+  screen of the program there, from generated clips with made-up names. It checks little by itself: look at the pictures, before and after a change of the look, at
+  1920x1080 and 3440x1440 at 100% and 3840x2160 at 175%. `gdctl set --logical-monitor --primary --scale 1.75 --monitor Meta-0` sets the scaling of a headless mutter.
   And `TestPanelWindow` (visible, about 30 seconds, only with the `imgui` tag): the panel in a window of its own, out and back on each tab, by C and
   with a title closed and opened, the page with the marked files and back, the main window's size through all of it, and what is remembered. `TestPanelWindowRealKeys` (about 30 seconds): the keys, typing and the
   mouse there, as real input, and that the window stays in front of the film in full screen after a click on that.

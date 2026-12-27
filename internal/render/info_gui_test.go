@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/AllenDang/cimgui-go/imgui"
 )
 
 // What I shows over the film, with the ordinary main loop: both sides apart from each
@@ -74,7 +72,7 @@ func TestInfoOverFilm(t *testing.T) {
 		t.Helper()
 		l, r = where()
 		var unit float64
-		currentRenderer.call(func() { unit = float64(imgui.CurrentIO().DisplayFramebufferScale().X) })
+		currentRenderer.call(func() { unit = float64(look.unit) })
 		_, _, percent, _ := windowState()
 		film := 640 * percent / 100 / unit
 		if l.x1 <= l.x0 || r.x1 <= r.x0 || l.x1 >= r.x0 || l.y0 != r.y0 || math.Abs(r.x1-l.x0-film) > 1.5 || max(l.y1, r.y1)-l.y0 > film*9/16 || max(l.x1-l.x0, r.x1-r.x0) > .4*film+1 {

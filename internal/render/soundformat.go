@@ -16,27 +16,26 @@ import (
 type soundKind struct {
 	short, long string
 	lossless    bool
-	about       string // One sentence.
 }
 
 var soundKinds = map[string]soundKind{
-	"ac3":         {"AC-3", "Dolby Digital (AC-3)", false, "Dolby Digital is the lossy sound of DVDs and TV, with up to 5.1 channels."},
-	"eac3":        {"E-AC-3", "Dolby Digital Plus (E-AC-3)", false, "Dolby Digital Plus is the lossy sound of most streaming services."},
-	"truehd":      {"TrueHD", "Dolby TrueHD", true, "Dolby TrueHD is lossless: it plays exactly what was put on the disc."},
-	"dts":         {"DTS", "DTS", false, "DTS is a lossy format of DVDs and Blu-rays, mostly at a higher bit rate than Dolby Digital."},
-	"DTS-ES":      {"DTS-ES", "DTS-ES", false, "DTS-ES is lossy DTS with one more channel at the back."},
-	"DTS 96/24":   {"DTS 96/24", "DTS 96/24", false, "DTS 96/24 is lossy DTS at a higher sample rate."},
-	"DTS-HD HRA":  {"DTS-HD HRA", "DTS-HD High Resolution", false, "DTS-HD High Resolution is lossy, at a higher bit rate than plain DTS."},
-	"DTS-HD MA":   {"DTS-HD MA", "DTS-HD MA", true, "DTS-HD Master Audio is lossless: it plays exactly what was put on the disc."},
-	"DTS Express": {"DTS Express", "DTS Express", false, "DTS Express is lossy, at a very low bit rate, mostly for commentaries."},
-	"aac":         {"AAC", "AAC", false, "AAC is lossy, and common in files made for the web and phones."},
-	"mp3":         {"MP3", "MP3", false, "MP3 is an old lossy format, mostly in stereo."},
-	"mp2":         {"MP2", "MP2", false, "MP2 is an old lossy format of TV and some DVDs."},
-	"opus":        {"Opus", "Opus", false, "Opus is a modern lossy format that sounds good at low bit rates."},
-	"vorbis":      {"Vorbis", "Vorbis", false, "Vorbis is an older lossy format that is free to use."},
-	"flac":        {"FLAC", "FLAC", true, "FLAC is lossless: smaller than PCM, and it plays exactly the same."},
-	"alac":        {"ALAC", "ALAC", true, "ALAC is Apple's lossless format: smaller than PCM, and it plays exactly the same."},
-	"pcm":         {"PCM", "PCM", true, "PCM is sound that was not compressed at all, so nothing is lost."},
+	"ac3":         {"AC-3", "Dolby Digital (AC-3)", false},
+	"eac3":        {"E-AC-3", "Dolby Digital Plus (E-AC-3)", false},
+	"truehd":      {"TrueHD", "Dolby TrueHD", true},
+	"dts":         {"DTS", "DTS", false},
+	"DTS-ES":      {"DTS-ES", "DTS-ES", false},
+	"DTS 96/24":   {"DTS 96/24", "DTS 96/24", false},
+	"DTS-HD HRA":  {"DTS-HD HRA", "DTS-HD High Resolution", false},
+	"DTS-HD MA":   {"DTS-HD MA", "DTS-HD MA", true},
+	"DTS Express": {"DTS Express", "DTS Express", false},
+	"aac":         {"AAC", "AAC", false},
+	"mp3":         {"MP3", "MP3", false},
+	"mp2":         {"MP2", "MP2", false},
+	"opus":        {"Opus", "Opus", false},
+	"vorbis":      {"Vorbis", "Vorbis", false},
+	"flac":        {"FLAC", "FLAC", true},
+	"alac":        {"ALAC", "ALAC", true},
+	"pcm":         {"PCM", "PCM", true},
 }
 
 // soundFormat is the format of a track, how many channels it has and its bit rate, as far as they are known.
@@ -115,11 +114,6 @@ const (
 	dtsX       = "DTS:X"
 )
 
-var objectsAbout = map[string]string{
-	dolbyAtmos: "Dolby Atmos adds sounds with a place in the room, above the listener too.",
-	dtsX:       "DTS:X adds sounds with a place in the room, above the listener too.",
-}
-
 func saidObjects(atmos, x bool) string {
 	switch {
 	case atmos:
@@ -132,19 +126,19 @@ func saidObjects(atmos, x bool) string {
 
 // objectsTag is the one for what was found in the sound, and objectsSaidTag is for what is only said of it.
 func objectsTag(objects string) cardTag {
-	return cardTag{kind: tagObjects, text: strings.TrimPrefix(objects, "Dolby "), tip: objectsAbout[objects]}
+	return cardTag{kind: tagObjects, text: strings.TrimPrefix(objects, "Dolby ")}
 }
 
 func objectsSaidTag(objects, by string) cardTag {
 	name := strings.TrimPrefix(objects, "Dolby ")
-	return cardTag{kind: tagObjectsSaid, text: name, tip: fmt.Sprintf("%s says %s, but none was found in the file", by, name)}
+	return cardTag{kind: tagObjectsSaid, text: name, says: []tagLine{{name, fmt.Sprintf("%s says so, but none was found in the file.", by)}}}
 }
 
 // tags are those of a track in the sound panel.
 func (f soundFormat) tags() (out []cardTag) {
-	kind, loss := tagLossy, ""
+	loss := ""
 	if f.lossless {
-		kind, loss = tagLossless, " lossless"
+		loss = " lossless"
 	}
 	add := func(t cardTag) {
 		if t.text != "" {
@@ -153,14 +147,16 @@ func (f soundFormat) tags() (out []cardTag) {
 	}
 	if f.long != "" {
 		plain, _, _ := strings.Cut(f.long, " (")
-		add(cardTag{kind: kind, text: f.long + loss, less: plain + loss, tip: f.about})
+		add(cardTag{kind: tagSound, text: f.long + loss, less: plain + loss, of: f.short})
 	}
 	if f.objects != "" {
 		add(objectsTag(f.objects))
 	} else if f.said != "" {
 		add(objectsSaidTag(f.said, "The title of the track"))
 	}
-	add(cardTag{kind: tagChannels, text: f.channels})
+	if f.channels != "" {
+		add(cardTag{kind: tagSound, text: f.channels, of: " " + f.channels})
+	}
 	add(cardTag{kind: tagRate, text: f.rate})
 	return out
 }

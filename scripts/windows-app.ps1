@@ -64,7 +64,7 @@ while ($queue.Count) {
     }
 }
 
-# License texts: ours, those of the Go modules, and those of the MSYS2 packages.
+# License texts: ours, those of the Go modules and the fonts, and those of the MSYS2 packages.
 Copy-Item "$repo\LICENSE", "$repo\THIRD_PARTY.md" $out
 New-Item -ItemType Directory "$out\licenses\go" | Out-Null
 Copy-Item "$goroot\LICENSE" "$out\licenses\go\LICENSE"
@@ -76,6 +76,8 @@ foreach ($module in $modules | Where-Object { $_ } | Sort-Object -Unique) {
     New-Item -ItemType Directory $to | Out-Null
     $texts | Copy-Item -Destination $to
 }
+New-Item -ItemType Directory "$out\licenses\fonts" | Out-Null
+Copy-Item "$repo\internal\render\fonts\*OFL*" "$out\licenses\fonts"
 $env:LC_ALL = 'C'
 $files = Get-ChildItem $out -File | Where-Object { Test-Path "$bin\$($_.Name)" } | ForEach-Object { "/$(Split-Path -Leaf (Split-Path -Parent $bin))/bin/$($_.Name)" }
 $packages = & $pacman -Qqo $files | Sort-Object -Unique

@@ -42,9 +42,8 @@ const barBuilt = true
 
 // Sizes at 100% display scaling.
 const (
-	barFont      = 18
-	panelFont    = 15
 	barSidesWide = 300 // The two pairs of step buttons next to each other.
+	barKeysWide  = 560 // With the keys on them.
 	barRowWide   = 900 // Those and the middle group.
 	barRates     = 150 // Added to both by the rate buttons in the same row.
 	barLine      = 44  // The height of one more row of buttons.
@@ -64,6 +63,7 @@ type stepButton struct {
 type overlay struct {
 	// Render owner only.
 	ctx     *imgui.Context
+	fonts   fonts
 	window  bool // This is the panel in its own window (imgui_popout.go).
 	bar     barState
 	glReady bool
@@ -255,11 +255,25 @@ func hit(places *atomic.Pointer[[]barRect], x, y float64) bool {
 	return rects != nil && slices.ContainsFunc(*rects, func(r barRect) bool { return r.has(x, y) })
 }
 
+// The layer is drawn in pixels, and ImGui knows nothing else. The mouse, and so all that says where
+// something can be pressed, is in units of the window, which on Wayland are larger ones.
+
+// pixelRect is a place in pixels.
+func pixelRect(x0, y0, x1, y1 float32) barRect {
+	u := float64(look.unit)
+	return barRect{float64(x0) / u, float64(y0) / u, float64(x1) / u, float64(y1) / u}
+}
+
+// cover notes that a window of the layer is there.
+func (o *overlay) cover(x0, y0, x1, y1 float32) {
+	o.placed = append(o.placed, pixelRect(x0, y0, x1, y1))
+}
+
 // take notes that a press from here to there is for something in the current ImGui
 // window, as far as it is not scrolled out of sight.
 func (o *overlay) take(from, to imgui.Vec2) {
 	at, size := imgui.WindowPos(), imgui.WindowSize()
-	r := barRect{float64(max(from.X, at.X)), float64(max(from.Y, at.Y)), float64(min(to.X, at.X+size.X)), float64(min(to.Y, at.Y+size.Y))}
+	r := pixelRect(max(from.X, at.X), max(from.Y, at.Y), min(to.X, at.X+size.X), min(to.Y, at.Y+size.Y))
 	if r.x0 < r.x1 && r.y0 < r.y1 {
 		o.items = append(o.items, r)
 	}
@@ -279,16 +293,15 @@ func (o *overlay) init() {
 	io.SetConfigFlags(imgui.ConfigFlagsNoKeyboard)
 	io.SetIniFilename("")
 	io.SetConfigInputTextCursorBlink(false) // It would have the window drawn all the time.
-	io.Fonts().AddFontDefaultVector()
 	if !gl3.InitV("#version 330") {
 		fmt.Fprintln(os.Stderr, "buttons unavailable: ImGui's OpenGL part did not start; the keys still work")
 		imgui.DestroyContext()
 		o.failed = true
 		return
 	}
-	imgui.StyleColorsDark()
-	imgui.CurrentStyle().SetFontSizeBase(barFont)
+	o.fonts = startLook()
 	startOverlayPlatform(false)
+	platform.pixels = true
 	o.glReady = true
 }
 
@@ -347,53 +360,54 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	scale := overlayPlatformFrame(io, int(w), int(h), false)
 	gl3.NewFrame()
 	imgui.NewFrame()
-	// Window units are pixels on Windows and X11, and scaled already on Wayland.
-	unit := io.DisplayFramebufferScale().X
+	look.fonts, look.unit = o.fonts, max(1e-3, float32(w)/max(1, float32(platform.main.seen.geom.width)))
+	io.SetMouseDragThreshold(6 * look.unit)
+	setScale(scale)
 	o.placed, o.items, o.stepAt = nil, nil, nil
-	x, y, wide, high := float32(px)/unit, float32(py)/unit, float32(pw)/unit, float32(ph)/unit
+	x, y, wide, high := float32(px), float32(py), float32(pw), float32(ph)
 	if o.bar.browse {
 		// All of the window is the list's.
-		x, y, wide, high = 0, 0, float32(w)/unit, float32(h)/unit
+		x, y, wide, high = 0, 0, float32(w), float32(h)
 		panel = 0
-		o.buildBrowse(wide, high, scale/unit)
+		o.buildBrowse(wide, high, scale)
 	}
 	beside := barRect{}
 	if panel > 0 {
-		beside = barRect{float64(w-panel) / float64(unit), 0, float64(w) / float64(unit), float64(h) / float64(unit)}
+		beside = pixelRect(float32(w-panel), 0, float32(w), float32(h))
 	}
 	o.beside.Store(&beside)
 	if panel > 0 {
-		o.buildPanel(float32(panel)/unit, float32(h-strip)/unit, x, y, wide, high, io.DisplaySize(), scale/unit)
+		o.buildPanel(float32(panel), float32(h-strip), x, y, wide, high, io.DisplaySize(), scale)
 	}
 	if o.bar.empty {
-		buildEmpty(x, y, wide, high, scale/unit)
+		buildEmpty(x, y, wide, high, scale)
 	}
-	tall, low := float32(row)/unit, float32(0)
+	tall, low := float32(row), float32(0)
 	if o.bar.over {
 		low = tall // Clear of the row, there or not.
 	}
-	o.buildOutline(x, y, wide, high, scale/unit)
-	o.buildLoupe(filmPixels{int(px), int(py), int(pw), int(ph)}, low, unit, scale/unit)
-	o.buildInfo(x, y, wide, high, low, scale/unit)
+	o.buildOutline(x, y, wide, high, scale)
+	o.buildLoupe(filmPixels{int(px), int(py), int(pw), int(ph)}, low, scale)
+	o.buildInfo(x, y, wide, high, low, scale)
 	if o.fade > 0 {
-		o.buildList(x, y, wide, high, scale/unit, panel > 0 || pop.ctx != nil)
+		o.buildList(x, y, wide, high, scale, panel > 0 || pop.ctx != nil)
 	}
 	if o.bar.manual {
-		o.build(x, y, wide, high-low, scale/unit)
+		o.build(x, y, wide, high-low, scale)
 	}
 	switch {
 	case o.bar.row && o.bar.over:
-		o.buildRow(x, y+high-tall, wide, tall, scale/unit)
+		o.buildRow(x, y+high-tall, wide, tall, scale)
 	case o.bar.row:
-		o.buildRow(0, float32(h-strip-row)/unit, float32(w-panel)/unit, tall, scale/unit)
+		o.buildRow(0, float32(h-strip-row), float32(w-panel), tall, scale)
 	default:
 		o.pos.letGo()
 	}
 	if o.bar.message != "" && !o.bar.browse {
-		o.say(x, y, wide, scale/unit)
+		o.say(x, y, wide, scale)
 	}
 	if !o.bar.browse {
-		o.ask(float32(w)/unit, float32(h)/unit, scale/unit)
+		o.ask(float32(w), float32(h), scale)
 	}
 	o.keys(o.bar.browse && titlesShown.typing || o.dialogOpen())
 	if o.typing.Load() && len(platform.keyOwners) > 0 {
@@ -411,7 +425,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.settle = max(o.settle, 1)
 	}
 	C.overlay_want(C.int(min(1, o.settle)))
-	readFrame(int(w), int(h))
+	readFrame(frameHook, int(w), int(h))
 }
 
 // ask is the question before quitting, the form for the final file and the list of builds, over
@@ -421,11 +435,8 @@ func (o *overlay) ask(w, h, k float32) {
 		return
 	}
 	o.asked = o.dialogOpen()
-	if k <= 0 {
-		k = 1
-	}
-	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 4*k))
+	k = setScale(k)
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(10*k, 5*k))
 	defer imgui.PopStyleVar()
 	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(1, 1), imgui.CondAlways)
@@ -435,7 +446,7 @@ func (o *overlay) ask(w, h, k float32) {
 	o.quitDialog(o.bar.asking, o.bar.moving, o.bar.builds, w, h, k)
 	imgui.End()
 	if o.asked { // A press anywhere is for it.
-		all := barRect{0, 0, float64(w), float64(h)}
+		all := pixelRect(0, 0, w, h)
 		o.placed, o.items = append(o.placed, all), append(o.items, all)
 	}
 }
@@ -452,8 +463,8 @@ func (o *overlay) build(x, y, w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
-	k = min(k, w/barSidesWide) // A small window gets small buttons.
-	imgui.CurrentStyle().SetFontScaleDpi(k)
+	keys := w >= barKeysWide*k
+	k = setScale(min(k, w/barSidesWide)) // A small window gets small buttons.
 	pad := imgui.NewVec2(10*k, 6*k)
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, pad)
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
@@ -467,11 +478,14 @@ func (o *overlay) build(x, y, w, h, k float32) {
 		}
 	}
 	for i, steps := range barSides {
-		buttons := steps[:]
+		buttons := slices.Clone(steps[:])
 		if rates {
 			b := rateButton(i, o.bar.rates)
 			b.below, b.on = below, o.bar.pace == paceLeft+pace(i)
-			buttons = append(slices.Clone(buttons), b)
+			buttons = append(buttons, b)
+		}
+		for j := range buttons {
+			buttons[j].cap = keys
 		}
 		o.group([]string{"left", "right"}[i], x+w*(.25+.5*float32(i)), bottom, .5, 1, buttons...)
 	}
@@ -481,7 +495,9 @@ func (o *overlay) build(x, y, w, h, k float32) {
 			bottom -= barLine * k
 		}
 	}
-	o.group("middle", x+w/2, bottom, .5, 1, barMiddle[:]...)
+	middle := barMiddle
+	middle[0].cap, middle[1].cap = true, true
+	o.group("middle", x+w/2, bottom, .5, 1, middle[:]...)
 }
 
 // group is a row of buttons at x, y, which is the point ax, ay of it (0 to 1 each way).
@@ -508,7 +524,7 @@ func (o *overlay) group(name string, x, y, ax, ay float32, buttons ...barButton)
 		o.button(b, 0)
 	}
 	p, s := imgui.WindowPos(), imgui.WindowSize()
-	o.placed = append(o.placed, barRect{float64(p.X), float64(p.Y), float64(p.X + s.X), float64(p.Y + s.Y)})
+	o.cover(p.X, p.Y, p.X+s.X, p.Y+s.Y)
 	imgui.End()
 }
 
@@ -525,40 +541,19 @@ func click(event int) {
 	}
 }
 
-var (
-	panelBack  = imgui.NewVec4(.145, .145, .145, 1)
-	rowShown   = imgui.NewVec4(.24, .24, .24, 1)
-	rowHovered = imgui.NewVec4(.3, .3, .3, 1)
-	textBright = imgui.NewVec4(.93, .93, .93, 1)
-	textDim    = imgui.NewVec4(.72, .72, .72, 1)
-	textDark   = imgui.NewVec4(0, 0, 0, 1)
-	amber      = imgui.NewVec4(1, .75, .2, 1)
-	gold       = imgui.NewVec4(.96, .72, .22, 1) // The main library,
-	keptGreen  = imgui.NewVec4(.08, .40, .19, 1) // the ground of what is kept for the final file,
-	markedRed  = imgui.NewVec4(.72, .11, .11, 1) // and that of what is marked for deletion.
-)
-
-func text(color imgui.Vec4, s string) {
-	imgui.PushStyleColorVec4(imgui.ColText, color)
-	imgui.TextUnformatted(s) // Names can hold anything, so never a format.
-	imgui.PopStyleColor()
-}
-
 // panelStyle is how the panel looks, w wide at the scale k. It returns the scale that fits and
 // the space at the edges; done ends it.
 func panelStyle(w, k float32) (fit float32, pad imgui.Vec2, done func()) {
 	if k <= 0 {
 		k = 1
 	}
-	k = min(k, w/200) // A small window gets small text.
-	imgui.CurrentStyle().SetFontScaleDpi(k * panelFont / barFont)
+	k = setScale(min(k, w/200)) // A small window gets small text.
 	pad = imgui.NewVec2(8*k, 6*k)
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(7*k, 3*k))
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 3*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, 4*k))
 	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	imgui.PushStyleColorVec4(imgui.ColWindowBg, panelBack)
-	return k, pad, func() { imgui.PopStyleColor(); imgui.PopStyleVarV(4) }
+	return k, pad, func() { imgui.PopStyleVarV(4) }
 }
 
 // beginPanel begins the ImGui window of the panel, w x h from left on.
@@ -567,7 +562,7 @@ func (o *overlay) beginPanel(left, w, h float32) {
 	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
 	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
 		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoBringToFrontOnFocus|imgui.WindowFlagsNoFocusOnAppearing)
-	o.placed = append(o.placed, barRect{float64(left), 0, float64(left + w), float64(h)})
+	o.cover(left, 0, left+w, h)
 }
 
 // buildPanel is the list of releases, w x h at the window's right edge. The picture is
@@ -633,7 +628,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 	o.takeScrollBar()
 	imgui.EndChild()
 	o.below = o.high(func() {
-		o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides}, 0)
+		o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides, cap: true}, 0)
 		o.placeButtons()
 	})
 	if !o.window {
@@ -643,17 +638,8 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 
 // buildEmpty is the window without a video, x, y, w, h.
 func buildEmpty(x, y, w, h, k float32) {
-	if k <= 0 {
-		k = 1
-	}
-	draw, font := imgui.BackgroundDrawList(), imgui.CurrentFont()
-	y += h/2 - 1.6*barFont*k
-	for i, s := range []string{"Drop files or a folder here", "The versions of one title that you want to compare"} {
-		size, color := []float32{1.6, 1}[i]*barFont*k, []imgui.Vec4{textBright, textDim}[i]
-		at := imgui.NewVec2(x+(w-font.CalcTextSizeA(size, math.MaxFloat32, 0, s).X)/2, y)
-		draw.AddTextFontPtr(font, size, at, imgui.ColorU32Vec4(color), s)
-		y += 1.4 * size
-	}
+	setScale(k)
+	centered(imgui.BackgroundDrawList(), x+w/2, y+h/2-20*look.k, w*.9, "Drop files or a folder here", "The versions of one title that you want to compare")
 }
 
 // rowHook receives where each release is in the window, scrolled out of sight or not, and
@@ -673,37 +659,35 @@ func (o *overlay) row(i int, k float32) {
 	}
 	imgui.PushIDInt(int32(i))
 	defer imgui.PopID()
-	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 7*k
+	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 8*k
 	inner := wide - 2*pad
-	line, gap := imgui.FrameHeight(), 3*k
+	line, gap := imgui.FrameHeight(), 4*k
+	first := max(line, ticketHigh(ticketSmall))
 	name := float32(0)
 	if r.named {
 		name = imgui.CalcTextSizeV(r.name, false, inner).Y + gap
 	}
 	tags, tagged := placeTags(r.tags(), inner, k)
-	high := line + gap + name + tagged + imgui.CalcTextSizeV(rest, false, inner).Y + 2*pad
+	high := first + gap + name + tagged + imgui.CalcTextSizeV(rest, false, inner).Y + 2*pad
 	below := at.Y + high - pad + gap // Where the line about the file is, if there is one.
 	if r.care.shown {
 		high += line + gap
 	}
-	bright, dim, strong := textBright, textDim, float32(1)
-	if r.marked {
-		bright, dim, strong = imgui.NewVec4(.55, .55, .55, 1), imgui.NewVec4(.45, .45, .45, 1), .45
-	}
 
 	if rowHook != nil {
-		rowHook(i, barRect{float64(at.X), float64(at.Y), float64(at.X + wide), float64(at.Y + high)}, float64(imgui.WindowPos().Y+imgui.WindowHeight()))
+		rowHook(i, pixelRect(at.X, at.Y, at.X+wide, at.Y+high), float64((imgui.WindowPos().Y+imgui.WindowHeight())/look.unit))
 	}
 	imgui.SetNextItemAllowOverlap()
 	clicked := imgui.InvisibleButton("row", imgui.NewVec2(wide, high))
-	o.take(at, imgui.NewVec2(at.X+wide, at.Y+high))
+	to := imgui.NewVec2(at.X+wide, at.Y+high)
+	o.take(at, to)
 	hovered := imgui.IsItemHovered()
 	if hovered && o.drag == 0 {
 		about := r.file
 		if r.is.count != "" {
 			about += "\n" + r.is.count
 		}
-		o.nameTip(cmp.Or(tagTip(tags, at.X+pad, at.Y+pad+line+gap+name), about))
+		o.nameTip(cmp.Or(tagTip(tags, at.X+pad, at.Y+pad+first+gap+name), about))
 	}
 	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.window && !o.cancelled.Load() {
 		o.drag = i + 1
@@ -723,29 +707,18 @@ func (o *overlay) row(i int, k float32) {
 		click(keyPutRelease + i | side<<16)
 	}
 	end := imgui.CursorScreenPos()
-	back := panelBack
-	switch {
-	case o.drag == i+1 || hovered && o.drag == 0:
-		back = rowHovered
-	case i == o.panel.sides[0] || i == o.panel.sides[1]:
-		back = rowShown
-	}
-	imgui.WindowDrawList().AddRectFilledV(at, imgui.NewVec2(at.X+wide, at.Y+high), imgui.ColorU32Vec4(back), 4*k, 0)
-	if r.care.main {
-		mainEdge(at, imgui.NewVec2(at.X+wide, at.Y+high), k)
-	}
+	draw := imgui.WindowDrawList()
+	dim := o.versionBox(draw, i, at, to, hovered && o.drag == 0 || o.drag == i+1)
 
 	x, y := at.X+pad, at.Y+pad
-	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+imgui.CurrentStyle().FramePadding().Y))
-	text(textDim, fmt.Sprint(r.number))
+	next := ticket(draw, r.number, x, y+(first-ticketHigh(ticketSmall))/2, ticketSmall*k).X + 6*k
+	top := y + (first-line)/2
 	for side, word := range []string{"Left", "Right"} {
-		if o.panel.sides[side] != i || o.panel.alone {
-			continue
+		if o.panel.sides[side] == i && !o.panel.alone {
+			next += chip(word, stateFill, next, top) + 6*k
 		}
-		imgui.SameLine()
-		chip(word, textBright, textDark, imgui.CursorScreenPos().X, y, k)
 	}
-	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, kept: true, room: "Shift+G", name: fmt.Sprint("Pick ", i)}
+	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, kept: true, room: "Picked", keyRoom: "Shift+G", cap: inner >= pickKeyWide*k, name: fmt.Sprint("Pick ", i)}
 	if pick.on {
 		pick.label = "Picked"
 	}
@@ -758,24 +731,21 @@ func (o *overlay) row(i int, k float32) {
 	size := pick.space().X
 	// The running times are below each other, in all cards.
 	// The pictures after the full seconds have their place even where they are not known.
-	time, pictures := imgui.CalcTextSize(r.is.time).X, imgui.CalcTextSize(":00").X
-	if from := at.X + wide - pad - size - 8*k - pictures; imgui.ItemRectMax().X+4*k+time < from {
-		top := y + imgui.CurrentStyle().FramePadding().Y
-		imgui.SetCursorScreenPos(imgui.NewVec2(from-time, top))
-		text(bright, r.is.time)
-		imgui.SetCursorScreenPos(imgui.NewVec2(from, top))
-		text(dim, r.is.pictures)
+	time, pictures := faceFigures.wide(r.is.time), faceFigures.wide(":00")
+	if from := at.X + wide - pad - size - 8*k - pictures; next+time <= from {
+		faceFigures.write(draw, from-time, y+first/2, textBright, r.is.time)
+		faceFigures.write(draw, from, y+first/2, dim, r.is.pictures)
 	}
-	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, y))
+	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, top))
 	o.button(pick, size)
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
-	y += line + gap
+	y += first + gap
 	if r.named {
 		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
-		text(bright, r.name)
+		text(textBright, r.name)
 		y += name
 	}
-	drawTags(tags, x, y, k, strong)
+	drawTags(tags, x, y, r.marked, 1)
 	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+tagged))
 	text(dim, rest)
 	imgui.PopTextWrapPos()
@@ -787,11 +757,29 @@ func (o *overlay) row(i int, k float32) {
 	imgui.Dummy(imgui.NewVec2(0, 0))
 }
 
-// mainEdge is the edge of a card of the main library.
-func mainEdge(from, to imgui.Vec2, k float32) {
-	draw := imgui.WindowDrawList()
-	draw.AddRectFilledV(from, imgui.NewVec2(from.X+4*k, to.Y), imgui.ColorU32Vec4(gold), 4*k, imgui.DrawFlagsRoundCornersLeft)
-	draw.AddRectV(from, to, imgui.ColorU32Vec4(gold), 4*k, max(1, k), 0)
+// pickKeyWide is how much a card needs for the key on the button Pick.
+const pickKeyWide = 330
+
+// versionBox is the ground of version i: green when it is picked, red when it is marked for deletion,
+// and with a line around it while it is on screen. It returns the color for what is second in rank there.
+func (o *overlay) versionBox(draw *imgui.DrawList, i int, from, to imgui.Vec2, hovered bool) imgui.Vec4 {
+	ground, line, dim := cardBack, faint(black, 0), textDim
+	if i == o.panel.sides[0] || i == o.panel.sides[1] {
+		line = shownLine
+	}
+	switch {
+	case o.panel.rows[i].marked:
+		ground, line, dim = markedBack, markedFill, textOnRed
+	case o.panel.picked == i:
+		ground, line = pickedBack, pickedLine
+	case hovered:
+		ground = cardHover
+	}
+	box(draw, from, to, ground, line, cardRound)
+	if hovered && ground != cardHover {
+		box(draw, from, to, faint(white, .04), faint(black, 0), cardRound)
+	}
+	return dim
 }
 
 // film shows where a dragged release would go, and puts it there when it is let go.
@@ -823,13 +811,13 @@ func (o *overlay) film(x, y, w, h, k float32) {
 	}
 	draw := imgui.ForegroundDrawListViewportPtr()
 	for i, word := range []string{"Left", "Right"} {
-		alpha := float32(.15)
+		alpha := float32(.1)
 		if i == side {
-			alpha = .45
+			alpha = .35
 		}
 		from := imgui.NewVec2(x+w/2*float32(i)+2*k, y+2*k)
 		to := imgui.NewVec2(x+w/2*float32(i+1)-2*k, y+h-2*k)
-		draw.AddRectFilled(from, to, imgui.ColorU32Vec4(imgui.NewVec4(1, .75, .2, alpha)))
+		draw.AddRectFilled(from, to, imgui.ColorU32Vec4(faint(white, alpha)))
 		tag(draw, word, (from.X+to.X-imgui.CalcTextSize(word).X)/2, (from.Y+to.Y)/2, k)
 	}
 	tag(draw, o.panel.rows[o.drag-1].name, p.X+14*k, p.Y+10*k, k)
@@ -839,25 +827,8 @@ func (o *overlay) film(x, y, w, h, k float32) {
 func tag(draw *imgui.DrawList, s string, x, y, k float32) {
 	size := imgui.CalcTextSize(s)
 	x = max(8*k, min(x, imgui.CurrentIO().DisplaySize().X-size.X-8*k))
-	draw.AddRectFilled(imgui.NewVec2(x-6*k, y-4*k), imgui.NewVec2(x+size.X+6*k, y+size.Y+4*k), imgui.ColorU32Vec4(panelBack))
+	box(draw, imgui.NewVec2(x-8*k, y-4*k), imgui.NewVec2(x+size.X+8*k, y+size.Y+4*k), infoBack, infoLine, buttonRound)
 	draw.AddTextVec2(imgui.NewVec2(x, y), imgui.ColorU32Vec4(textBright), s)
-}
-
-// pushButton has the next button stand out, against white on blue.
-func pushButton(ground, ink imgui.Vec4) {
-	imgui.PushStyleColorVec4(imgui.ColButton, ground)
-	imgui.PushStyleColorVec4(imgui.ColButtonHovered, ground)
-	imgui.PushStyleColorVec4(imgui.ColText, ink)
-}
-
-// chip is a word on a ground of its own, as high as a button, with its upper left corner at
-// x, y. It returns its width.
-func chip(word string, ground, ink imgui.Vec4, x, y, k float32) float32 {
-	wide := imgui.CalcTextSize(word).X + 8*k
-	imgui.WindowDrawList().AddRectFilledV(imgui.NewVec2(x, y), imgui.NewVec2(x+wide, y+imgui.FrameHeight()), imgui.ColorU32Vec4(ground), 3*k, 0)
-	imgui.SetCursorScreenPos(imgui.NewVec2(x+4*k, y+imgui.CurrentStyle().FramePadding().Y))
-	text(ink, word)
-	return wide
 }
 
 // injectMouse puts the pointer at x, y and presses or releases the left button there,

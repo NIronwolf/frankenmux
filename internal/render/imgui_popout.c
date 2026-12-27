@@ -160,10 +160,10 @@ void popout_begin(void *p, int first) {
   // wait twice for one refresh.
   if (first) glfwSwapInterval(0);
 }
-void popout_clear(int w, int h) {
+void popout_clear(int w, int h, float r, float g, float b) {
   glViewport(0, 0, w, h);
   glDisable(GL_SCISSOR_TEST);
-  glClearColor(.145f, .145f, .145f, 1); // panelBack
+  glClearColor(r, g, b, 1);
   glClear(GL_COLOR_BUFFER_BIT);
 }
 void popout_swap(void *p) { glfwSwapBuffers(p); }

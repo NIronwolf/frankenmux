@@ -63,8 +63,14 @@ app-imgui-windows-cross:
 cross-build:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+# Every Go file has its header, and every font in the program its license text beside it.
 license:
 	@while IFS= read -r -d '' file; do head -n 1 "$$file" | grep -Fxq '// SPDX-License-Identifier: GPL-3.0-or-later' || { printf 'Missing SPDX header: %s\n' "$$file"; exit 1; }; done < <(find . -name '*.go' -not -path './local/*' -print0)
+	@for font in internal/render/fonts/*.ttf; do \
+	  case "$$font" in */Grenze-*) text=Grenze-OFL.txt;; */NationalPark-*) text=NationalPark-OFL.txt;; */routed-gothic.ttf) text=RoutedGothic-OFL.md;; \
+	    *) printf 'Font of unknown license: %s\n' "$$font"; exit 1;; esac; \
+	  grep -Fq 'SIL Open Font License, Version 1.1' "internal/render/fonts/$$text" || { printf 'Missing license text of %s\n' "$$font"; exit 1; }; \
+	done
 # go-licenses cannot classify modernc.org/mathutil v1.7.1: its LICENSE is BSD-3-Clause
 # text under a non-standard header (checked by hand, see THIRD_PARTY.md). The
 # exception is pinned to that exact module and version. Any other version fails

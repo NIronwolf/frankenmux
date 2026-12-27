@@ -41,6 +41,14 @@ func tip(s string) {
 	if s == "" || !imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
 		return
 	}
+	k := look.k
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(10*k, 7*k))
+	imgui.PushStyleVarFloat(imgui.StyleVarPopupBorderSize, hairline())
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowRounding, buttonRound*k)
+	imgui.PushStyleColorVec4(imgui.ColPopupBg, infoBack)
+	imgui.PushStyleColorVec4(imgui.ColBorder, infoLine)
+	faceText.push() // Also for what has another font.
+	defer func() { imgui.PopFont(); imgui.PopStyleColorV(2); imgui.PopStyleVarV(3) }()
 	if imgui.BeginTooltip() {
 		imgui.PushTextWrapPosV(20 * imgui.FontSize())
 		text(textBright, s)
@@ -56,10 +64,10 @@ func (o *overlay) careLine(i int, wide float32) {
 	c := r.care
 	from := imgui.CursorScreenPos()
 	style := imgui.CurrentStyle()
-	mark := barButton{label: "Mark for deletion", key: keyMarkFile + i, name: fmt.Sprint("Mark ", i)}
+	mark := barButton{label: "Mark for deletion", key: keyMarkFile + i, room: "Mark for deletion", name: fmt.Sprint("Mark ", i)}
 	help := "Marks it for deletion. Nothing is deleted yet: that is done with the button Marked files below."
 	if r.marked {
-		mark.label, help = "Unmark", "Takes the mark away"
+		mark.label, mark.bad, help = "Marked", true, "Marked for deletion. A click takes the mark away."
 	}
 	if i == o.panel.sides[1] {
 		mark.shortcut = "Del"
@@ -71,48 +79,27 @@ func (o *overlay) careLine(i int, wide float32) {
 	if off != "" {
 		help = off
 	}
-	move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i)}
-	if c.move && !r.marked && move.space().X+style.ItemSpacing().X+mark.space().X > wide {
-		// The two have to fit beside a scroll bar too.
+	mark.dead = off != ""
+	move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i), dead: c.off != ""}
+	if move.space().X+style.ItemSpacing().X+mark.space().X > wide {
 		move.label = "Move to main"
-		imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(style.FramePadding().Y, style.FramePadding().Y))
-		defer imgui.PopStyleVar()
 	}
 	size := mark.space().X
 	at := from.X + wide - size
 	imgui.SetCursorScreenPos(imgui.NewVec2(at, from.Y))
-	imgui.BeginDisabledV(off != "")
 	o.button(mark, size)
-	imgui.EndDisabled()
 	tip(help)
-	if c.main { // Whatever else there is to say.
-		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
-		text(gold, "Main library")
-		from.X = imgui.ItemRectMax().X + style.ItemSpacing().X
-	}
-	word := ""
+	imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
 	switch {
-	case r.marked && c.main:
-		word = "Marked"
+	case c.main:
+		mainWord()
 	case r.marked:
-		word = "Marked for deletion"
 	case c.moving != "":
-		word = c.moving
+		text(textBright, c.moving)
 	case c.move:
 		imgui.SetCursorScreenPos(from)
-		imgui.BeginDisabledV(c.off != "")
 		o.button(move, 0)
-		imgui.EndDisabled()
 		tip(cmp.Or(c.off, "Moves this file to the main library"))
-	}
-	if word != "" && (!c.main || from.X+imgui.CalcTextSize(word).X+4*style.FramePadding().Y < at) {
-		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
-		if r.marked {
-			k := style.FramePadding().Y / 3 // As buildPanel has it.
-			chip(word, markedRed, textBright, from.X, from.Y, k)
-		} else {
-			text(amber, word)
-		}
 	}
 }
 
@@ -124,7 +111,7 @@ func (o *overlay) movingLine(s string, wide float32) {
 	room := wide - cancel.space().X - imgui.CurrentStyle().ItemSpacing().X
 	imgui.AlignTextToFramePadding()
 	imgui.PushClipRect(from, imgui.NewVec2(from.X+room, from.Y+imgui.FrameHeight()), true)
-	text(amber, s)
+	text(textBright, s)
 	imgui.PopClipRect()
 	imgui.SetCursorScreenPos(imgui.NewVec2(from.X+wide-cancel.space().X, from.Y))
 	o.button(cancel, 0)
@@ -138,22 +125,24 @@ func (o *overlay) movingBox(x, y, w, h float32) {
 // say writes a sentence over the top of the picture, in as many lines as it needs. The
 // mouse goes through it.
 func (o *overlay) say(x, y, w, k float32) {
-	if k <= 0 {
-		k = 1
-	}
-	imgui.CurrentStyle().SetFontScaleDpi(k)
+	k = setScale(k)
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(14*k, 10*k))
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	defer imgui.PopStyleVarV(2)
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, hairline())
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowRounding, cardRound*k)
+	defer imgui.PopStyleVarV(3)
+	imgui.PushStyleColorVec4(imgui.ColWindowBg, infoBack)
+	imgui.PushStyleColorVec4(imgui.ColBorder, infoLine)
+	defer imgui.PopStyleColorV(2)
 	wrap := min(w*.9-28*k, 620*k)
 	// Below the line that the sync and the like are told in.
 	imgui.SetNextWindowPosV(imgui.NewVec2(x+w/2, y+104*k), imgui.CondAlways, imgui.NewVec2(.5, 0))
-	imgui.SetNextWindowBgAlpha(.92)
 	imgui.BeginV("message", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
 		imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
 	defer imgui.End()
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + wrap)
+	faceTitle.push()
 	text(textBright, o.bar.message)
+	imgui.PopFont()
 	imgui.PopTextWrapPos()
 }
 
@@ -164,11 +153,11 @@ func (o *overlay) dialog(title string, open bool, wide, w, h, k float32, fill fu
 	if open && !imgui.IsPopupOpenStr(title) {
 		imgui.OpenPopupStr(title)
 	}
-	defer pushDialog(wide, w, h, k)()
-	if !imgui.BeginPopupModalV(title, nil, dialogFlags) {
+	shown, end := beginDialog(title, wide, w, h, k)
+	defer end()
+	if !shown {
 		return
 	}
-	defer imgui.EndPopup()
 	if !open {
 		imgui.CloseCurrentPopup()
 		return
@@ -178,17 +167,30 @@ func (o *overlay) dialog(title string, open bool, wide, w, h, k float32, fill fu
 
 const dialogFlags = imgui.WindowFlagsNoMove | imgui.WindowFlagsNoResize | imgui.WindowFlagsNoCollapse | imgui.WindowFlagsNoSavedSettings
 
-// pushDialog has the next window look like a dialog. What it returns ends that.
-func pushDialog(wide, w, h, k float32) (pop func()) {
+// beginDialog begins a dialog. end ends it, shown or not.
+func beginDialog(title string, wide, w, h, k float32) (shown bool, end func()) {
+	k = setScale(k)
 	imgui.SetNextWindowPosV(imgui.NewVec2(w/2, h/2), imgui.CondAlways, imgui.NewVec2(.5, .5))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(min(wide*k, w*.95), 0), imgui.CondAlways)
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, max(1, k))
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, hairline())
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowRounding, cardRound*k)
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(16*k, 14*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(8*k, 10*k))
-	imgui.PushStyleColorVec4(imgui.ColPopupBg, panelBack)
-	imgui.PushStyleColorVec4(imgui.ColTitleBgActive, imgui.NewVec4(.24, .24, .24, 1))
-	imgui.PushStyleColorVec4(imgui.ColModalWindowDimBg, imgui.NewVec4(0, 0, 0, .55))
-	return func() { imgui.PopStyleColorV(3); imgui.PopStyleVarV(3) }
+	imgui.PushStyleColorVec4(imgui.ColPopupBg, dialogBack)
+	imgui.PushStyleColorVec4(imgui.ColBorder, dialogLine)
+	// The title of a dialog is a heading.
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(16*k, 8*k))
+	faceHeading.push()
+	shown = imgui.BeginPopupModalV(title, nil, dialogFlags)
+	imgui.PopFont()
+	imgui.PopStyleVar()
+	return shown, func() {
+		if shown {
+			imgui.EndPopup()
+		}
+		imgui.PopStyleColorV(2)
+		imgui.PopStyleVarV(4)
+	}
 }
 
 // answers are the buttons at the lower right of a dialog. The last one has the keys at
@@ -281,7 +283,7 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 			text(textBright, done)
 			var list []line
 			for _, s := range not {
-				list = append(list, line{amber, s})
+				list = append(list, line{textBad, s})
 			}
 			lines("not", list)
 			o.answers(fresh, barButton{label: "Close", key: keyDeleteNo, name: "Delete close"})
@@ -292,9 +294,9 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 				s = "Stopping after this file..."
 			}
 			text(textBright, s)
-			imgui.PushStyleColorVec4(imgui.ColPlotHistogram, amber)
-			imgui.ProgressBarV(float32(len(d.out))/float32(len(d.files)), imgui.NewVec2(-1, 8*k), "")
-			imgui.PopStyleColor()
+			wide := imgui.ContentRegionAvail().X
+			percentBar(imgui.WindowDrawList(), imgui.CursorScreenPos(), wide, 8*k, float32(len(d.out))/float32(len(d.files)))
+			imgui.Dummy(imgui.NewVec2(wide, 8*k))
 			o.answers(fresh, barButton{label: "Stop", key: keyDeleteStop, name: "Delete stop"})
 		default:
 			text(textBright, d.question())
@@ -303,7 +305,7 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 				list = append(list, line{textBright, f[0]}, line{textDim, "In " + f[1]})
 			}
 			lines("which", list)
-			o.answers(fresh, barButton{label: "Delete", key: keyDeleteYes, name: "Delete yes"}, barButton{label: "Cancel", key: keyDeleteNo, name: "Delete no"})
+			o.answers(fresh, barButton{label: "Delete", key: keyDeleteYes, name: "Delete yes", bad: true}, barButton{label: "Cancel", key: keyDeleteNo, name: "Delete no"})
 		}
 	})
 }
@@ -319,12 +321,12 @@ func (o *overlay) markedPage(foot, k float32) {
 	}
 	o.button(back, 0)
 	imgui.SameLineV(0, 2*gap)
-	text(textBright, "Files marked for deletion")
+	textIn(faceHeading, imgui.FrameHeight(), textBright, "Files marked for deletion")
 	if l.only.key != "" {
 		all := barButton{label: "Show all titles", key: keyMarkedAll, name: "Marked all"}
 		imgui.AlignTextToFramePadding()
 		room := imgui.ContentRegionAvail().X - all.space().X - 2*gap
-		text(amber, shorten("Only this title is shown: "+l.only.name, func(s string) bool { return imgui.CalcTextSize(s).X <= room }))
+		text(textBright, shorten("Only this title is shown: "+l.only.name, func(s string) bool { return imgui.CalcTextSize(s).X <= room }))
 		imgui.SameLineV(0, 2*gap)
 		o.button(all, 0)
 	}
@@ -338,12 +340,10 @@ func (o *overlay) markedPage(foot, k float32) {
 	o.takeScrollBar()
 	imgui.EndChild()
 
-	imgui.BeginDisabledV(len(marks) == 0)
-	o.button(barButton{label: "Delete for good...", key: keyDeleteAsk, name: "Delete for good"}, 0)
+	o.button(barButton{label: "Delete for good...", key: keyDeleteAsk, name: "Delete for good", bad: true, dead: len(marks) == 0}, 0)
 	if imgui.IsItemActivated() { // What was in sight at the press is what is meant, whatever is marked before the release.
 		marksDrawn.Store(&marks)
 	}
-	imgui.EndDisabled()
 	if len(marks) > 0 {
 		imgui.SameLineV(0, 2*gap)
 		text(textBright, "Together "+filesText(len(marks), size))
@@ -357,25 +357,33 @@ func (o *overlay) markedFile(m titles.Marked, k float32) {
 	unmark := barButton{label: "Unmark", key: keyUnmarkFile, name: "Unmark " + m.Path}
 	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 10*k
 	size := unmark.space()
-	inner := wide - size.X - 3*pad
+	left := pad
+	n := versionNumber(m.Path)
+	if n > 0 {
+		left += (ticketSmall + 10) * k
+	}
+	inner := wide - size.X - 2*pad - left
 	name := m.Name
 	if m.Year > 0 {
 		name += fmt.Sprintf(" (%d)", m.Year)
 	}
 	facts := spaceText(m.Size) + "; " + staysText(m)
-	color := textDim
+	color := textOnRed
 	if len(m.Stays) == 0 {
-		color = amber
+		color = textBright
 	}
 	line := imgui.CurrentStyle().ItemSpacing().Y / 2
 	high := imgui.CalcTextSizeV(name, false, inner).Y + imgui.CalcTextSizeV(m.Path, false, inner).Y + imgui.CalcTextSizeV(facts, false, inner).Y + 2*line + pad
-	imgui.WindowDrawList().AddRectFilledV(at, imgui.NewVec2(at.X+wide, at.Y+high), imgui.ColorU32Vec4(rowShown), 4*k, 0)
+	box(imgui.WindowDrawList(), at, imgui.NewVec2(at.X+wide, at.Y+high), markedBack, markedFill, cardRound)
+	if n > 0 {
+		ticket(imgui.WindowDrawList(), n, at.X+pad, at.Y+(high-ticketHigh(ticketSmall))/2, ticketSmall*k)
+	}
 	y := at.Y + pad/2
 	for _, p := range []struct {
 		color imgui.Vec4
 		s     string
-	}{{textBright, name}, {textDim, m.Path}, {color, facts}} {
-		imgui.SetCursorScreenPos(imgui.NewVec2(at.X+pad, y))
+	}{{textBright, name}, {textOnRed, m.Path}, {color, facts}} {
+		imgui.SetCursorScreenPos(imgui.NewVec2(at.X+left, y))
 		imgui.PushTextWrapPosV(imgui.CursorPosX() + inner)
 		text(p.color, p.s)
 		imgui.PopTextWrapPos()

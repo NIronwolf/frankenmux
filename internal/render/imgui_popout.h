@@ -19,6 +19,6 @@ int popout_attribute(void *p, int which);
 void popout_pointer(void *p, double *x, double *y);
 // Render owner.
 void popout_begin(void *p, int first);
-void popout_clear(int w, int h);
+void popout_clear(int w, int h, float r, float g, float b);
 void popout_swap(void *p);
 #endif

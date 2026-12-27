@@ -5,7 +5,6 @@
 package render
 
 import (
-	"fmt"
 	"strings"
 	"sync/atomic"
 
@@ -58,12 +57,11 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		}
 		c.onButton = false
 		button := func(b barButton, off bool) {
-			imgui.BeginDisabledV(off)
+			b.dead = off
 			o.button(b, 0)
 			c.onButton = c.onButton || imgui.IsItemFocused()
-			imgui.EndDisabled()
 		}
-		text(textBright, "Radarr")
+		textIn(faceTitle, imgui.TextLineHeight(), textBright, "Radarr")
 		wrapped(textDim, "Says whether Radarr would replace the file that you chose with another version. It changes nothing in Radarr until you press the button for that, which sets this one film to unmonitored. When this program has changed a file in the main library, it asks Radarr to rescan that film.")
 		labels := 90 * k
 		from := imgui.CursorScreenPos()
@@ -101,20 +99,18 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		}
 		field("API key", "", &c.key, wide-show.space().X-imgui.CurrentStyle().ItemSpacing().X, flags)
 		imgui.SameLine()
-		at := imgui.CursorScreenPos()
-		if imgui.ButtonV(show.label+"##key", show.space()) { // Only the drawing's own matter.
+		if o.button(show, 0) { // Only the drawing's own matter.
 			c.reveal = !c.reveal
 			o.settle = max(o.settle, 3)
 		}
 		c.onButton = c.onButton || imgui.IsItemFocused()
-		placed("Show key", at, imgui.ItemRectMax())
 		imgui.SetCursorPosX(labels)
 		wrapped(textDim, "In Radarr: Settings, General, Security. It is kept on this computer only.")
 		if f.said != "" {
-			color := imgui.NewVec4(.45, .85, .55, 1)
+			color := textBright
 			switch {
 			case f.bad:
-				color = red
+				color = textBad
 			case f.busy:
 				color = textDim
 			}
@@ -122,7 +118,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		}
 		gap := imgui.NewVec2(0, 6*k)
 		imgui.Dummy(gap)
-		text(textBright, "Loupe")
+		textIn(faceTitle, imgui.TextLineHeight(), textBright, "Loupe")
 		wrapped(textDim, "For a file with a smaller picture than the other one, which is scaled up beside it. While the film plays it is always as in the picture.")
 		choice := func(label string, raw bool) {
 			at := imgui.CursorScreenPos()
@@ -142,7 +138,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		now := c.config
 		c.entered.Store(&now) // Before a click.
 		test := barButton{label: "Test", key: keySettingsTest, name: "Settings test"}
-		save, cancel := barButton{label: "Save", key: keySettingsSave, name: "Settings save"}, barButton{label: "Cancel", key: keySettingsCancel, name: "Settings cancel"}
+		save, cancel := barButton{label: "Save", key: keySettingsSave, name: "Settings save", main: true}, barButton{label: "Cancel", key: keySettingsCancel, name: "Settings cancel"}
 		button(test, f.busy)
 		imgui.SameLineV(imgui.WindowWidth()-16*k-save.space().X-imgui.CurrentStyle().ItemSpacing().X-cancel.space().X, 0)
 		button(save, false)
@@ -156,16 +152,14 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 
 func radarrColor(a radarr.Answer) imgui.Vec4 {
 	switch a.State {
-	case radarr.Keeps:
-		return imgui.NewVec4(.45, .85, .55, 1)
-	case radarr.Replaces:
-		return amber
+	case radarr.Keeps, radarr.Replaces:
+		return textBright
 	}
 	return textDim
 }
 
 func stopButton(a radarr.Answer, key int) barButton {
-	b := barButton{label: "Stop Radarr replacing it", key: key, name: "Stop Radarr"}
+	b := barButton{label: "Stop Radarr replacing it", key: key, name: "Stop Radarr", dead: a.Stopping}
 	if a.Stopping {
 		b.label = "Telling Radarr..."
 	}
@@ -175,18 +169,14 @@ func stopButton(a radarr.Answer, key int) barButton {
 const stopHelp = "Sets this one film to unmonitored in Radarr. Radarr then fetches nothing more for it by itself."
 
 func (o *overlay) stopRadarr(a radarr.Answer, key int) {
-	imgui.BeginDisabledV(a.Stopping)
 	o.button(stopButton(a, key), 0)
-	imgui.EndDisabled()
 	tip(stopHelp)
 }
-
-func radarrHead(v radarrView) string { return fmt.Sprintf("Version %d, main library", v.number) }
 
 // radarrHigh is how high radarrLines is.
 func (o *overlay) radarrHigh(wide float32) float32 {
 	a, gap := o.panel.radarr, imgui.CurrentStyle().ItemSpacing().Y
-	high := imgui.CalcTextSize(radarrHead(a)).Y + gap + imgui.CalcTextSizeV(a.Text, false, wide).Y
+	high := ticketHigh(ticketSmall) + gap + imgui.CalcTextSizeV(a.Text, false, wide).Y
 	if len(a.Details) > 0 {
 		high += gap + imgui.CalcTextSizeV(a.Details[0], false, wide).Y
 	}
@@ -202,7 +192,12 @@ func (o *overlay) radarrHigh(wide float32) float32 {
 // radarrLines is what the panel says about the version in the main library.
 func (o *overlay) radarrLines(float32) {
 	a := o.panel.radarr
-	text(gold, radarrHead(a))
+	at, high := imgui.CursorScreenPos(), ticketHigh(ticketSmall)
+	right := ticket(imgui.WindowDrawList(), a.number, at.X, at.Y, ticketSmall*look.k).X
+	imgui.SetCursorScreenPos(imgui.NewVec2(right+9*look.k, at.Y+(high-imgui.TextLineHeight())/2))
+	mainWord()
+	imgui.SetCursorScreenPos(at)
+	imgui.Dummy(imgui.NewVec2(1, high))
 	wrapped(radarrColor(a.Answer), a.Text)
 	placed("Radarr", imgui.ItemRectMin(), imgui.ItemRectMax())
 	tip(strings.Join(a.Details, "\n\n"))
@@ -211,7 +206,7 @@ func (o *overlay) radarrLines(float32) {
 		tip(strings.Join(a.Details, "\n\n"))
 	}
 	if a.Failed != "" {
-		wrapped(red, a.Failed)
+		wrapped(textBad, a.Failed)
 	}
 	if a.State == radarr.Replaces {
 		o.stopRadarr(a.Answer, keyStopRadarr)
@@ -229,7 +224,7 @@ func (o *overlay) radarrOfBuild(r buildRow, wrap func(imgui.Vec4, string)) {
 		wrap(textDim, s)
 	}
 	if a.Failed != "" {
-		wrap(red, a.Failed)
+		wrap(textBad, a.Failed)
 	}
 	if a.State == radarr.Replaces {
 		o.stopRadarr(a, keyStopFilm+r.ID)

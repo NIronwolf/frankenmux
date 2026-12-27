@@ -79,6 +79,17 @@ type buildPart struct {
 	out    bool   // Left out of this file.
 }
 
+// formatKind is the kind of the tag with its format.
+func (p buildPart) formatKind() tagKind {
+	switch p.kind {
+	case "Picture":
+		return tagCodec
+	case "Subtitles":
+		return tagSubtitles
+	}
+	return tagSound
+}
+
 // buildChoice is what is kept now, and what it needs.
 type buildChoice struct {
 	job   merge.Job

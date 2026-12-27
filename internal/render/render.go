@@ -1230,6 +1230,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			numbered = true
 			numberRows(rows[:first])
 		}
+		rememberNumbers(releases, rows)
 		board.arrange(rows)
 		subs.arrange(rows)
 	}

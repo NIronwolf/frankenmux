@@ -5,7 +5,6 @@
 package render
 
 import (
-	"github.com/AllenDang/cimgui-go/imgui"
 	"math"
 	"testing"
 	"time"
@@ -67,7 +66,7 @@ func TestSplitFollows(t *testing.T) {
 	rest()
 	// The mouse is in window units, which are more than a pixel on a scaled Wayland display.
 	var unit float64
-	currentRenderer.call(func() { unit = float64(imgui.CurrentIO().DisplayFramebufferScale().X) })
+	currentRenderer.call(func() { unit = float64(look.unit) })
 	wide, high = wide/unit, high/unit
 	// The film fills the room beside the panel, or lies in its middle.
 	film := 640 * high / 360

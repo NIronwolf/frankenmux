@@ -78,6 +78,7 @@ var platform struct {
 	main                                *viewportWindow // lifetime is bracketed by render owner start/join
 	shareAnchor                         unsafe.Pointer  // startup thread only
 	supportsViewports                   bool
+	pixels                              bool // ImGui works in pixels, not in units of the window. Render owner only.
 	monitors                            []C.float
 	startupWindows                      map[uintptr]*viewportWindow
 	created, destroyed, failed          int
@@ -483,18 +484,26 @@ func overlayPlatformFrame(io *imgui.IO, width, height int, viewports bool) float
 		}
 		platform.focused = focused
 	}
+	g := platform.main.seen.geom
+	width, height = max(1, width), max(1, height)
+	w, h := max(1, g.width), max(1, g.height)
+	unit := float32(1)
+	if platform.pixels {
+		unit = float32(width) / float32(w)
+	}
 	for _, event := range events {
 		if event.id != 1 && !overlayWindowAlive(event.id) {
 			continue
 		}
+		event.x, event.y = event.pixels(unit)
 		event.apply(io, viewports)
 	}
 	now := float64(C.glfwGetTime())
 	io.SetDeltaTime(overlayFrameDelta(now, platform.lastFrame))
 	platform.lastFrame = now
-	g := platform.main.seen.geom
-	width, height = max(1, width), max(1, height)
-	w, h := max(1, g.width), max(1, g.height)
+	if platform.pixels {
+		w, h = C.int(width), C.int(height)
+	}
 	io.SetDisplaySize(imgui.NewVec2(float32(w), float32(h)))
 	io.SetDisplayFramebufferScale(imgui.NewVec2(float32(width)/float32(w), float32(height)/float32(h)))
 	return float32(g.scale)
@@ -512,6 +521,14 @@ func overlayWindowAlive(id uintptr) bool {
 		}
 	}
 	return false
+}
+
+// pixels is where the mouse is in pixels, of which a unit of the window has so many.
+func (e overlayEvent) pixels(unit float32) (x, y C.double) {
+	if e.kind != C.ov_cursor {
+		return e.x, e.y
+	}
+	return e.x * C.double(unit), e.y * C.double(unit)
 }
 
 func (e overlayEvent) apply(io *imgui.IO, viewports bool) {

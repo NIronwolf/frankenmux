@@ -11,7 +11,6 @@ import "C"
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -26,7 +25,7 @@ import (
 
 // Sizes at 100% display scaling.
 const (
-	titleHigh   = 50  // One row.
+	titleHigh   = 52  // One row.
 	foldersWide = 300 // The folders, at the right.
 	browseLeast = 760 // A narrower window gets a smaller list.
 )
@@ -134,25 +133,20 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
-	k = min(k, w/browseLeast)
+	k = setScale(min(k, w/browseLeast))
 	rowScale = k
-	small := k * panelFont / barFont
-	imgui.CurrentStyle().SetFontScaleDpi(small)
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 4*k))
+	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(10*k, 5*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(10*k, 8*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, 6*k))
 	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
 	defer imgui.PopStyleVarV(4)
-	imgui.PushStyleColorVec4(imgui.ColWindowBg, panelBack)
-	imgui.PushStyleColorVec4(imgui.ColPopupBg, imgui.NewVec4(.1, .1, .1, 1))
-	defer imgui.PopStyleColorV(2)
 	const flags = imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoMove | imgui.WindowFlagsNoSavedSettings |
 		imgui.WindowFlagsNoNav | imgui.WindowFlagsNoBringToFrontOnFocus | imgui.WindowFlagsNoFocusOnAppearing
 	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
 	imgui.BeginV("titles", nil, flags)
 	defer imgui.End()
-	o.placed = append(o.placed, barRect{0, 0, float64(w), float64(h)})
+	o.cover(0, 0, w, h)
 
 	l.typing, l.dropDown = false, false
 	gap, line := imgui.CurrentStyle().ItemSpacing().X, imgui.FrameHeight()
@@ -185,8 +179,7 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 		imgui.EndChild()
 
 		imgui.SetCursorPos(imgui.NewVec2(w-side-10*k, top))
-		imgui.AlignTextToFramePadding()
-		text(textBright, "Folders")
+		textIn(faceHeading, line, textBright, "Folders")
 		add := barButton{label: "Add folder...", key: keyAddFolder, name: "Add folder"}
 		imgui.SetCursorPos(imgui.NewVec2(w-10*k-add.space().X, top))
 		o.button(add, 0)
@@ -198,9 +191,9 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 
 	low := h - 8*k - line
 	settings := barButton{label: "Settings...", key: keySettings, name: "Settings"}
-	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files"}
-	marked := barButton{label: markedLabel(len(l.marks), l.size), key: keyMarkedFiles, name: "Marked files"}
-	help, full := barButton{label: "?", shortcut: "?", key: keyHelp}, barButton{glyph: glyphFull, shortcut: "F11", key: keyFullscreen}
+	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files", dead: l.choosing}
+	marked := barButton{label: markedLabel(len(l.marks), l.size), key: keyMarkedFiles, name: "Marked files", dead: len(l.marks) == 0}
+	help, full := barButton{label: "?", shortcut: "?", key: keyHelp}, barButton{glyph: glyphFull, shortcut: "F11", key: keyFullscreen, cap: true}
 	at := w - 10*k - help.space().X - gap - full.space().X
 	if l.settable {
 		at -= settings.space().X + gap
@@ -212,13 +205,9 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	imgui.PopClipRect()
 	if len(l.browseState.folders) > 0 && !l.cleaning {
 		imgui.SetCursorPos(imgui.NewVec2(at-2*gap-files.space().X-marked.space().X, low))
-		imgui.BeginDisabledV(len(l.marks) == 0)
 		o.button(marked, 0)
-		imgui.EndDisabled()
 		imgui.SetCursorPos(imgui.NewVec2(at-gap-files.space().X, low))
-		imgui.BeginDisabledV(l.choosing)
 		o.button(files, 0)
-		imgui.EndDisabled()
 	}
 	imgui.SetCursorPos(imgui.NewVec2(at, low))
 	if l.settable {
@@ -238,7 +227,7 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking || buildShown.list.open || l.connect.id != 0
 	if l.covered { // A press anywhere is for it, or closes it.
 		l.typing = true
-		o.items = append(o.items, barRect{0, 0, float64(w), float64(h)})
+		o.items = append(o.items, pixelRect(0, 0, w, h))
 	}
 }
 
@@ -246,48 +235,28 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 func (o *overlay) noFolders(w, h, k float32) {
 	l := &titlesShown
 	y := o.middle(0, h/2-80*k, w, k) + 12*k
-	add := barButton{label: "Add folder...", key: keyAddFolder, name: "Add folder"}
-	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files"}
+	add := barButton{label: "Add folder...", key: keyAddFolder, name: "Add folder", main: true}
+	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files", dead: l.choosing}
 	gap := imgui.CurrentStyle().ItemSpacing().X
 	imgui.SetCursorPos(imgui.NewVec2((w-add.space().X-gap-files.space().X)/2, y))
 	o.button(add, 0)
 	imgui.SameLine()
-	imgui.BeginDisabledV(l.choosing)
 	o.button(files, 0)
-	imgui.EndDisabled()
 }
 
 // middle writes what there is instead of titles, around the middle of a place that is wide
 // and begins at x. It returns where it ends.
 func (o *overlay) middle(x, y, wide, k float32) float32 {
-	draw, font := imgui.WindowDrawList(), imgui.CurrentFont()
-	clip := imgui.NewVec4(x, 0, x+wide, imgui.CurrentIO().DisplaySize().Y)
-	for i, s := range strings.Split(titlesShown.browseState.middle, "\n") {
-		letter, color := 1*barFont*k, textDim
-		if i == 0 {
-			letter, color = 1.5*barFont*k, textBright
-		}
-		box := font.CalcTextSizeA(letter, math.MaxFloat32, wide*.9, s)
-		draw.AddTextFontPtrV(font, letter, imgui.NewVec2(x+max(0, wide-box.X)/2, y), imgui.ColorU32Vec4(color), s, wide*.9, &clip)
-		y += box.Y + 8*k
-	}
-	return y
+	return centered(imgui.WindowDrawList(), x+wide/2, y, wide*.9, strings.Split(titlesShown.browseState.middle, "\n")...)
 }
 
 // pushField has fields and drop-downs look like places to put something in.
 func pushField(k float32) {
-	imgui.PushStyleVarFloat(imgui.StyleVarFrameBorderSize, max(1, k))
-	imgui.PushStyleVarFloat(imgui.StyleVarFrameRounding, 3*k)
-	imgui.PushStyleColorVec4(imgui.ColBorder, imgui.NewVec4(.4, .4, .4, 1))
-	imgui.PushStyleColorVec4(imgui.ColFrameBg, imgui.NewVec4(.08, .08, .08, 1))
-	imgui.PushStyleColorVec4(imgui.ColFrameBgHovered, imgui.NewVec4(.18, .18, .18, 1))
-	imgui.PushStyleColorVec4(imgui.ColFrameBgActive, imgui.NewVec4(.08, .08, .08, 1))
+	imgui.PushStyleVarFloat(imgui.StyleVarFrameBorderSize, hairline())
+	imgui.PushStyleVarFloat(imgui.StyleVarFrameRounding, buttonRound*k)
 }
 
-func popField() {
-	imgui.PopStyleVarV(2)
-	imgui.PopStyleColorV(4)
-}
+func popField() { imgui.PopStyleVarV(2) }
 
 // listTools is the search, the sorting and the filter, over the list and the folders.
 func (o *overlay) listTools(k float32) {
@@ -420,11 +389,12 @@ func (o *overlay) form(w, h, k float32) {
 	if f.was != "" {
 		title, ok = "Edit folder###form", "Save"
 	}
-	defer pushDialog(560, w, h, k)()
-	if !imgui.BeginPopupModalV(title, nil, dialogFlags) {
+	open, end := beginDialog(title, 560, w, h, k)
+	defer end()
+	if !open {
 		return
 	}
-	defer imgui.EndPopup()
+	k = look.k
 	if f.id == 0 {
 		imgui.CloseCurrentPopup()
 		return
@@ -459,12 +429,11 @@ func (o *overlay) form(w, h, k float32) {
 	imgui.SameLine()
 	l.onButton = false
 	button := func(b barButton, off bool) {
-		imgui.BeginDisabledV(off)
+		b.dead = off
 		now := l.edit.Folder
 		l.entered.Store(&now) // Before the click.
 		o.button(b, 0)
 		l.onButton = l.onButton || imgui.IsItemFocused()
-		imgui.EndDisabled()
 	}
 	button(browse, l.choosing || f.busy)
 
@@ -488,15 +457,13 @@ func (o *overlay) form(w, h, k float32) {
 	}
 
 	if f.problem != "" || f.busy {
-		color, s := amber, f.problem
 		if f.busy {
-			color, s = textDim, "Looking at the folder..."
+			wrapped(textDim, "Looking at the folder...")
+		} else {
+			notice(false, f.problem)
 		}
-		imgui.PushTextWrapPosV(0)
-		text(color, s)
-		imgui.PopTextWrapPos()
 	}
-	add, cancel := barButton{label: ok, key: keyFormAdd, name: "Form add"}, barButton{label: "Cancel", key: keyFormCancel, name: "Form cancel"}
+	add, cancel := barButton{label: ok, key: keyFormAdd, name: "Form add", main: true}, barButton{label: "Cancel", key: keyFormCancel, name: "Form cancel"}
 	imgui.SetCursorPosX(imgui.WindowWidth() - 16*k - add.space().X - imgui.CurrentStyle().ItemSpacing().X - cancel.space().X)
 	button(add, f.busy)
 	imgui.SameLine()
@@ -570,18 +537,16 @@ func (o *overlay) title1(i int, k float32) bool {
 	if clicked {
 		click(keyOpenTitle)
 	}
-	draw, font := imgui.WindowDrawList(), imgui.CurrentFont()
+	draw := imgui.WindowDrawList()
 	switch {
 	case i == l.at:
-		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(rowHovered), 4*k, 0)
+		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(selectedBack), buttonRound*k, 0)
+		draw.AddRectFilledV(at, imgui.NewVec2(at.X+3.5*k, to.Y), imgui.ColorU32Vec4(white), buttonRound*k, imgui.DrawFlagsRoundCornersLeft)
 	case hovered:
-		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(rowShown), 4*k, 0)
-	}
-	if i == l.at {
-		draw.AddRectFilled(at, imgui.NewVec2(at.X+3*k, to.Y), imgui.ColorU32Vec4(amber))
+		draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(cardBack), buttonRound*k, 0)
 	}
 
-	done := barButton{label: "Mark as done", key: keyDoneTitle, on: f.Done, room: "Mark as done", name: "Done " + f.Key}
+	done := barButton{label: "Mark as done", key: keyDoneTitle, on: f.Done, kept: true, room: "Mark as done", keyRoom: "D", cap: true, name: "Done " + f.Key}
 	if f.Done {
 		done.label = "Done"
 	}
@@ -596,30 +561,25 @@ func (o *overlay) title1(i int, k float32) bool {
 	if f.Seen && !f.Done {
 		state = "Looked at"
 	}
-	stateWide := imgui.CalcTextSize("Looked at").X
-	draw.AddTextVec2(imgui.NewVec2(right-stateWide-10*k, at.Y+(high-2*k-imgui.FontSize())/2), imgui.ColorU32Vec4(textDim), state)
+	stateWide := faceText.wide("Looked at")
+	faceText.write(draw, right-stateWide-10*k, at.Y+(high-2*k)/2, textDim, state)
 
 	bright, dim := textBright, textDim
 	if f.Done {
-		bright, dim = textDim, imgui.NewVec4(.5, .5, .5, 1)
+		bright = textDone
 	}
 	draw.PushClipRectV(at, imgui.NewVec2(right-stateWide-18*k, to.Y), true)
 	defer draw.PopClipRect()
-	x, y := at.X+12*k, at.Y+4*k
-	draw.AddTextFontPtr(font, barFont*k, imgui.NewVec2(x, y), imgui.ColorU32Vec4(bright), f.Name)
+	x, y := at.X+14*k, at.Y+15*k
+	faceTitle.write(draw, x, y, bright, f.Name)
 	if f.Year > 0 {
-		x += font.CalcTextSizeA(barFont*k, math.MaxFloat32, 0, f.Name).X + 8*k
-		draw.AddTextFontPtr(font, barFont*k, imgui.NewVec2(x, y), imgui.ColorU32Vec4(dim), fmt.Sprint(f.Year))
+		faceYear.write(draw, x+faceTitle.wide(f.Name)+8*k, y, dim, fmt.Sprint(f.Year))
 	}
-	x, y = at.X+12*k, y+22*k
+	y = at.Y + 36*k
 	facts := versionsText(f)
-	draw.AddTextVec2(imgui.NewVec2(x, y), imgui.ColorU32Vec4(dim), facts)
+	faceText.write(draw, x, y, dim, facts)
 	if f.Easy != "" {
-		color := amber
-		if f.Done {
-			color = dim
-		}
-		draw.AddTextVec2(imgui.NewVec2(x+max(150*k, imgui.CalcTextSize(facts).X+14*k), y), imgui.ColorU32Vec4(color), f.Easy)
+		faceText.write(draw, x+max(150*k, faceText.wide(facts)+14*k), y, bright, f.Easy)
 	}
 	return hovered
 }
@@ -630,19 +590,21 @@ func (o *overlay) folders(k float32) {
 	for i, f := range l.browseState.folders[:min(mostFolders, len(l.browseState.folders))] {
 		imgui.PushTextWrapPosV(0)
 		text(textBright, f.Path)
-		facts := kindName(f.Kind) + ", "
 		if f.Main {
-			facts += "Main library, "
+			mainWord()
 		}
+		facts := kindName(f.Kind) + ", "
 		color := textDim
 		if f.Problem {
-			color = amber
+			color = textBad
 		}
 		text(color, facts+folderText(f))
 		imgui.PopTextWrapPos()
+		imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 3*k))
 		o.button(barButton{label: "Edit...", key: keyFolderEdit + i, name: fmt.Sprint("Edit ", i)}, 0)
 		imgui.SameLine()
 		o.button(barButton{label: "Remove", key: keyFolderDrop + i, name: fmt.Sprint("Remove ", i)}, 0)
+		imgui.PopStyleVar()
 		imgui.Dummy(imgui.NewVec2(0, 6*k))
 	}
 	o.takeScrollBar()

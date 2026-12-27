@@ -253,9 +253,6 @@ func TestSoundTracks(t *testing.T) {
 		var tags []string
 		for _, tag := range got[i].format.tags() {
 			tags = append(tags, tag.text)
-			if (tag.kind == tagLossy || tag.kind == tagLossless || tag.kind == tagObjects) && tag.tip == "" {
-				t.Errorf("nothing says what %s is", tag.text)
-			}
 		}
 		f := got[i].format
 		if got[i].id != (trackID{2, i}) || got[i].name != want.name || f.facts() != want.facts || f.card() != want.card || strings.Join(tags, "|") != want.tags || f.lossless != want.lossless {

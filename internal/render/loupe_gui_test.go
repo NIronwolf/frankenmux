@@ -20,8 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/AllenDang/cimgui-go/imgui"
 )
 
 // loupeClip is a film of 16 x 9 cells of 80 x 60 with a color each in a canvas of 1280x720:
@@ -116,7 +114,7 @@ func TestLoupe(t *testing.T) {
 			clear(places)
 			frameHook = func(w, h int, rgba []byte) {
 				frameHook = nil
-				f := loupeFrame{RGBA: image.NewRGBA(image.Rect(0, 0, w, h)), places: maps.Clone(places), bar: ov.bar, unit: float64(imgui.CurrentIO().DisplayFramebufferScale().X)}
+				f := loupeFrame{RGBA: image.NewRGBA(image.Rect(0, 0, w, h)), places: maps.Clone(places), bar: ov.bar, unit: float64(look.unit)}
 				for y := range h {
 					copy(f.Pix[y*f.Stride:(y+1)*f.Stride], rgba[(h-1-y)*w*4:])
 				}
@@ -170,7 +168,8 @@ func TestLoupe(t *testing.T) {
 			for dy := -40; dy <= 40; dy += 5 {
 				x, y := canvas[0]+dx, canvas[1]+dy
 				px, py := in.Min.X+in.Dx()/2+dx*times, in.Min.Y+in.Dy()/2+dy*times
-				if margin := func(v, cell int) int { return min(v%cell, cell-1-v%cell) }; !image.Pt(px, py).In(in.Inset(60)) || margin(x, 80) < 3 || margin(y-90, 60) < 3 || y > 90+225 && y < 90+295 || image.Pt(px, py).In(f.pixels("place 1").Inset(-1)) { // There are the fine lines, and what I shows.
+				if margin := func(v, cell int) int { return min(v%cell, cell-1-v%cell) }; !image.Pt(px, py).In(in.Inset(60)) || margin(x, 80) < 3 || margin(y-90, 60) < 3 || y > 90+225 && y < 90+295 || image.Pt(px, py).In(f.pixels("place 1").Inset(-1)) ||
+					image.Pt(px, py).In(f.pixels("loupe value").Inset(-1)) || image.Pt(px, py).In(f.pixels("loupe ticket").Inset(-1)) { // There are the fine lines, and what I shows.
 					continue
 				}
 				want := color.RGBA{uint8(40 + 12*(x/80)), uint8(40 + 20*((y-90)/60)), uint8(blues[filepath.Base(file)]), 255}
@@ -258,7 +257,8 @@ func TestLoupe(t *testing.T) {
 	cover := []image.Rectangle{f.pixels("loupe 1").Inset(-px(4)), f.pixels("ticket 0").Inset(-1), f.pixels("ticket 1").Inset(-1)}
 	for y := range f.Rect.Dy() {
 		for x := range f.Rect.Dx() - beside { // The lengths of the files come into the panel meanwhile.
-			if f.RGBAAt(x, y) != before.RGBAAt(x, y) && !slices.ContainsFunc(cover, func(r image.Rectangle) bool { return image.Pt(x, y).In(r) }) {
+			// Letters can differ by a hair where ImGui has moved them in its texture.
+			if !within(f.RGBAAt(x, y), before.RGBAAt(x, y), 2) && !slices.ContainsFunc(cover, func(r image.Rectangle) bool { return image.Pt(x, y).In(r) }) {
 				changed = changed.Union(image.Rect(x, y, x+1, y+1))
 			}
 		}
@@ -485,11 +485,11 @@ func TestLoupe(t *testing.T) {
 	point(px(140), px(120))
 	tickets("near one of them", true)
 	save("loupe-corner")
-	point(px(180), px(120))
+	point(px(190), px(120))
 	tickets("a little away", true)
 	point(640, 400)
 	tickets("back in the middle", false)
-	point(px(180), px(120))
+	point(px(190), px(120))
 	tickets("a little away, from there", false)
 	point(1280-px(140), 720-px(120))
 	tickets("in a lower corner", false)

@@ -224,27 +224,29 @@ func popoutFrame() {
 	}
 	imgui.SetCurrentContext(pop.ctx)
 	io := imgui.CurrentIO()
-	o.feed(io, events)
 	unit := float32(s.fw) / float32(s.w)
+	o.feed(io, events, unit)
 	io.SetDeltaTime(overlayFrameDelta(now, pop.last))
-	io.SetDisplaySize(imgui.NewVec2(float32(s.w), float32(s.h)))
-	io.SetDisplayFramebufferScale(imgui.NewVec2(unit, unit))
+	io.SetDisplaySize(imgui.NewVec2(float32(s.fw), float32(s.fh))) // In pixels, as the main window.
+	io.SetMouseDragThreshold(6 * unit)
 	pop.last = now
 	gl3.NewFrame()
 	imgui.NewFrame()
 	o.placed, o.items, o.stepAt = nil, nil, nil
-	w, h, k := float32(s.w), float32(s.h), float32(s.scale)/unit
+	w, h, k := float32(s.fw), float32(s.fh), float32(s.scale)
+	look.fonts, look.unit = o.fonts, unit
 	if o.bar.browse || len(o.panel.rows) == 0 {
 		o.buildAway(w, h, k)
 	} else {
 		o.buildPanel(w, h, 0, 0, 0, 0, io.DisplaySize(), k)
 	}
 	if pop.seen.dialog { // As the main window is behind it.
-		imgui.ForegroundDrawListViewportPtr().AddRectFilled(imgui.NewVec2(0, 0), io.DisplaySize(), imgui.ColorU32Vec4(imgui.NewVec4(0, 0, 0, .55)))
+		imgui.ForegroundDrawListViewportPtr().AddRectFilled(imgui.NewVec2(0, 0), io.DisplaySize(), imgui.ColorU32Vec4(veil))
 	}
 	imgui.Render()
-	C.popout_clear(s.fw, s.fh)
+	C.popout_clear(s.fw, s.fh, C.float(pageBack.X), C.float(pageBack.Y), C.float(pageBack.Z))
 	gl3.RenderDrawData(imgui.CurrentDrawData())
+	readFrame(popoutHook, int(s.fw), int(s.fh))
 	C.popout_swap(window)
 	o.settle = max(0, o.settle-1)
 	popoutBack()
@@ -253,7 +255,7 @@ func popoutFrame() {
 }
 
 // feed gives ImGui what the mouse did. While a dialog is open in the main window that comes first.
-func (o *overlay) feed(io *imgui.IO, events []popEvent) {
+func (o *overlay) feed(io *imgui.IO, events []popEvent, unit float32) {
 	away := func() { io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32) }
 	if pop.seen.dialog {
 		away()
@@ -264,7 +266,7 @@ func (o *overlay) feed(io *imgui.IO, events []popEvent) {
 		}
 		switch e.kind {
 		case C.pop_cursor:
-			io.AddMousePosEvent(e.x, e.y)
+			io.AddMousePosEvent(e.x*unit, e.y*unit)
 		case C.pop_leave:
 			away()
 		case C.pop_scroll:
@@ -289,14 +291,12 @@ func popoutInit() bool {
 	io := imgui.CurrentIO()
 	io.SetConfigFlags(imgui.ConfigFlagsNoKeyboard)
 	io.SetIniFilename("")
-	io.Fonts().AddFontDefaultVector()
 	if !gl3.InitV("#version 330") {
 		fmt.Fprintln(os.Stderr, "the panel gets no window of its own: ImGui's OpenGL part did not start there")
 		imgui.DestroyContextV(ctx)
 		return false
 	}
-	imgui.StyleColorsDark()
-	imgui.CurrentStyle().SetFontSizeBase(barFont)
+	pop.o.fonts = startLook()
 	pop.ctx = ctx
 	pop.seen = popSeen{buildShown.list.sign, ov.dialogOpen(), ov.fade}
 	pop.o.window, pop.o.fade = true, ov.fade
@@ -366,6 +366,9 @@ func mainMinimizes() (auto, gone bool) {
 	w := unsafe.Pointer(C.main_window())
 	return C.popout_attribute(w, C.GLFW_AUTO_ICONIFY) != 0, C.popout_attribute(w, C.GLFW_ICONIFIED) != 0
 }
+
+// maximizeMain is for GUI tests too.
+func maximizeMain() { C.glfwMaximizeWindow((*C.GLFWwindow)(C.main_window())) }
 
 func popoutPointer() (x, y float64, inside bool) {
 	if pop.window == nil {

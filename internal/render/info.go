@@ -14,7 +14,8 @@ const keyInfo = 73 // I
 
 // releaseInfo is what is shown about one side. What is not known is empty.
 type releaseInfo struct {
-	number       string
+	ticket       int    // The version's number,
+	number       string // and in words.
 	title        string // The film's, as the file has it.
 	file, folder string
 	facts        string // releaseFacts.
@@ -32,7 +33,7 @@ func newReleaseInfo(path string, r panelRow) releaseInfo {
 	if facts == "" {
 		facts = "Reading..."
 	}
-	return releaseInfo{number: fmt.Sprintf("Version %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
+	return releaseInfo{ticket: r.number, number: fmt.Sprintf("Version %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
 }
 
 // soundInfo names the selected sound track. silent is that the player has it off.

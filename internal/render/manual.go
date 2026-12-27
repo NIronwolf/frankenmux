@@ -205,8 +205,8 @@ type barState struct {
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
 
-// barButton is a button and the key it stands for. Its face is a sign, a word or both,
-// and turns into the shortcut in place.
+// barButton is a button and the key it stands for. Its face is a sign, a word or both. The key is
+// beside that, or it takes its place while the shortcuts are shown.
 type barButton struct {
 	label    string
 	glyph    glyph
@@ -214,9 +214,14 @@ type barButton struct {
 	key      int    // 0 does nothing.
 	on       bool   // Marked as the choice in force.
 	kept     bool   // That is one for the final file.
+	main     bool   // The one that goes on, of those together.
+	bad      bool   // It deletes, or says that something is marked for that.
 	off      bool   // Its key does nothing at the moment.
+	dead     bool   // It cannot be pressed at all.
 	below    bool   // On a row of its own, for want of room.
-	room     string // Another face it can have: there is always room for it.
+	cap      bool   // There is room for the key.
+	room     string // Another word it can have: there is always room for it,
+	keyRoom  string // and for this key.
 	name     string // For the GUI tests, where the shortcut does not name it.
 }
 

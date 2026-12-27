@@ -41,7 +41,6 @@ const (
 type subtitleKind struct {
 	short string
 	kind  string // Text or picture.
-	about string
 	clip  string // What ffmpeg does to put it into Matroska.
 }
 
@@ -51,22 +50,22 @@ const (
 )
 
 var subtitleKinds = map[string]subtitleKind{
-	"subrip":            {"SRT", subtitleText, "SRT is plain text with times. The player chooses font and place.", "copy"},
-	"ass":               {"ASS", subtitleText, "ASS is text with its own fonts, colors and places.", "copy"},
-	"ssa":               {"SSA", subtitleText, "SSA is an older ASS: text with its own fonts, colors and places.", "copy"},
-	"webvtt":            {"WebVTT", subtitleText, "WebVTT is the text format of streaming services and web pages.", "srt"},
-	"mov_text":          {"MP4 text", subtitleText, "This is the text format of MP4 files.", "srt"},
-	"text":              {"Plain text", subtitleText, "This is text with times and nothing else.", "srt"},
-	"hdmv_pgs_subtitle": {"PGS", subtitlePicture, "PGS is the format of Blu-rays. It is made of pictures, so its look is fixed.", "copy"},
-	"dvd_subtitle":      {"VobSub", subtitlePicture, "VobSub is the format of DVDs. It is made of small pictures, so its look is fixed.", "copy"},
-	"dvb_subtitle":      {"DVB", subtitlePicture, "DVB subtitles are those of digital TV. They are pictures, so their look is fixed.", "copy"},
+	"subrip":            {"SRT", subtitleText, "copy"},
+	"ass":               {"ASS", subtitleText, "copy"},
+	"ssa":               {"SSA", subtitleText, "copy"},
+	"webvtt":            {"WebVTT", subtitleText, "srt"},
+	"mov_text":          {"MP4 text", subtitleText, "srt"},
+	"text":              {"Plain text", subtitleText, "srt"},
+	"hdmv_pgs_subtitle": {"PGS", subtitlePicture, "copy"},
+	"dvd_subtitle":      {"VobSub", subtitlePicture, "copy"},
+	"dvb_subtitle":      {"DVB", subtitlePicture, "copy"},
 }
 
 // separateKinds are those of separate files, by their ending.
 var separateKinds = map[string]subtitleKind{
 	"srt": subtitleKinds["subrip"], "ass": subtitleKinds["ass"], "ssa": subtitleKinds["ssa"], "vtt": subtitleKinds["webvtt"],
 	"sup": subtitleKinds["hdmv_pgs_subtitle"], "idx": subtitleKinds["dvd_subtitle"],
-	"sub": {"SUB", subtitleText, "SUB files without an IDX file are mostly text whose times count pictures.", ""},
+	"sub": {"SUB", subtitleText, ""},
 }
 
 // subtitleIs is what a subtitle track is besides its name.
@@ -193,22 +192,19 @@ func keptFiles(video string, k titles.Keep) (out []subfiles.Track) {
 // tags are those of a track in the panel.
 func (s subtitleIs) tags() (out []cardTag) {
 	if s.short != "" {
-		out = append(out, cardTag{kind: tagSound, text: s.short, tip: s.about})
+		out = append(out, cardTag{kind: tagSubtitles, text: s.short})
 	}
 	if s.kind != "" {
-		out = append(out, cardTag{kind: tagPicture, text: s.kind, tip: map[string]string{
-			subtitleText:    "Text: the player draws the letters, sharp at any size.",
-			subtitlePicture: "Picture: the letters are images with a fixed look.",
-		}[s.kind]})
+		out = append(out, cardTag{kind: tagPlain, text: s.kind})
 	}
 	if s.forced {
-		out = append(out, cardTag{kind: tagForced, text: "Forced", tip: "Only what is needed by someone who understands the sound, such as signs and foreign lines."})
+		out = append(out, cardTag{kind: tagOther, text: "Forced"})
 	}
 	if s.sdh {
-		out = append(out, cardTag{kind: tagSDH, text: "SDH", tip: "For the hearing impaired: with sounds and who is speaking."})
+		out = append(out, cardTag{kind: tagOther, text: "SDH"})
 	}
 	if s.file != "" {
-		out = append(out, cardTag{kind: tagSeparate, text: "Separate file", tip: filepath.Base(s.file)})
+		out = append(out, cardTag{kind: tagPlain, text: "Separate file", says: []tagLine{{"Separate file", tagAbout["Separate file"] + "\n" + filepath.Base(s.file)}}})
 	}
 	return out
 }
@@ -217,7 +213,7 @@ func (s subtitleIs) tags() (out []cardTag) {
 func (s subtitleIs) facts() string {
 	var out []string
 	for _, t := range s.tags() {
-		if t.kind != tagPicture {
+		if t.text != s.kind {
 			out = append(out, t.text)
 		}
 	}

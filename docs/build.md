@@ -112,7 +112,7 @@ It is gone after 1.5 seconds, and stays while I is on, playing or paused. An out
 Stepping does not bring it back. The place is the one that mpv reports for its video; the picture is not searched for bars. The panels of the sound and the subtitles have no outline,
 nor has a build without the `imgui` tag.
 
-`?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
+Buttons have their key on them where there is room. `?` or `/` fades the face of the others into the key, and back. A tap switches; holding the
 key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the picture
 names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Make default` are shown only where the
 key acts: on the versions left and right, and on the track that is heard.
@@ -181,10 +181,10 @@ Folders cannot be changed while a file is being moved to the main library or a f
 If a title comes together from two groups with a picked picture in each, neither pick counts and neither file can be marked until you pick again. The same goes for
 versions from two groups that are compared with each other. What was saved of them stays until then, and a default track too.
 
-**Cleaning up.** In a comparison the card of the version in the main library has a golden edge, and each version has these buttons:
+**Cleaning up.** In a comparison the card of the version in the main library has a star and says *Main library*, and each version has these buttons:
 
-- **Mark for deletion**, and **Unmark** on a marked one, which takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
-  so the mark is there after a restart and in any file manager. Marked versions are dimmed, say so in red, and keep their place in the list. **Del** does the same for the version on the
+- **Mark for deletion**. On a marked one it is red and says **Marked**, and a click takes the mark away. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
+  so the mark is there after a restart and in any file manager. Marked versions are red as a whole and keep their place in the list. **Del** does the same for the version on the
   right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
 - **Move to main library** (**Move to main** where there is little room), if there is a main library for its group and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
   it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
@@ -213,7 +213,7 @@ A log of all this is in the data directory. The rules are in [ADR 0005](decision
 - the folder. The proposed one is the title's folder in the main library, as with **Move to main library**. Without a main library it is that of the version with the picture;
 - in red that the file would have no sound track, if a version has one and none is kept. A commentary alone does not count. **Build** stays off until one is kept.
   **Add playing track** keeps the one in use in the Sound tab, playing or paused, and is there unless that is a commentary. If no version has a sound track the file is built without one, and nothing is said;
-- in amber that no subtitles are kept, though a version has some. The file can be built all the same;
+- in gray that no subtitles are kept, though a version has some. The file can be built all the same;
 - about how large the file gets, how much room there is, and what the program warns of.
 
 The file is first built in the staging folder (`storage.staging_dir` in the settings, see [settings](settings.md)). If that cannot be used the form asks for another one and saves it.
@@ -251,13 +251,13 @@ lists all of them, with the title and year at the top: as the list of titles has
   of real time (not timecode), so at 23.976 a second it goes from 0 to 23. It is that of the picture track: a few seconds at both ends of the file are read for it, in the background and only once.
   Until then the time is what the file says of itself, and the last number is missing; it stays away where the picture rate varies or the times do not fit one rate;
 - colored tags. Picture size, SDR or the kind of HDR, codec and the first sound track (with how many more there are) are read from the file.
-  *Atmos* and *DTS:X* are there if any of its sound tracks has them. Only an outline means that a name says so, but nothing was found in the file.
+  *Atmos* and *DTS:X* are there if any of its sound tracks has them. Without a ground, only with a thin line, a name says so but nothing was found in the file.
   Source (Remux, Blu-ray, WEB-DL, WEBRip, HDTV, DVD), edition and group are only in the file's name, so they are as the name says; what it does not say has no tag;
 - picture rate, bit rate and file size;
-- a golden edge and *Main library* in the same color if it is there, marked or not.
+- a star and *Main library* if it is there, marked or not. The version you picked is green as a whole, a marked one red.
 
 The part of the name that differs is there only where the tags and the running time are the same as those of another version, and while a file is being read.
-Rest the mouse on a card for the whole name and the number of pictures, and on the tag of the sound for what that format is. The bit rate is that of the video;
+Rest the mouse on a card for the whole name and the number of pictures, and on a tag for what it means. The bit rate is that of the video;
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
 as soon as all files are read, and stays that way: marking, renaming and moving change no place and no number, and files that are added later come after the others.
 The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside
@@ -294,9 +294,9 @@ Windows and X11, as long as that display is there. A window that is too large fo
 window and the picture keep their size. What is shown in the last two is the picture you picked, alone, or
 the left one if none is picked; going back, both sides are as they were. The sound panel lists every sound track of
 every version with its language, title, format, channels and bit rate, as far as the file says. The tracks of a version lie on one ground below its number, whether it is
-on the left or right of the picture panel, and its tags. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) have a bright tag with the word *lossless*, the others a dark one, and
-Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what the format is. The track that is heard has a white edge and a loudspeaker;
-what is kept is dark green.
+on the left or right of the picture panel, and its tags. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) have the word *lossless* in their tag, and
+Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what it means. The track that is heard has a white edge and a loudspeaker;
+what is kept is green.
 
 - Down, Up or a click selects a track, which is heard at once at the same moment of the video.
   T or **Flip last two** flips between the last two.

@@ -17,9 +17,6 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 )
 
-// outlineColors are those of the left and right file. White is the line at the split.
-var outlineColors = [2]imgui.Vec4{imgui.NewVec4(.2, .85, 1, 1), imgui.NewVec4(1, .45, .8, 1)}
-
 // outlined is how much of the outline shows now, 0 to 1.
 func (o *overlay) outlined() float32 {
 	switch {
@@ -46,9 +43,8 @@ func (o *overlay) buildOutline(x, y, w, h, k float32) {
 	if k <= 0 {
 		k = 1
 	}
-	unit := imgui.CurrentIO().DisplayFramebufferScale().X
-	snap := func(v float32) float32 { return float32(math.Round(float64(v*unit))) / unit }
-	thick := max(2/unit, snap(2*k))
+	snap := func(v float32) float32 { return float32(math.Round(float64(v))) }
+	thick := max(2, snap(2*k))
 	draw := imgui.BackgroundDrawList()
 	split := x + w*float32(C.split())
 	if o.bar.areas[1] == (area{}) { // One picture alone.
@@ -76,7 +72,7 @@ func (o *overlay) buildOutline(x, y, w, h, k float32) {
 			draw.AddRectFilled(imgui.NewVec2(x1-thick, y0+thick), imgui.NewVec2(x1, y1-thick), col)
 		}
 		ring(0, outlineColors[side])
-		ring(thick, imgui.NewVec4(0, 0, 0, .8))
+		ring(thick, outlineDark)
 		draw.PopClipRect()
 		placed(fmt.Sprint("outline ", side), from, to)
 	}

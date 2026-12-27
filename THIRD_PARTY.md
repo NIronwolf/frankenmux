@@ -81,6 +81,20 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Fonts
+
+The normal player build has these in the program (`internal/render/fonts`, with their license texts).
+All are under the SIL Open Font License 1.1, which allows them inside a GPL program.
+
+| Font | Authors | Source | What we changed |
+| --- | --- | --- | --- |
+| Grenze | Copyright 2019, The Grenze Project Authors | github.com/Omnibus-Type/Grenze | Two weights taken out of the variable font, digits of equal width, tables that we do not need removed |
+| National Park | Copyright 2025 The National Park Project Authors | github.com/benhoepner/National-Park | The same with four weights, and one with only the digit 1 |
+| Routed Gothic | Copyright (c) 2017, Darren Embry, with Reserved Font Name Routed Gothic | webonastick.com/fonts/routed-gothic | Nothing. The name is reserved, so a changed file could not keep it; the program takes the digit 1 from National Park when it draws |
+
+`scripts/fonts.py` makes the changed files. `make license` fails if a font is there without its license text.
+A binary release must ship the three license texts; `scripts/windows-app.ps1` copies them.
+
 ## GLFW
 
 zlib licence, which is GPL-compatible. `make wipe` on Linux links an **altered** GLFW 3.5.1 statically: the official source plus

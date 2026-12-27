@@ -9,8 +9,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/AllenDang/cimgui-go/imgui"
 )
 
 // The outline of what each file covers of the film, with the ordinary main loop: for two
@@ -81,7 +79,7 @@ func TestOutlineOnPause(t *testing.T) {
 		t.Helper()
 		l, r, n := there()
 		var unit float64
-		currentRenderer.call(func() { unit = float64(imgui.CurrentIO().DisplayFramebufferScale().X) })
+		currentRenderer.call(func() { unit = float64(look.unit) })
 		_, _, percent, _ := windowState()
 		w := 427 * percent / 100 / unit // At 100% the left file has its own size.
 		h := w * 9 / 16

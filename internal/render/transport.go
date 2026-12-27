@@ -112,7 +112,7 @@ func rowButtons(b barState) (left, right []barButton) {
 	}...)
 	if !b.sound && !b.subtitles {
 		// In the mode the button locks the pair, as Enter does.
-		sync := barButton{label: "Sync", glyph: lockGlyph(b.locked), shortcut: "Y", key: keyManualSync, room: "Enter"}
+		sync := barButton{label: "Sync", glyph: lockGlyph(b.locked), shortcut: "Y", key: keyManualSync, room: "Sync", keyRoom: "Enter"}
 		if b.manual {
 			sync.label, sync.shortcut, sync.key = "Lock", "Enter", keySetAnchor
 		}
