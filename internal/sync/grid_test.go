@@ -132,6 +132,36 @@ func TestSampledOddConstantRate(t *testing.T) {
 	}
 }
 
+// Evenly spaced windows fit a rate one picture per window spacing off almost as well,
+// and the rounding of the times can put the windows' own rates nearer to that one. A
+// standard rate has to win at every length; a real odd rate as near must stay.
+func TestSampledStandardRateAtAnyLength(t *testing.T) {
+	for _, rate := range []float64{ntsc(), 24, 30000. / 1001, 60000. / 1001} {
+		wrong := 0
+		for minutes := 90.; minutes < 150; minutes++ {
+			// Times start anywhere within a millisecond and, as in some real files,
+			// can be a millisecond off.
+			shift := math.Mod(minutes, 10) * 1e-4
+			pts := film(int(minutes*60*rate), rate, .001, func(i int, t float64) (float64, bool) {
+				return t + shift + float64(i*7919%11)*1e-4, false
+			})
+			if g := MeasureWindows(sample(pts), 0); g.Rate != rate {
+				wrong++
+				t.Logf("%.3f, %.0f minutes: measured %.6f", rate, minutes, g.Rate)
+			}
+		}
+		if wrong > 0 {
+			t.Errorf("%.3f: %d lengths measured wrong", rate, wrong)
+		}
+	}
+	for _, rate := range []float64{23.97622, 23.9998} {
+		pts := film(int(3*3600*rate), rate, .001, nil)
+		if g := MeasureWindows(sample(pts), 0); math.Abs(g.Rate/rate-1) > 3e-7 {
+			t.Errorf("odd rate %v measured as %.8f", rate, g.Rate)
+		}
+	}
+}
+
 func TestSampledLateFirstPicture(t *testing.T) {
 	// The first picture shows at once; the next comes three pictures later and
 	// the film runs on the grid from there.

@@ -22,7 +22,9 @@ window is the run-up plus about 4 seconds of picture, not the file.
   windows are unwrapped onto one grid, nearest first, which turns the precision of a
   4-second window (about 0.003 %) into the precision of the whole file (about
   0.00001 % on a feature). The rate is snapped to a standard rate only when the whole
-  sample sits within a quarter picture of it. The advertised label is never used for
+  sample sits within a quarter picture of it, or when it fits the sample as well as the
+  rate found: the windows are evenly spaced, so a rate one picture per window spacing
+  off fits almost as well as the true one. The advertised label is never used for
   anything but the comparison.
 - **Tolerance is in pictures.** A file is usable for anchored sync when every measured
   picture is within a quarter picture of its grid point at the rate used

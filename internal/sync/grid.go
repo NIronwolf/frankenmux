@@ -78,6 +78,7 @@ const (
 
 	minRun        = 8      // Fewest pictures a window or scan needs to say anything.
 	windowRateTol = 2.5e-4 // Largest relative disagreement between windows' own rates.
+	nearTie       = 1.5    // Two rates whose squared errors are within this factor fit equally well.
 	jitterFloor   = .003   // Interval deviation always read as mux rounding.
 )
 
@@ -318,6 +319,12 @@ func MeasureWindows(ws []Window, declared int) Grid {
 		sets[i] = p.a.kept
 	}
 	rate := refineRate(r0, t0, sets)
+	// The windows are evenly spaced, so a rate that is one picture per window spacing off
+	// fits them almost as well. A standard rate that fits as well as the one found is
+	// the right one.
+	if s, ok := nearestStandard(rate); ok && gridDrift2(s, t0, sets) <= nearTie*gridDrift2(rate, t0, sets) {
+		rate = s
+	}
 	// Common-grid check: every picture of every window within tolerance.
 	drift := gridDrift(rate, t0, sets, rate)
 	if len(parts) > 1 && drift > Tolerance(rate) {
@@ -410,7 +417,7 @@ func refineRate(r0, t0 float64, sets [][]float64) float64 {
 		for k := range costs {
 			lo := k == 0 || costs[k] <= costs[k-1]
 			hi := k == len(costs)-1 || costs[k] < costs[k+1]
-			if !lo || !hi || costs[k] > 1.5*best+1e-12 {
+			if !lo || !hi || costs[k] > nearTie*best+1e-12 {
 				continue
 			}
 			if d := math.Abs(float64(k)*step - sigma); d < dist {
