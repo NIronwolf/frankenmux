@@ -412,8 +412,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		case keySettingsSave:
 			if b.connect.id != 0 {
-				c := enteredConnect()
-				b.savedConnect(c, s.radarr.Save(c))
+				b.saveSettings(enteredConnect(), enteredRaw(), s.radarr.Save)
 			}
 		case keySettingsCancel:
 			b.connect = connectForm{}

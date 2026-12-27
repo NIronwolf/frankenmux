@@ -123,9 +123,11 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   held by a click, and left alone by the row, the panels and a double click, which maximizes the window.
   And `TestInfoOverFilm` (visible, about 10 seconds, only with the `imgui` tag): what I shows over the picture, its place
   in every window size and in full screen, and the mouse going through it.
-  And `TestLoupe` (visible, about a minute, only with the `imgui` tag, on a display of 2560x1440): the loupe in the pixels of the window. The right version,
+  And `TestLoupe` (visible, about three minutes, only with the `imgui` tag, on a display of 2560x1440): the loupe in the pixels of the window. The right version,
   the left one with Shift, the same place in files of different size, with and without bars, the wheel, the colors in SDR and HDR, the versions' numbers in the
-  corners, nothing else changed, what takes it away, and playback with and without it.
+  corners, nothing else changed, what takes it away, and playback with and without it. A smaller file as in the picture and with its raw pixels,
+  each a square of one color, with the picture unchanged, and for a cropped, a rotated and an anamorphic file and at the edge of black bars;
+  none in playback, and the right picture on both sides and in the loupe after 40 rounds of steps, jumps, playing and pausing at different moments.
   And `TestDropFiles` (visible, about 10 seconds, only with the `imgui` tag): from an empty window to five versions by
   files and a folder dropped, one side, full screen, and playback going on meanwhile. The drops are made up, without a second program.
   And `TestBrowseTitles` (visible, about 30 seconds, only with the `imgui` tag): the list of titles from the empty state on, a
@@ -137,7 +139,7 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestBuildForm` (visible, about 20 seconds, only with the `imgui` tag): a final file built through the form from two generated versions with an offset, with
   the staging folder asked for, a refused track, wrong and taken names, a cancelled build, another title and the question before quitting meanwhile, and
   the originals markable only afterwards; and that the form waits for the sync. The system's folder chooser is replaced.
-  And `TestRadarr` (visible, about 30 seconds, only with the `imgui` tag): the settings form, and what the panel and the list of final files say of
+  And `TestRadarr` (visible, about 30 seconds, only with the `imgui` tag): the settings form, with the choice for the loupe, and what the panel and the list of final files say of
   a version and a built file, with the button that sets the film to unmonitored, the rescan after the build and the line when one fails, against a Radarr made up for the test on this computer.
   And `TestPanelWindow` (visible, about 30 seconds, only with the `imgui` tag): the panel in a window of its own, out and back on each tab, by C and
   with a title closed and opened, the page with the marked files and back, the main window's size through all of it, and what is remembered. `TestPanelWindowRealKeys` (about 30 seconds): the keys, typing and the

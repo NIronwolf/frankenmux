@@ -17,6 +17,8 @@ const keyLoupe = 76 // L
 type loupeLook struct {
 	Times int `json:"times,omitempty"` // A pixel of the canvas is this many pixels of the screen wide.
 	Size  int `json:"size,omitempty"`  // Its width and height at 100% display scaling.
+	// While the film is paused each pixel of the file is a square, also of one that is smaller than the canvas and so scaled in the picture.
+	Raw bool `json:"raw,omitempty"`
 }
 
 // loupeNow is the look in force: written by the window thread, read by the render owner.
@@ -45,7 +47,8 @@ func (l loupeLook) fit() loupeLook {
 	for i+1 < len(loupeSteps) && loupeSteps[i+1] <= l.Times {
 		i++
 	}
-	return loupeLook{loupeSteps[i], max(loupeLeastSize, min(loupeMost, l.Size))}
+	l.Times, l.Size = loupeSteps[i], max(loupeLeastSize, min(loupeMost, l.Size))
+	return l
 }
 
 // turned is the look after the wheel went on by so many steps, up being more.
@@ -95,6 +98,48 @@ func loupeSpan(at, n, times, size int) (from, to, left, right int) {
 	from, to = max(0, at-half), min(n, at+half+1)
 	middle := size/2 - times/2 // Where the pixel at at begins.
 	return from, to, middle + (from-at)*times, middle + (to-at)*times
+}
+
+// loupeFile is what the loupe has to know of a file for its own pixels.
+type loupeFile struct {
+	size [2]int // Turned upright and with square pixels.
+	area area   // Where that is in the canvas.
+}
+
+// span is loupeSpan for the file's own pixels, for i 0 across and 1 down: raw is the size of
+// rawSize, which first and last are in. mpv puts the picture on whole pixels of either, so the
+// place in the one does not follow from that in the other. A pixel of the canvas is times wide as
+// there, so each of the file's is as wide as the next to within one pixel.
+func (f loupeFile) span(i, at int, canvas, raw [2]int, times, size int) (first, last, left, right int) {
+	a0, a1 := f.area.x0, f.area.x1
+	if i == 1 {
+		a0, a1 = f.area.y0, f.area.y1
+	}
+	from, to := math.Round(a0*float64(canvas[i])), math.Round(a1*float64(canvas[i]))
+	n := f.size[i]
+	per := float64(n) / (to - from)
+	middle := size/2 - times/2 // As in loupeSpan.
+	pixel := func(x int) float64 { return (float64(at) + float64(x-middle)/float64(times) - from) * per }
+	place := func(p int) int { return middle + int(math.Round((from+float64(p)/per-float64(at))*float64(times))) }
+	first, last = max(0, min(n, int(math.Floor(pixel(0))))), max(0, min(n, int(math.Ceil(pixel(size)))))
+	bar := (raw[i] - n) / 2
+	return bar + first, bar + last, place(first), place(last)
+}
+
+// rawSize is how large the canvas is where a file has its own size in it, or nothing if it has
+// that in the canvas as it is, or is larger. file is its size with square pixels.
+func rawSize(canvas, file [2]int) (raw [2]int) {
+	if canvas[0] <= file[0] || canvas[1] <= file[1] || file[0] <= 0 || file[1] <= 0 {
+		return raw
+	}
+	if canvas[0]*file[1] <= canvas[1]*file[0] { // It is as wide as the canvas.
+		return [2]int{file[0], max(file[1], int(math.Round(float64(canvas[1]*file[0])/float64(canvas[0]))))}
+	}
+	raw = [2]int{max(file[0], int(math.Round(float64(canvas[0]*file[1])/float64(canvas[1])))), file[1]}
+	if raw[0]*file[1]/file[0] == file[1] { // mpv would stretch it over so narrow a bar.
+		raw[0] = file[0]
+	}
+	return raw
 }
 
 // How close the loupe comes to a number in a corner of the picture before both go to the

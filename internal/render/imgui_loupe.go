@@ -26,6 +26,7 @@ var loupe struct {
 
 	wheel float64 // Window thread: part of a step.
 
+	own   bool              // Render owner: the last one had the pixels of a smaller file.
 	image *imgui.TextureRef // Render owner: its texture as ImGui has it,
 	id    C.uint            // and the number of that.
 }
@@ -68,6 +69,7 @@ func (o *overlay) showLoupe(shown bool) {
 
 func (o *overlay) hideLoupe() {
 	o.low = false
+	C.loupe_raw(0, 0, 0)
 	o.showLoupe(false)
 }
 
@@ -123,15 +125,31 @@ func (o *overlay) buildLoupe(film filmPixels, low, unit, k float32) {
 	}
 	o.showLoupe(shown)
 	if !shown {
+		C.loupe_raw(0, 0, 0)
 		return
 	}
 
-	var x, y [4]C.int
+	var raw [2]int
+	file := o.bar.loupeFiles[side]
+	if look.Raw && file.area != (area{}) {
+		raw = rawSize(size, file.size)
+	}
+	// Not in playback, and not until it is there. Then the loupe has the pixels of the canvas.
+	loupe.own = C.loupe_raw(C.int(side), C.int(raw[0]), C.int(raw[1])) != 0
+	var x, y, ownX, ownY [4]C.int
 	for i, s := range []*[4]C.int{&x, &y} {
 		a, b, c, d := loupeSpan(pixel[i], size[i], look.Times, wide)
 		*s = [4]C.int{C.int(a), C.int(b), C.int(c), C.int(d)}
 	}
-	if id := C.loupe_fill(C.int(side), C.int(wide), &x[0], &y[0]); loupe.image == nil || id != loupe.id {
+	var acrossOwn, downOwn *C.int
+	if loupe.own {
+		for i, s := range []*[4]C.int{&ownX, &ownY} {
+			a, b, c, d := file.span(i, pixel[i], size, raw, look.Times, wide)
+			*s = [4]C.int{C.int(a), C.int(b), C.int(c), C.int(d)}
+		}
+		acrossOwn, downOwn = &ownX[0], &ownY[0]
+	}
+	if id := C.loupe_fill(C.int(side), C.int(wide), &x[0], &y[0], acrossOwn, downOwn); loupe.image == nil || id != loupe.id {
 		loupe.image, loupe.id = imgui.NewTextureRefTextureID(imgui.TextureID(id)), id
 	}
 	draw, round := imgui.BackgroundDrawList(), 20*k

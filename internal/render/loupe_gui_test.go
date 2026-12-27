@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +52,22 @@ func loupeClip(t *testing.T, name string, w, blue int, bars bool) string {
 	})
 }
 
+// loupeShape is such a film again as a file of another shape: the video filter vf makes it, and it
+// is shown turned by so many degrees.
+func loupeShape(t *testing.T, name, from, vf, turn string) string {
+	return guiFixture(t, name, func(dir string) (string, error) {
+		flat, out := filepath.Join(dir, name+"-flat.mkv"), filepath.Join(dir, name+".mkv")
+		b, err := exec.Command("ffmpeg", "-v", "error", "-y", "-i", from, "-vf", vf, "-t", "30", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "4", "-g", "24", flat).CombinedOutput()
+		if err == nil {
+			b, err = exec.Command("ffmpeg", "-v", "error", "-y", "-display_rotation", turn, "-i", flat, "-c", "copy", out).CombinedOutput()
+		}
+		if err != nil {
+			return "", fmt.Errorf("%w: %s", err, b)
+		}
+		return out, nil
+	})
+}
+
 // loupeFrame is a frame of the window and what is in it.
 type loupeFrame struct {
 	*image.RGBA
@@ -67,7 +85,8 @@ func (f loupeFrame) pixels(name string) image.Rectangle {
 
 // The loupe, with the ordinary main loop and in the pixels of the window: the right version or, with
 // Shift, the left one, the same place of files of different size, with and without bars; the
-// wheel, the versions' numbers, what takes it away, and playback under it. Visible window of a display of 2560x1440 or more, at any scaling, about a minute.
+// wheel, the versions' numbers, what takes it away, and playback under it; a smaller file's own
+// pixels, also of files that are cropped, rotated or have pixels that are not square. Visible window of a display of 2560x1440 or more, at any scaling, about three minutes.
 //
 //	FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run TestLoupe -v -count=1
 func TestLoupe(t *testing.T) {
@@ -84,7 +103,7 @@ func TestLoupe(t *testing.T) {
 		loupeNow.Store(&loupeLook{})
 	}()
 	go func() {
-		r.done <- Run(Options{Paths: [2]string{full, small}, More: []string{cropped}, Duration: 115})
+		r.done <- Run(Options{Paths: [2]string{full, small}, More: []string{cropped}, Duration: 240})
 	}()
 	r.until("the picture", func() bool { return r.status.last() != "" && panelBeside() > 0 })
 	scale := float64(panelBeside()) / 300 // Of the display. The picture has 1280x720 pixels all the same.
@@ -202,6 +221,31 @@ func TestLoupe(t *testing.T) {
 		}
 	}
 
+	// blocks checks that the loupe on the right has each pixel of a file half as wide as the canvas as one square
+	// of one color, or with scaled that it does not. The mouse is at the fine lines.
+	blocks := func(what string, scaled bool) {
+		t.Helper()
+		f := frame()
+		in, wide := f.pixels("loupe 1"), 2*loupeNow.Load().fit().Times
+		x0 := in.Min.X + in.Dx()/2 - wide/4 - canvas[0]%2*wide/2 // Where the pixel in the middle begins.
+		y0 := in.Min.Y + in.Dy()/2 - wide/4 - canvas[1]%2*wide/2
+		wrong := 0
+		for i := -12; i <= 12; i++ {
+			for x := range wide {
+				for y := range wide {
+					if got := f.RGBAAt(x0+i*wide+x, y0+y); !near(got.R, uint8(255*((canvas[0]/2+i)&1))) {
+						if wrong++; !scaled {
+							t.Fatalf("%s: %v at %d,%d of the file's pixel %d", what, got, x, y, canvas[0]/2+i)
+						}
+					}
+				}
+			}
+		}
+		if scaled && wrong == 0 {
+			t.Errorf("%s: the pixels are not scaled", what)
+		}
+	}
+
 	key(32, 0)
 	r.until("the pause", func() bool { return !frame().bar.playing })
 	point(300, 420)
@@ -234,6 +278,141 @@ func TestLoupe(t *testing.T) {
 	shows("Shift+Up", 0, full)
 	shift(0)
 	shows("Shift let go", 1, small)
+
+	// The pixels of the smaller file.
+	point(301, 351)
+	usual := frame()
+	blocks("as in the picture", true)
+	raw := func(on bool) {
+		loupeNow.Store(&loupeLook{Raw: on})
+		forceRedraw()
+		rest()
+		r.until(fmt.Sprint("raw pixels ", on), func() bool { frame(); return loupe.own == on })
+	}
+	raw(true)
+	blocks("raw pixels", false)
+	save("loupe-raw")
+	f = shows("raw pixels", 1, small)
+	for y := range f.Rect.Dy() {
+		for x := range f.Rect.Dx() - beside {
+			if f.RGBAAt(x, y) != usual.RGBAAt(x, y) && !image.Pt(x, y).In(f.pixels("loupe 1")) {
+				t.Fatalf("raw pixels: the picture has %v at %d,%d, not %v", f.RGBAAt(x, y), x, y, usual.RGBAAt(x, y))
+			}
+		}
+	}
+	if f.bar.areas != usual.bar.areas || f.film != usual.film {
+		t.Errorf("raw pixels: the areas are %v, not %v", f.bar.areas, usual.bar.areas)
+	}
+	shift(1)
+	if shows("raw pixels, Shift", 0, full); loupe.own {
+		t.Error("the larger file has a picture of its own")
+	}
+	shift(0)
+	r.until("raw pixels after Shift", func() bool { frame(); return loupe.own })
+	shows("raw pixels again", 1, small)
+	// timed checks that the two halves and the loupe have the pictures whose times the status says.
+	// The mouse is at the clock, and lets the raw picture come if the film is paused.
+	when := regexp.MustCompile(`[AB] PTS ([0-9.]+)`)
+	timed := func(what string) int {
+		t.Helper()
+		point(860, 105)
+		if !frame().bar.playing {
+			r.until(what+": raw pixels", func() bool { frame(); return loupe.own })
+		}
+		said := when.FindAllStringSubmatch(r.status.last(), -1)
+		f := frame()
+		in, y := f.pixels("loupe 1"), f.film.y+f.film.h*105/720
+		got := [3]color.RGBA{f.RGBAAt(f.film.x+f.film.w*2/5, y), f.RGBAAt(f.film.x+f.film.w*9/10, y), f.RGBAAt(in.Min.X+in.Dx()/2, in.Min.Y+in.Dy()/2)}
+		if len(said) != 2 {
+			t.Fatalf("%s: the status says %q", what, r.status.last())
+		}
+		var n [2]int // Without a sync by the picture the keys step the left one alone.
+		for i := range n {
+			at, _ := strconv.ParseFloat(said[i][1], 64)
+			n[i] = int(math.Round(at * 24))
+		}
+		for i, c := range got {
+			if of := n[min(i, 1)]; !near(c.R, uint8(20*(of%12))) {
+				t.Fatalf("%s: pictures %v, and on the left, on the right and in the loupe is %v, want grey %d", what, n, got, 20*(of%12))
+			}
+		}
+		return n[0]
+	}
+	first := timed("before playback")
+	key(32, 0) // Playing: the picture as it is in the canvas, and none is lost.
+	clocks := map[uint8]bool{}
+	var serials [2][2]int
+	var front uint64
+	count := func(i int) {
+		currentRenderer.call(func() { serials[i] = currentRenderer.serial; front = uint64(currentRenderer.panels[1].front_revision) })
+	}
+	count(0)
+	shownBefore := front
+	for i := range 60 {
+		point(860+2*i, 105)
+		f := frame()
+		in := f.pixels("loupe 1")
+		got, want := f.RGBAAt(in.Min.X+in.Dx()/2, in.Min.Y+in.Dy()/2), f.RGBAAt(f.film.x+f.film.w*2/5, f.film.y+f.film.h*105/720)
+		if !alike(got, want) || loupe.own {
+			t.Fatalf("raw pixels in playback, %d: %v in the loupe, %v in the picture, its own %t", i, got, want, loupe.own)
+		}
+		clocks[got.R] = true
+	}
+	count(1)
+	if d := [2]int{serials[1][0] - serials[0][0], serials[1][1] - serials[0][1]}; max(d[0], d[1])-min(d[0], d[1]) > 1 || front-shownBefore < uint64(d[1]-1) {
+		t.Errorf("raw pixels in playback: %v pictures rendered, %d shown", d, front-shownBefore)
+	}
+	if len(clocks) < 8 {
+		t.Errorf("raw pixels: %d different pictures in playback", len(clocks))
+	}
+	point(301, 351)
+	blocks("raw pixels in playback", true)
+	key(32, 0)
+	r.until("a pause", func() bool { return !frame().bar.playing })
+	if now := timed("a pause"); now <= first {
+		t.Errorf("picture %d after %d", now, first)
+	}
+	// Steps, jumps and playback at any time around the render of the raw picture, which is about 250 ms after the last one.
+	for i := range 40 {
+		what := fmt.Sprint("round ", i)
+		was := timed(what)
+		wait := time.Duration(i%8) * 45 * time.Millisecond
+		tap := func(k int) { injectKey(k, 1, 0); injectKey(k, 0, 0); time.Sleep(wait) }
+		switch i % 4 {
+		case 0:
+			tap('.')
+			tap('.')
+			if now := timed(what + ", two steps"); now != was+2 {
+				t.Errorf("%s: picture %d after %d", what, now, was)
+			}
+		case 1:
+			tap(262) // 5 seconds on, and a step in it or after.
+			tap(',')
+			timed(what + ", a jump and a step")
+		case 2:
+			tap(32)
+			tap(32)
+			r.until("a pause", func() bool { return !frame().bar.playing })
+			timed(what + ", play and pause")
+		case 3:
+			tap(263)
+			tap(32)
+			tap(32)
+			r.until("a pause", func() bool { return !frame().bar.playing })
+			timed(what + ", back, play and pause")
+		}
+	}
+	key(32, 0)
+	key(32, 0)
+	r.until("the pause again", func() bool { return !frame().bar.playing })
+	time.Sleep(outlineTime + outlineFade)
+	point(301, 351)
+	r.until("raw pixels after playback", func() bool { frame(); return loupe.own })
+	blocks("raw pixels after playback", false)
+	raw(false)
+	blocks("as in the picture again", true)
+	point(300, 420)
+
 	key(keyNextRelease, 0)
 	time.Sleep(time.Second)
 	shows("Down, without bars", 1, cropped)
@@ -467,6 +646,52 @@ func TestLoupe(t *testing.T) {
 	if late[1] > late[0]+5 {
 		t.Errorf("%d pictures were late with the loupe, %d without", late[1], late[0])
 	}
+	// Files of other shapes, with their own pixels. The columns of one whose pixels are not square are scaled.
+	key(32, 0)
+	r.until("the last pause", func() bool { return !frame().bar.playing })
+	key(keyLoupe, 0)
+	for _, c := range []struct {
+		name, vf, turn string
+		even           bool
+	}{
+		{"loupe-small-cropped", "crop=640:270", "0", true},
+		{"loupe-small-turned", "transpose=clock", "90", true},
+		{"loupe-small-wide", "scale=320:360,setsar=2", "0", false},
+	} {
+		file := loupeShape(t, c.name, small, c.vf, c.turn)
+		blues[filepath.Base(file)] = 130
+		was := frame().numbers[1]
+		injectDrop(900, 500, file)
+		r.until(c.name, func() bool { return frame().numbers[1] != was })
+		time.Sleep(time.Second)
+		loupeNow.Store(&loupeLook{Raw: true})
+		point(301, 351)
+		r.until(c.name+": raw pixels", func() bool { frame(); return loupe.own })
+		shows(c.name, 1, file)
+		if c.even {
+			blocks(c.name, false)
+		}
+		save(c.name)
+	}
+	// The black above the picture ends in the same row in both, where mpv rounds its place otherwise in the size of the file.
+	number := frame().numbers[1]
+	injectDrop(900, 500, loupeShape(t, "loupe-odd", small, "crop=640:270,scale=480:202:flags=neighbor,setsar=1", "0"))
+	r.until("a film with bars of its own", func() bool { return frame().numbers[1] != number })
+	time.Sleep(time.Second)
+	loupeNow.Store(&loupeLook{Raw: true, Times: 16})
+	point(300, 91)
+	for _, own := range []bool{true, false} {
+		loupeNow.Store(&loupeLook{Raw: own, Times: 16})
+		r.until(fmt.Sprint("the edge of it, raw ", own), func() bool { frame(); return loupe.own == own })
+		f := frame()
+		in := f.pixels("loupe 1")
+		x, y := in.Min.X+in.Dx()/2, in.Min.Y+in.Dy()/2-8 // Where row 91 begins.
+		if up, down := f.RGBAAt(x, y-1), f.RGBAAt(x, y); max(up.R, up.G, up.B) > 8 || max(down.R, down.G, down.B) < 60 {
+			t.Errorf("raw %t: the edge of the picture has %v above and %v below", own, up, down)
+		}
+	}
+	loupeNow.Store(&loupeLook{})
+	key(keyLoupe, 0)
 	if f := none("L again"); f.places["ticket 0"] != (barRect{}) || f.places["ticket 1"] != (barRect{}) {
 		t.Error("the numbers stay without the loupe")
 	}

@@ -9,7 +9,7 @@ import (
 )
 
 func TestLoupeSettings(t *testing.T) {
-	if l := (loupeLook{}).fit(); l != (loupeLook{loupeTimes, loupeSize}) {
+	if l := (loupeLook{}).fit(); l != (loupeLook{Times: loupeTimes, Size: loupeSize}) {
 		t.Errorf("the usual: %+v", l)
 	}
 	for _, c := range []struct {
@@ -18,23 +18,24 @@ func TestLoupeSettings(t *testing.T) {
 		size  bool
 		want  loupeLook
 	}{
-		{loupeLook{}, 1, false, loupeLook{4, 320}},
-		{loupeLook{6, 320}, 1, false, loupeLook{8, 320}},
-		{loupeLook{8, 320}, -1, false, loupeLook{6, 320}},
-		{loupeLook{}, 100, false, loupeLook{16, 320}},
-		{loupeLook{}, -100, false, loupeLook{1, 320}},
-		{loupeLook{}, 2, true, loupeLook{3, 400}},
-		{loupeLook{}, 100, true, loupeLook{3, 1200}},
-		{loupeLook{}, -100, true, loupeLook{3, 160}},
-		{loupeLook{1 << 40, 1 << 40}, 0, true, loupeLook{16, 1200}}, // A damaged file.
-		{loupeLook{7, -5}, 0, true, loupeLook{6, 320}},
+		{loupeLook{}, 1, false, loupeLook{Times: 4, Size: 320}},
+		{loupeLook{Times: 6, Size: 320}, 1, false, loupeLook{Times: 8, Size: 320}},
+		{loupeLook{Times: 8, Size: 320}, -1, false, loupeLook{Times: 6, Size: 320}},
+		{loupeLook{}, 100, false, loupeLook{Times: 16, Size: 320}},
+		{loupeLook{}, -100, false, loupeLook{Times: 1, Size: 320}},
+		{loupeLook{}, 2, true, loupeLook{Times: 3, Size: 400}},
+		{loupeLook{}, 100, true, loupeLook{Times: 3, Size: 1200}},
+		{loupeLook{}, -100, true, loupeLook{Times: 3, Size: 160}},
+		{loupeLook{Times: 1 << 40, Size: 1 << 40}, 0, true, loupeLook{Times: 16, Size: 1200}}, // A damaged file.
+		{loupeLook{Raw: true}, 1, false, loupeLook{Times: 4, Size: 320, Raw: true}},
+		{loupeLook{Times: 7, Size: -5}, 0, true, loupeLook{Times: 6, Size: 320}},
 	} {
 		if got := c.from.turned(c.steps, c.size); got != c.want {
 			t.Errorf("%+v by %d, size %t: %+v, want %+v", c.from, c.steps, c.size, got, c.want)
 		}
 	}
 	path := filepath.Join(t.TempDir(), "panel.json")
-	want := panelPlace{Loupe: loupeLook{8, 400}}
+	want := panelPlace{Loupe: loupeLook{Times: 8, Size: 400, Raw: true}}
 	if err := want.write(path); err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +98,69 @@ func TestLoupePlace(t *testing.T) {
 				}
 				if from > 0 && left > 0 || to < 1920 && right < size {
 					t.Errorf("%dx in %d at %d: a gap, %d to %d", times, size, at, left, right)
+				}
+			}
+		}
+	}
+}
+
+// In the pixels of a smaller file the same part of the film is in the same place of the loupe,
+// and each one is as large as the next.
+func TestLoupeRaw(t *testing.T) {
+	for _, c := range []struct{ canvas, file, want [2]int }{
+		{[2]int{3840, 2160}, [2]int{1920, 1080}, [2]int{1920, 1080}},
+		{[2]int{3840, 2160}, [2]int{1920, 800}, [2]int{1920, 1080}}, // Without its bars.
+		{[2]int{3840, 2160}, [2]int{720, 304}, [2]int{720, 405}},
+		{[2]int{3840, 2160}, [2]int{720, 540}, [2]int{960, 540}},     // 4:3.
+		{[2]int{3840, 1600}, [2]int{1920, 1080}, [2]int{2592, 1080}}, // The larger one is without bars.
+		{[2]int{3840, 2160}, [2]int{1280, 719}, [2]int{1280, 720}},
+		{[2]int{3841, 2160}, [2]int{1280, 720}, [2]int{1280, 720}},
+		{[2]int{1920, 1080}, [2]int{1920, 800}, [2]int{}}, // It has its size in the picture.
+		{[2]int{1920, 1080}, [2]int{1440, 1080}, [2]int{}},
+		{[2]int{1920, 1080}, [2]int{4096, 2160}, [2]int{}},
+		{[2]int{1920, 1080}, [2]int{}, [2]int{}}, // Not known yet.
+	} {
+		if got := rawSize(c.canvas, c.file); got != c.want {
+			t.Errorf("%v in %v: %v, want %v", c.file, c.canvas, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		canvas, file [2]int
+		rows         [2]int // Where mpv has it in the canvas.
+	}{
+		{[2]int{3840, 2160}, [2]int{1920, 1080}, [2]int{0, 2160}},
+		{[2]int{3840, 2160}, [2]int{1920, 800}, [2]int{280, 1880}},
+		{[2]int{3840, 2160}, [2]int{720, 304}, [2]int{269, 1890}}, // In its own size 50 of 405 are above it, which would be 266.7.
+		{[2]int{1280, 720}, [2]int{480, 202}, [2]int{91, 629}},
+	} {
+		raw := rawSize(c.canvas, c.file)
+		f := loupeFile{c.file, area{0, float64(c.rows[0]) / float64(c.canvas[1]), 1, float64(c.rows[1]) / float64(c.canvas[1])}}
+		for i, edges := range [2][2]int{{0, c.canvas[0]}, c.rows} {
+			bar, wide := (raw[i]-c.file[i])/2, float64(edges[1]-edges[0])/float64(c.file[i])
+			for _, times := range loupeSteps {
+				for _, size := range []int{160, 322, 1200} {
+					for _, at := range []int{0, edges[0], edges[0] + 7, c.canvas[i] / 2, edges[1] - 1, c.canvas[i] - 1} {
+						from, to, left, right := f.span(i, at, c.canvas, raw, times, size)
+						if from < bar || to > bar+c.file[i] || from > to {
+							t.Fatalf("%v, %dx in %d at %d: %d to %d", c, times, size, at, from, to)
+						}
+						if from == to {
+							if at >= edges[0] && at < edges[1] {
+								t.Errorf("%v, %dx in %d at %d: nothing", c, times, size, at)
+							}
+							continue
+						}
+						if from > bar && left > 0 || to < bar+c.file[i] && right < size {
+							t.Errorf("%v, %dx in %d at %d: a gap, %d to %d", c, times, size, at, left, right)
+						}
+						for p := from; p <= to; p++ {
+							is := float64(left) + float64((p-from)*(right-left))/float64(to-from)
+							want := float64(size/2-times/2) + (float64(edges[0])+float64(p-bar)*wide-float64(at))*float64(times)
+							if math.Abs(is-want) > .5001 {
+								t.Fatalf("%v, %dx in %d at %d: pixel %d is at %v, want %v", c, times, size, at, p, is, want)
+							}
+						}
+					}
 				}
 			}
 		}

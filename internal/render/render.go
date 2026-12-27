@@ -76,6 +76,7 @@ type core struct {
 	dropCount                           int
 	isHDR                               bool
 	area                                area // Where its video is in the canvas.
+	size                                videoSize
 	coreIndex                           int
 	decoder                             [4]string
 	hwRequested                         string
@@ -181,6 +182,7 @@ func (c *core) observe() error {
 		{9, "current-tracks/video/decoder-desc", C.MPV_FORMAT_STRING},
 		{1, "time-pos", C.MPV_FORMAT_DOUBLE}, {2, "frame-drop-count", C.MPV_FORMAT_INT64},
 		{11, "osd-dimensions", C.MPV_FORMAT_STRING},
+		{12, "dwidth", C.MPV_FORMAT_INT64}, {13, "dheight", C.MPV_FORMAT_INT64}, {14, "video-out-params/rotate", C.MPV_FORMAT_INT64},
 		{3, "container-fps", C.MPV_FORMAT_DOUBLE}, {4, "video-params/gamma", C.MPV_FORMAT_STRING},
 	} {
 		key := C.CString(p.name)
@@ -225,6 +227,8 @@ func (c *core) property(e *C.mpv_event) {
 			c.isHDR = false
 		case 11:
 			c.area = area{}
+		case 12, 13, 14:
+			c.size[e.reply_userdata-12] = 0
 		}
 		return
 	}
@@ -254,7 +258,14 @@ func (c *core) property(e *C.mpv_event) {
 		}
 	case 11:
 		if p.format == C.MPV_FORMAT_STRING {
-			c.area = videoArea(C.GoString(*(**C.char)(p.data)))
+			// Where the loupe has its own picture it is about the same area, for a moment.
+			if a, w := videoArea(C.GoString(*(**C.char)(p.data))); w == int(c.p.w) || !a.near(c.area) {
+				c.area = a
+			}
+		}
+	case 12, 13, 14:
+		if p.format == C.MPV_FORMAT_INT64 {
+			c.size[e.reply_userdata-12] = int(*(*C.int64_t)(p.data))
 		}
 	}
 }
@@ -3429,9 +3440,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				}
 				bar.locked = mode == syncAuto && !aligning && !hand.on
 				if loupeOn && !hand.on { // The same key steps a picture there.
-					bar.loupe[0] = rows[sides[0]].number
+					bar.loupe[0], bar.loupeFiles[0] = rows[sides[0]].number, loupeFile{cs[0].size.upright(), cs[0].area}
 					if !solo && !alone {
-						bar.loupe[1] = rows[sides[1]].number
+						bar.loupe[1], bar.loupeFiles[1] = rows[sides[1]].number, loupeFile{cs[1].size.upright(), cs[1].area}
 					}
 				}
 				if infoOn {
@@ -3511,6 +3522,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				statusWall += time.Since(statusStart)
 			}
 			C.composite(cs[0].p, cs[1].p)
+			// This goroutine is the only one that has mpv play, seek or step, and it waits here. So no
+			// other picture comes meanwhile.
+			still := paused && shown && !loose && !pairHold && !tapResume && holdSide < 0
+			for i := range cs {
+				still = still && !cs[i].playing
+			}
+			if still {
+				renderer.rawPictures()
+			}
 		})
 	}
 	sampleComposed := func() {

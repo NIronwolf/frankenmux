@@ -96,8 +96,11 @@ A build without the `imgui` tag prints it to stdout instead.
 Shift is held, on either side of the split. The same part of the film stays in its middle, whatever the size of the two files. Up and Down, with
 Shift too, change the version in it. The number of the version is in its lower corner, at the left for the left version and at the right for the right one.
 The mouse wheel changes the magnification, which is shown for a moment: at `1x` one pixel of the larger file is one pixel of the screen, at `3x`, the usual, it is three wide and three high, up to `16x`.
-Ctrl and the wheel change the size of the loupe. Both are remembered, in `panel.json` in the data directory. Pixels are shown as they are, without smoothing; a file with fewer pixels than the other
-is scaled up to the same size first, as in the picture itself, and a file larger than 3840x2160 is scaled down to that. Its colors are those of the picture.
+Ctrl and the wheel change the size of the loupe. Both are remembered, in `panel.json` in the data directory. Pixels are shown as they are, without smoothing. What a file with a smaller picture than the other has in the loupe is a choice in **Settings...** in the list of titles:
+**As in the picture**, the usual, has it scaled up to the size of the other one first, as in the picture itself. With **Raw pixels, while paused** each pixel of that file is a square of one color, a quarter of a second after the picture has come to rest; while the film plays, and during a jump or a step, the loupe is as in the picture. The part of the film
+and its size stay the same, so these squares are larger than those of the other file, and one can be a pixel of the screen wider than the next where the sizes do not divide evenly. The color of most files has fewer pixels than their
+brightness; that is still scaled up. If a file's pixels are not square, as on a DVD, it is also scaled in one direction, to its right shape. Subtitles in the picture are drawn at the size of the file.
+A file larger than 3840x2160 is scaled down to that in both. The colors are those of the picture.
 While it is on, the numbers of the two versions are in the upper corners of the picture. Both move to the lower corners when the loupe comes near, and back when it is away; I has the same numbers and replaces them.
 The mouse pointer is hidden while the loupe is in sight, because it would cover the middle. Over the panel and the controls there is no loupe, but the pointer. It lies over the split and the outline, and behind
 the panel, the row, what I shows and messages. The panels of the sound and the subtitles show the left picture alone, and so does the loupe there. In manual sync mode, where L steps the right picture, it is hidden, and it is

@@ -14,8 +14,8 @@ func TestVideoArea(t *testing.T) {
 		`{"w":0,"h":0,"par":0,"aspect":0,"mt":0,"mb":0,"ml":0,"mr":0}`:          {},
 		"": {},
 	} {
-		if got := videoArea(s); got != want {
-			t.Errorf("%s: %+v, want %+v", s, got, want)
+		if got, w := videoArea(s); got != want || (w == 1000) != (want != area{}) {
+			t.Errorf("%s: %+v, %d wide, want %+v", s, got, w, want)
 		}
 	}
 }

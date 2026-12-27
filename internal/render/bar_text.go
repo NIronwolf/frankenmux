@@ -44,6 +44,7 @@ func drawnMarks() []titles.Marked { return nil }
 func enteredForm() titles.Folder { return titles.Folder{} }
 
 func enteredConnect() radarr.Config { return radarr.Config{} }
+func enteredRaw() bool              { return false }
 
 // Nor is there a form for the final file.
 func showBuildForm(buildForm) {}

@@ -199,7 +199,8 @@ type barState struct {
 
 	areas [2]area // What the left and right file cover of the film; empty for no outline.
 
-	loupe [2]int // The numbers of the versions it can show, left and right; both zero without it.
+	loupe      [2]int // The numbers of the versions it can show, left and right; both zero without it.
+	loupeFiles [2]loupeFile
 
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }

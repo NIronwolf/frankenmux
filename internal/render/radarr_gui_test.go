@@ -166,11 +166,29 @@ func TestRadarr(t *testing.T) {
 	}
 	back()
 
-	// The form.
+	// The loupe's part of the form, without an address for Radarr.
+	defer loupeNow.Store(&loupeLook{})
+	loupeNow.Store(&loupeLook{Times: 5})
+	for _, c := range []struct {
+		pick, button string
+		raw          bool
+	}{{"Raw pixels, while paused", "Settings cancel", false}, {"Raw pixels, while paused", "Settings save", true}, {"As in the picture", "Settings save", false}} {
+		click("Settings")
+		until("the form for the loupe", func() bool { return shown.connect.id != 0 })
+		click(c.pick)
+		click(c.button)
+		until("the form is closed", func() bool { return shown.connect.id == 0 })
+		if got := *loupeNow.Load(); got != (loupeLook{Times: 5, Raw: c.raw}) || films.Config() != (radarr.Config{}) {
+			t.Errorf("%s, %s: %+v, %+v", c.pick, c.button, got, films.Config())
+		}
+	}
+
+	// Radarr's.
 	click("Settings")
-	until("the form", func() bool { return shown.connect.id != 0 })
+	until("the form with the loupe", func() bool { return shown.connect.id != 0 })
 	click("Settings save")
 	until("no address", func() bool { return strings.Contains(shown.connect.said, "address first") && shown.connect.bad })
+	click("Raw pixels, while paused")
 	enter("Address", fake.URL)
 	enter("API key", "wrong")
 	click("Settings test")
@@ -182,7 +200,7 @@ func TestRadarr(t *testing.T) {
 	click("Show key")
 	press(keyEscape, 0)
 	until("Escape closes it", func() bool { return shown.connect.id == 0 })
-	if films.Config() != (radarr.Config{}) {
+	if films.Config() != (radarr.Config{}) || loupeNow.Load().Raw {
 		t.Error("saved by Escape")
 	}
 	set := func() {

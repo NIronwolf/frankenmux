@@ -1186,6 +1186,22 @@ int window_open(int w, int h, int visible) {
 }
 static unsigned loupe_tex, loupe_fbo[2], film_tex[2];
 static int loupe_size;
+// Whose pictures film_tex are, and which.
+static mpv_render_context *film_render[2];
+static unsigned long film_revision[2];
+// The picture of one side in the size that its file has (issue 207), for the loupe while
+// the film is paused. Render owner only. want is what the loupe asks for; tex[0] is rendered in, and tex[1] is of the picture in the window.
+static struct {
+  mpv_render_context *want, *of[2];
+  int want_w, want_h, w, h;
+  unsigned tex[2], fbo;
+  unsigned long revision[2];
+} raw;
+static void raw_forget(panel *p) {
+  if (raw.want == p->render) raw.want = NULL;
+  for (int i = 0; i < 2; i++) if (raw.of[i] == p->render) raw.of[i] = NULL;
+}
+static int raw_wanted(const panel *p) { return raw.want && raw.want == p->render; }
 void context_attach(void) { glfwMakeContextCurrent(window); }
 void context_detach(void) { glfwMakeContextCurrent(NULL); }
 void graphics_close(void) {
@@ -1197,6 +1213,9 @@ void graphics_close(void) {
   glDeleteTextures(1, &loupe_tex);
   glDeleteFramebuffers(2, loupe_fbo);
   loupe_tex = loupe_fbo[0] = loupe_fbo[1] = loupe_size = 0;
+  glDeleteTextures(2, raw.tex);
+  glDeleteFramebuffers(1, &raw.fbo);
+  memset(&raw, 0, sizeof raw);
   glDeleteProgram(program);
 }
 void window_close(void) {
@@ -1345,8 +1364,10 @@ void panel_resize(panel *p, int w, int h) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
   }
   p->pending = 1;
+  raw_forget(p);
 }
 void panel_close(panel *p) {
+  raw_forget(p);
   if (p->render)
     mpv_render_context_free(p->render);
   p->render = NULL;
@@ -1419,15 +1440,60 @@ int panel_draw(panel *p) {
                           {0}};
   double t = glfwGetTime();
   int e = mpv_render_context_render(p->render, a);
-  decoded += (fmin(glfwGetTime() - t, .05) - decoded) / 8;
+  if (e >= 0) p->revision++;
+  p->drawn = glfwGetTime();
+  decoded += (fmin(p->drawn - t, .05) - decoded) / 8;
   if (perf_enabled) {
     double elapsed=glfwGetTime()-t;
     profile_panel += elapsed;
     if (elapsed>profile_panel_max) profile_panel_max=elapsed;
     profile_renders++;
   }
-  if (e >= 0) p->revision++;
   return e < 0 ? e : 1;
+}
+static int render_to(panel *p, unsigned fbo, int w, int h) {
+  mpv_opengl_fbo f = {(int)fbo, w, h, 0};
+  int flip = 0, block = 0;
+  mpv_render_param a[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &f},
+                          {MPV_RENDER_PARAM_FLIP_Y, &flip},
+                          {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block},
+                          {0}};
+  return mpv_render_context_render(p->render, a);
+}
+// raw_render renders the picture that p has once more, in the size of its file, if the loupe wants that. mpv repeats
+// the last picture then, but if another one has come it takes that, and nobody would know. So the caller must be sure
+// that none can come: p is paused, and nothing is under way or can be asked of mpv during the call. What may be left
+// from before the pause has come within raw_rest. mpv may still draw the same picture anew, for the subtitles; so the
+// one of the canvas is rendered last and has whatever the other has taken.
+static const double raw_rest = .25;
+int raw_render(panel *p) {
+  if (!raw_wanted(p) || (raw.of[0] == p->render && raw.revision[0] == p->revision && raw.w == raw.want_w && raw.h == raw.want_h)) return 0;
+  if (glfwGetTime() - p->drawn < raw_rest || panel_ready(p)) return 0;
+  if (!raw.fbo) {
+    glGenTextures(2, raw.tex);
+    glGenFramebuffers(1, &raw.fbo);
+  }
+  raw.of[0] = NULL;
+  if (raw.w != raw.want_w || raw.h != raw.want_h) {
+    raw.w = raw.want_w; raw.h = raw.want_h;
+    raw.of[1] = NULL;
+    for (int i = 0; i < 2; i++) {
+      glBindTexture(GL_TEXTURE_2D, raw.tex[i]);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, raw.w, raw.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, raw.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, raw.tex[0], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  int e = render_to(p, raw.fbo, raw.w, raw.h);
+  if (e >= 0) e = render_to(p, p->fbo, p->w, p->h);
+  if (e < 0) return e;
+  raw.of[0] = p->render;
+  raw.revision[0] = ++p->revision;
+  return 0;
 }
 // Frame code layout, matching internal/testmedia (CodeCells, CodeBits and
 // CodeHeight): one band of 40 cells, on/off guards, 18 bits, the 18 bits
@@ -1452,14 +1518,26 @@ void panel_commit(panel *p) {
   glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
   glBindTexture(GL_TEXTURE_2D, p->front_tex);
   glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, p->w, p->h);
+  if (raw_wanted(p) && raw.of[0] == p->render && raw.revision[0] == p->revision) {
+    glBindFramebuffer(GL_FRAMEBUFFER, raw.fbo);
+    glBindTexture(GL_TEXTURE_2D, raw.tex[1]);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, raw.w, raw.h);
+    raw.of[1] = p->render;
+    raw.revision[1] = p->revision;
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   gpu_end(q);
   if (perf_enabled) { commit_count++; commit_bytes+=(unsigned long long)p->w*p->h*4; commit_submit+=glfwGetTime()-started; }
   p->front_revision = p->revision;
 }
+int loupe_raw(int side, int w, int h) {
+  raw.want = w > 0 && h > 0 ? film_render[side] : NULL;
+  raw.want_w = w; raw.want_h = h;
+  return raw.want && raw.of[1] == raw.want && raw.revision[1] == film_revision[side] && raw.w == w && raw.h == h;
+}
 // The pixels are those that the split shows, in the size of the canvas and so as large as
-// the larger file has them. They are copied as they are.
-unsigned loupe_fill(int side, int size, const int *x, const int *y) {
+// the larger file has them, and with own_x and own_y over them those of the side's own file. They are copied as they are.
+unsigned loupe_fill(int side, int size, const int *x, const int *y, const int *own_x, const int *own_y) {
   if (!loupe_tex) {
     glGenTextures(1, &loupe_tex);
     glGenFramebuffers(2, loupe_fbo);
@@ -1481,6 +1559,10 @@ unsigned loupe_fill(int side, int size, const int *x, const int *y) {
   glClear(GL_COLOR_BUFFER_BIT);
   if (x[0] < x[1] && y[0] < y[1])
     glBlitFramebuffer(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  if (own_x && own_x[0] < own_x[1] && own_y[0] < own_y[1]) {
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, raw.tex[1], 0);
+    glBlitFramebuffer(own_x[0], own_y[0], own_x[1], own_y[1], own_x[2], own_y[2], own_x[3], own_y[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  }
   glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE); // Nothing shines through.
   glClear(GL_COLOR_BUFFER_BIT);
   // Attached, the film's texture would outlive the title.
@@ -1531,6 +1613,8 @@ void composite(panel *a, panel *b) {
   const int for_mouse = !redraw && g == last_g && !picture;
   redraw = loupe_moved = 0;
   film_tex[0] = a->front_tex; film_tex[1] = b->front_tex;
+  film_render[0] = a->render; film_render[1] = b->render;
+  film_revision[0] = a->front_revision; film_revision[1] = b->front_revision;
   last_a = a->front_revision;
   last_b = b->front_revision;
   last_wipe = wipe;

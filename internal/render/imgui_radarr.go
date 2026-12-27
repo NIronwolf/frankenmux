@@ -25,7 +25,10 @@ type connectDrawing struct {
 	focus    bool
 	onButton bool // A button had the keys in the last frame.
 
-	entered atomic.Pointer[radarr.Config]
+	raw bool // The choice for the loupe.
+
+	entered    atomic.Pointer[radarr.Config]
+	enteredRaw atomic.Bool
 }
 
 var connectShown connectDrawing
@@ -37,16 +40,19 @@ func enteredConnect() radarr.Config {
 	return radarr.Config{}
 }
 
+func enteredRaw() bool { return connectShown.enteredRaw.Load() }
+
 func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 	c := &connectShown
 	if f.id != c.id {
-		c.id, c.config, c.key = f.id, f.config, string(f.config.Key)
+		c.id, c.config, c.key, c.raw = f.id, f.config, string(f.config.Key), f.raw
+		c.enteredRaw.Store(f.raw)
 		c.reveal, c.focus, c.onButton = false, f.id != 0, false
 		c.entered.Store(nil)
 	}
 	o.dialog("Settings###settings", f.id != 0, 600, w, h, k, func(fresh bool) {
 		enter := !fresh && !c.onButton && (imgui.IsKeyPressedBoolV(imgui.KeyEnter, false) || imgui.IsKeyPressedBoolV(imgui.KeyKeypadEnter, false))
-		was := c.config.On
+		was, wasRaw := c.config.On, c.raw
 		if imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 			click(keySettingsCancel)
 		}
@@ -66,7 +72,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		popField()
 		placed("Ask Radarr", from, imgui.ItemRectMax())
 		if enter { // It may have changed the box too, if that has the keys.
-			c.config.On = was
+			c.config.On, c.raw = was, wasRaw
 		}
 		field := func(label, hint string, value *string, wide float32, flags imgui.InputTextFlags) {
 			imgui.AlignTextToFramePadding()
@@ -114,6 +120,24 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 			}
 			wrapped(color, f.said)
 		}
+		gap := imgui.NewVec2(0, 6*k)
+		imgui.Dummy(gap)
+		text(textBright, "Loupe")
+		wrapped(textDim, "For a file with a smaller picture than the other one, which is scaled up beside it. While the film plays it is always as in the picture.")
+		choice := func(label string, raw bool) {
+			at := imgui.CursorScreenPos()
+			pushField(k)
+			if imgui.RadioButtonBool(label, c.raw == raw) && !enter {
+				c.raw = raw
+			}
+			popField()
+			placed(label, at, imgui.ItemRectMax())
+		}
+		choice("As in the picture", false)
+		imgui.SameLineV(0, 20*k)
+		choice("Raw pixels, while paused", true)
+		imgui.Dummy(gap)
+		c.enteredRaw.Store(c.raw)
 		c.config.Key = radarr.Secret(c.key)
 		now := c.config
 		c.entered.Store(&now) // Before a click.

@@ -12,6 +12,7 @@ typedef struct {
   int deferred;    // Windows only: a presentable frame is being held back
   mpv_handle *mpv;
   mpv_render_context *render;
+  double drawn; // when it was rendered last
 } panel;
 int window_open(int, int, int);
 void window_close(void);
@@ -28,7 +29,12 @@ int shift_down(void);                  // whether Shift is held; any thread
 int ctrl_down(void);
 // render owner, while the layer is drawn: the texture, size x size pixels, with a part of the picture of a side, each
 // of its pixels in a square. x and y are the first pixel and that after the last one, and where the two are in the texture.
-unsigned loupe_fill(int side, int size, const int *x, const int *y);
+// own_x and own_y are the same for the picture of loupe_raw, which goes over it; NULL without that.
+unsigned loupe_fill(int side, int size, const int *x, const int *y, const int *own_x, const int *own_y);
+// render owner, while the layer is drawn: from now on raw_render has the picture of a side w x h large too; without a size
+// that of none. Whether that of the picture in the window is there.
+int loupe_raw(int side, int w, int h);
+int raw_render(panel *); // render owner, only while no other picture can come, see there
 void canvas_size(int *w, int *h);
 void frame_read(unsigned char *rgba, int w, int h); // for GUI tests: what is drawn of the frame so far, lowest line first
 float split_line(void);   // how much of the line at the split shows, 0 to 1

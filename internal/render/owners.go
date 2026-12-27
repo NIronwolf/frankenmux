@@ -299,6 +299,19 @@ func (r *renderOwner) close() {
 	close(r.tasks)
 	<-r.done
 }
+
+// rawPictures has the picture that the loupe wants in the size of its file. Render owner only,
+// see raw_render for when.
+func (r *renderOwner) rawPictures() {
+	for i, p := range r.panels {
+		if r.active[i] {
+			if e := C.raw_render(p); e < 0 && r.err == nil {
+				r.err = result(e)
+			}
+		}
+	}
+}
+
 func (r *renderOwner) present(cs *[2]core, f func()) bool {
 	ok := false
 	r.call(func() {
