@@ -33,7 +33,7 @@ import (
 //	           would hide exactly the regression it exists to catch.
 //
 // Hidden: bframes, missing, cadence, cadence-trim, retimed, retimed-reverse,
-// retimed-immediate (and the two unanchored diagnostics). These
+// retimed-immediate (and the two unanchored modes). These
 // check control landings and composed-backbuffer identities, which do not
 // depend on the surface being mapped. RepairStress is an mpv seek, not a window
 // operation.
@@ -99,9 +99,10 @@ func TestPauseAtEOF(t *testing.T) {
 // identical|bframes|mixed|missing|uhd|cadence|cadence-trim|retimed|
 // retimed-reverse|retimed-immediate (retimed includes the follower-repair
 // injection; there is no separate retimed-repair mode).
-// cadence-unanchored and retimed-unanchored are intentional negative diagnostics
-// (must fail): alone they fail the test, in the all tier a subtest passes only
-// when Run reports the measurement failure.
+// cadence-unanchored has times that are 1 ms apart and nothing that says so.
+// retimed-unanchored is an intentional negative diagnostic (must fail): alone it
+// fails the test, in the all tier its subtest passes only when Run reports the
+// measurement failure.
 //
 //	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestComposedSync -v -count=1
 //

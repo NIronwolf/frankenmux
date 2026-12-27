@@ -61,6 +61,7 @@ type core struct {
 	selectionFrames                     timeline.Timeline // Available packet bounds, even while playback index installation is deferred.
 	grid                                timeline.Grid     // Measured timing (sampled, then full); valid when hasGrid.
 	hasGrid                             bool
+	variable                            bool // Its timing was read and is not at one constant rate.
 	gridOnly                            bool // The packet list is on the grid but not one picture per grid step (gaps, late start): anchored modes map by the grid, not by packet index.
 	loaded                              bool
 	loadedAt                            int // restarts when the file had loaded; its first picture is up at the next one.
@@ -149,7 +150,7 @@ func (c *core) mapping() timeline.Source {
 	if c.gridOnly && c.alignedFPS > 0 {
 		frames = nil
 	}
-	return timeline.Source{Frames: frames, IncompleteTiming: c.src.IncompleteTiming, Offset: c.offset, Start: start, End: c.duration, FPS: fps}
+	return timeline.Source{Frames: frames, IncompleteTiming: c.src.IncompleteTiming, Variable: c.variable, Offset: c.offset, Start: start, End: c.duration, FPS: fps}
 }
 func (c *core) framePTS() float64 {
 	if p, ok := c.cursor.AtSource(c.mapping(), c.serial, c.drops()); ok {
@@ -1284,7 +1285,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	if o.Fullscreen {
 		onMainTop(func() { C.fullscreen() })
 	}
-	sources := func() [2]timeline.Source { return [2]timeline.Source{cs[0].mapping(), cs[1].mapping()} }
+	sources := func() [2]timeline.Source {
+		a, b := cs[0].mapping(), cs[1].mapping()
+		return [2]timeline.Source{a, b.Following(a)}
+	}
 	// mapRange is the stretch of A around the current picture that has one mapping.
 	// alignedSources carries that mapping's shift for the content-time budget, which
 	// reads the shift from the sources' offsets.
@@ -1319,13 +1323,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if o.FrameAlignment != nil {
 			return o.FrameAlignment.Target(sources(), ref)
 		}
-		return cs[1].mapping().Target(ref + cs[0].offset)
+		return sources()[1].Target(ref + cs[0].offset)
 	}
 	pairMatches := func(ref, shown float64) (bool, bool) {
 		if o.FrameAlignment != nil {
 			return o.FrameAlignment.Matches(sources(), ref, shown)
 		}
-		return cs[1].mapping().Matches(ref+cs[0].offset, shown)
+		return sources()[1].Matches(ref+cs[0].offset, shown)
 	}
 	// The sync relation. A nil FrameAlignment is the timestamp policy with B's
 	// content offset. Mode, overrides and index rates belong to this goroutine,
@@ -1420,6 +1424,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				cs[i].gridOnly = g.Constant && (g.Dropped > 0 || g.LateStart > 0)
 				timing.full[i] = &g
 			}
+			cs[i].variable = !nativeConstant[i]
 		}
 		wasSampled := timing.sampledBoth()
 		timing.fullPhase = fullDone
@@ -1480,7 +1485,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			timing.sampled[m.side] = m.s
 			if !indexInstalled {
 				native[m.side], nativeConstant[m.side] = g.Rate, g.Constant
-				cs[m.side].grid, cs[m.side].hasGrid = g, true
+				cs[m.side].grid, cs[m.side].hasGrid, cs[m.side].variable = g, true, !g.Constant
 				cs[m.side].src.HDR = cs[m.side].src.HDR || m.s.HDR
 			}
 			how := "sampled"
@@ -2856,6 +2861,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			n = cs[0].id - o.IdentityOrigins[1]
 			ok = n >= 0 && n < len(truth[1].Timeline)
 		}
+		strict := n // By the start of A's picture. B is judged by the app's rule, on the true times.
+		if o.FrameAlignment == nil && !o.IdentityCorrespondence {
+			b := sources()[1]
+			b.Frames = truth[1].Timeline
+			var at float64
+			if at, ok = b.Target(truth[0].Timeline[refID].Start + cs[0].offset); ok {
+				n, _ = b.Frames.At(at)
+			}
+		}
 		if !ok {
 			if wantRef >= 0 && cs[0].id != wantRef {
 				mismatch++
@@ -2864,7 +2878,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return
 		}
 		bad := followerID != n || (wantRef >= 0 && cs[0].id != wantRef)
-		if followerID != n {
+		if followerID != strict {
 			strictMismatch++
 		}
 		if !o.IdentityCorrespondence && timestampMapped() && followerID >= 0 && followerID < len(truth[1].Timeline) {
@@ -3664,7 +3678,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		for i := range cs {
 			c := &cs[i]
 			c.src, c.selectionFrames, c.noMatch = source{}, nil, false
-			c.grid, c.hasGrid, c.gridOnly = timeline.Grid{}, false, false
+			c.grid, c.hasGrid, c.gridOnly, c.variable = timeline.Grid{}, false, false, false
 			c.rebase(c.pts())
 		}
 		var known *timeline.TimeMap // The new pair's sync, if it was stored.

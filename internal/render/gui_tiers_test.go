@@ -58,7 +58,7 @@ var syncAllModes = []string{
 // syncNegativeModes are intentional negative diagnostics: the unanchored
 // relation cannot be repaired from packet truth, so Run must fail with a
 // measurement failure. In a tier a subtest passes only if it does.
-var syncNegativeModes = map[string]bool{"cadence-unanchored": true, "retimed-unanchored": true}
+var syncNegativeModes = map[string]bool{"retimed-unanchored": true}
 
 func guiSyncSetting() string { return os.Getenv(guiSyncEnv) }
 

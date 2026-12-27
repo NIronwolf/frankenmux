@@ -140,13 +140,13 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   mouse there, as real input, and that the window stays in front of the film in full screen after a click on that.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the four
-  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow` and `TestPanelWindowPace`. The two unanchored diagnostics
-  (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
-  pass only when `Run` reports `measurement failed`.
+  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow` and `TestPanelWindowPace`. The unanchored diagnostic
+  `retimed-unanchored` must fail; in a tier its subtest
+  passes only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
   mode alone, as before. Modes: `identical`, `bframes`, `mixed`, `missing`, `uhd`,
-  `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate`.
-  Run alone, a negative diagnostic fails the test, as before.
+  `cadence`, `cadence-trim`, `cadence-unanchored`, `retimed`, `retimed-reverse`, `retimed-immediate`.
+  Run alone, the negative diagnostic fails the test, as before.
 - Fullscreen-stress modes (`identical`, `uhd`) run last in every tier. One process
   runs everything, so a crash (see below) would otherwise hide results after it.
 
@@ -181,7 +181,7 @@ those stay visible.
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
 | `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow`, `TestPanelWindowRealKeys`, `TestPanelWindowPace` | visible | the desktop decides real window sizes and full screen |
-| `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
+| `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored modes | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
 | `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestAutoSyncHeldSideStays`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync`, `TestDragLandsExactly` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestAutoSyncAgain`, `TestSoundPlacing` | hidden | composed picture identities; the samples written by the audio output |

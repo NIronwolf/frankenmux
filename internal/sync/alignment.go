@@ -129,7 +129,7 @@ func (a FrameAlignment) Target(s [2]Source, reference float64) (float64, bool) {
 			at -= 2 * muxRounding // Or rounding makes it the first picture after the cut.
 		}
 		b := s[1]
-		b.Offset = 0
+		b.Offset, b.follows = 0, 0 // It is the middle already.
 		p, covered := b.Target(at)
 		return p, ok && covered
 	}

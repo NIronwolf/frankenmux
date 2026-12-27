@@ -10,6 +10,8 @@ import (
 	"math"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,8 +116,153 @@ func TestSampledAnchoredBeforeFullScan(t *testing.T) {
 	})
 }
 
-// Two files measured at almost the same rate: by the rates alone a jump while paused
-// puts B one picture early. The packets show it, and B is then put right. Without that
+// Two files of one rate, measured 1e-7 apart: a jump while paused puts B on the same
+// picture before the full scan, and playing on from there shows the same ones.
+func TestAlmostEqualRatesBeforeFullScan(t *testing.T) {
+	guiSampledEnabled(t)
+	clean := sampledFFmpeg(t, "sampled-clean", "setpts=PTS")
+	o := sampledGUIOptions(clean, clean)
+	o.IndexDelay = 15
+	var log statusLog
+	statusHook = log.add
+	defer func() { statusHook = nil }()
+	shownIndex := regexp.MustCompile(`INDEX (\d+)`)
+	runSampledExercise(t, o, func(r anchorRig) error {
+		if e := r.waitFor(5*time.Second, "the sampled rates", func() bool { return r.cs[0].hasGrid && r.cs[1].hasGrid }); e != nil {
+			return e
+		}
+		r.cs[1].grid.Rate = r.cs[0].grid.Rate * (1 - 1e-7)
+		together := func(when string) error {
+			a, b := r.cs[0].framePTS(), r.cs[1].framePTS()
+			if len(r.cs[1].src.Timeline) != 0 || a < 30 || math.Abs(a-b) > .002 {
+				return fmt.Errorf("%s: A %v B %v, %d pictures indexed", when, a, b, len(r.cs[1].src.Timeline))
+			}
+			return nil
+		}
+		if e := r.dispatch(48+5, 0); e != nil {
+			return e
+		}
+		if e := together("after the jump"); e != nil {
+			return e
+		}
+		// The players are not lined up again by a pause, so from here on it is the picture
+		// numbers on the status strip, which are of what is on screen.
+		if e := r.dispatch(32, 0); e != nil {
+			return e
+		}
+		first, last := "", ""
+		same := func() error {
+			n := shownIndex.FindAllStringSubmatch(log.last(), -1)
+			if len(n) != 2 || n[0][1] != n[1][1] {
+				return fmt.Errorf("while playing, the strip says %q", log.last())
+			}
+			if last = n[0][1]; first == "" {
+				first = last
+			}
+			return nil
+		}
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+			if e := errFirst(r.drive(5*time.Millisecond), same()); e != nil {
+				return e
+			}
+		}
+		if e := errFirst(r.dispatch(32, 0), r.drive(200*time.Millisecond), same()); e != nil {
+			return e
+		}
+		if first == last || len(r.cs[1].src.Timeline) != 0 {
+			return fmt.Errorf("pictures %s to %s, %d indexed: it did not play before the index", first, last, len(r.cs[1].src.Timeline))
+		}
+		return r.assertPaused("at the end")
+	})
+}
+
+// One clip in MP4 with exact times and in MKV with whole milliseconds, both fully
+// indexed: many pictures start up to half a millisecond later in one of them.
+// Both sides show the same picture (its burned-in ID) after a jump, a seek and a step,
+// and while playing, whichever is on the left and with an offset of 1.5 ms too, and
+// --measure accepts them. Not while an automatic sync is in force, which has its own rule.
+func TestExactAndRoundedTimestamps(t *testing.T) {
+	guiSampledEnabled(t)
+	mkv := syncGenerate(t, "base-"+specKey(syncBaseSpec()), syncBaseSpec())
+	mp4 := guiFixture(t, "exact-times", func(dir string) (string, error) {
+		raw, out := filepath.Join(dir, "exact-times.h264"), filepath.Join(dir, "exact-times.mp4")
+		for _, args := range [][]string{
+			{"-i", mkv, "-map", "0:v", "-c", "copy", raw}, // Without times.
+			{"-framerate", "24000/1001", "-i", raw, "-c", "copy", "-video_track_timescale", "24000", out},
+		} {
+			if b, err := exec.Command("ffmpeg", append([]string{"-v", "error", "-y"}, args...)...).CombinedOutput(); err != nil {
+				return "", fmt.Errorf("%w: %s", err, b)
+			}
+		}
+		return out, nil
+	})
+	for name, c := range map[string]struct {
+		paths  [2]string
+		offset float64
+	}{"mp4-left": {[2]string{mp4, mkv}, 0}, "mkv-left": {[2]string{mkv, mp4}, 0}, "offset": {[2]string{mp4, mkv}, .0015}} {
+		t.Run(name, func(t *testing.T) {
+			offsets := [2]float64{0, c.offset}
+			if err := Run(Options{Paths: c.paths, ContentOffsets: offsets, Measure: true, Visible: guiVisible(false), Duration: 4, Width: 1280, Height: 720, CanvasWidth: 1280, CanvasHeight: 720}); err != nil {
+				t.Errorf("--measure: %v", err)
+			}
+			var log statusLog
+			statusHook = log.add
+			defer func() { statusHook = nil }()
+			// With AutoSync the step keys move both sides, also when no sync is found.
+			runAnchorExercise(t, Options{Paths: c.paths, ContentOffsets: offsets, AutoSync: true}, func(r anchorRig) error {
+				apart := map[string]int{}
+				look := func(what string) {
+					if got := r.ids(); got[0] != got[1] || got[0] < 0 {
+						apart[what]++
+					}
+				}
+				for d := range 10 {
+					if _, e := r.jump(d); e != nil {
+						return e
+					}
+					look("jump")
+				}
+				for n := 100; n < 112; n++ {
+					barSeek.Store(&barPlace{at: float64(n)*1001/24000 + .01})
+					if e := errFirst(r.dispatch(keySeekTo, 0), r.drive(50*time.Millisecond)); e != nil {
+						return e
+					}
+					look("seek")
+				}
+				for range 12 {
+					if e := errFirst(r.dispatch(46, 0), r.drive(50*time.Millisecond)); e != nil {
+						return e
+					}
+					look("step")
+				}
+				if e := r.dispatch(32, 0); e != nil {
+					return e
+				}
+				samples := 0
+				for end := time.Now().Add(4 * time.Second); time.Now().Before(end); samples++ {
+					if e := r.drive(5 * time.Millisecond); e != nil {
+						return e
+					}
+					look("play")
+				}
+				t.Logf("pictures apart: %v of 10 jumps, 12 seeks, 12 steps, %d samples of playing", apart, samples)
+				if strings.Contains(log.last(), "\nSYNCED ") {
+					return fmt.Errorf("an automatic sync is in force, so the test shows nothing")
+				}
+				if len(r.cs[0].src.Timeline) == 0 || r.cs[0].src.Timeline[1].Start == r.cs[1].src.Timeline[1].Start {
+					return fmt.Errorf("the two files are to have different packet times")
+				}
+				if apart["jump"]+apart["seek"]+apart["step"] > 0 || apart["play"] > samples/50 {
+					return fmt.Errorf("the two sides showed different pictures: %v", apart)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// Two files whose measured rates are too far apart to count as one: by the rates alone
+// a jump while paused puts B one picture early. The packets show it, and B is then put right. Without that
 // the pair never matches again, and the picture from before the jump stays.
 func TestFullScanPutsPausedPairRight(t *testing.T) {
 	guiSampledEnabled(t)
@@ -126,7 +273,7 @@ func TestFullScanPutsPausedPairRight(t *testing.T) {
 		if e := r.waitFor(5*time.Second, "the sampled rates", func() bool { return r.cs[0].hasGrid && r.cs[1].hasGrid }); e != nil {
 			return e
 		}
-		r.cs[1].grid.Rate = r.cs[0].grid.Rate * (1 - 1e-7)
+		r.cs[1].grid.Rate = r.cs[0].grid.Rate * (1 - 1e-4) // .17 of a picture at the end.
 		if e := r.dispatch(48+5, 0); e != nil {
 			return e
 		}
@@ -158,7 +305,13 @@ func TestFullScanSendsBadAnchoredRelationBack(t *testing.T) {
 		if r.cs[0].alignedFPS != 24 {
 			return fmt.Errorf("the declared alignment is in force at the start")
 		}
-		return r.waitFor(15*time.Second, "the fall back to timestamp mode", func() bool { return r.cs[0].alignedFPS == 0 && r.cs[1].alignedFPS == 0 })
+		if e := r.waitFor(15*time.Second, "the fall back to timestamp mode", func() bool { return r.cs[0].alignedFPS == 0 && r.cs[1].alignedFPS == 0 }); e != nil {
+			return e
+		}
+		if !r.cs[0].mapping().Variable || !r.cs[1].mapping().Variable {
+			return fmt.Errorf("the scan found the rate variable, and the mapping does not say so")
+		}
+		return nil
 	})
 }
 

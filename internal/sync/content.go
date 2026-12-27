@@ -13,13 +13,39 @@ func Finite(p float64) bool { return !math.IsNaN(p) && !math.IsInf(p, 0) }
 type Source struct {
 	Frames                  Timeline
 	IncompleteTiming        bool // Packet index discarded missing or duplicate timestamps.
+	Variable                bool // The scan found no constant rate, so FPS is only a label.
 	Offset, Start, End, FPS float64
+	follows                 float64 // The rate of the file it follows, if that is its own too. See Following.
+}
+
+// rateSlack is how far apart, in pictures, two files of one rate can seem at their
+// end because each rate was measured. In each file the first and the last pictures
+// can be half a millisecond off, and the rate search up to .002 of a picture: for
+// both .054 of a picture at 25 a second. The length does not matter, as the last
+// pictures are measured too.
+const rateSlack = .06
+
+// Following returns s for positions that are the starts of pictures of ref. Where the
+// two are of one constant rate, to within rateSlack over the whole file, s is then
+// looked up at the middle of ref's picture, as a whole-film alignment does it: a start
+// that is rounded, or a measured rate, cannot tip that to the picture before. It can
+// only where an offset is half a picture. Other files are looked up at the start.
+func (s Source) Following(ref Source) Source {
+	if !s.Variable && !ref.Variable && s.FPS > 0 && s.End > s.Start && math.Abs(s.FPS-ref.FPS)*(s.End-s.Start) <= rateSlack {
+		s.follows = ref.FPS
+	}
+	return s
 }
 
 // Target returns a seekable frame start and whether content is covered. Missing
 // coverage holds the closest boundary frame; unknown/NaN requests stay safe.
 func (s Source) Target(content float64) (float64, bool) {
-	p := content - s.Offset
+	p, rate := content-s.Offset, s.FPS
+	if s.follows > 0 {
+		// Counted at the rate it follows, so that two rates that are one do not drift.
+		rate = s.follows
+		p += .5 / rate
+	}
 	if !Finite(p) {
 		if len(s.Frames) > 0 {
 			return s.Frames[0].Start, false
@@ -38,13 +64,12 @@ func (s Source) Target(content float64) (float64, bool) {
 	if s.FPS <= 0 || !Finite(s.FPS) {
 		return s.Start, false
 	}
-	last := s.Start
+	last := 0.
 	if s.End > s.Start {
-		last += math.Max(0, math.Ceil((s.End-s.Start)*s.FPS-1e-7)-1) / s.FPS
+		last = math.Max(0, math.Ceil((s.End-s.Start)*s.FPS-1e-7)-1)
 	}
-	covered := p >= s.Start && p < s.End
-	p = math.Max(s.Start, math.Min(last, p))
-	return s.Start + math.Floor((p-s.Start)*s.FPS+1e-7)/s.FPS, covered
+	n := math.Floor((p-s.Start)*rate + 1e-7)
+	return s.Start + math.Max(0, math.Min(last, n))/s.FPS, p >= s.Start && p < s.End
 }
 
 // Matches compares frame identity in the follower's grid, never the distance
