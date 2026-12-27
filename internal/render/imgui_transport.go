@@ -10,6 +10,8 @@ package render
 import "C"
 
 import (
+	"cmp"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -20,12 +22,7 @@ import (
 // The row of controls under the film, the buttons' faces, and the list of keys that have
 // no button (transport.go has their parts that need no window).
 
-// Sizes at 100% display scaling; the row's height is row_units in native.c.
-const (
-	rowWide  = 520 // A narrower film gets a smaller row.
-	rowKeys  = 900 // From here on the buttons have their keys on them.
-	listWide = 400
-)
+const listWide = 400 // At 100%.
 
 // position is what the position bar shows. Render owner only.
 type position struct {
@@ -221,6 +218,12 @@ func (b barButton) draw(from, to imgui.Vec2, fade float32, hovered, focused bool
 		in := 1.5 * k
 		draw.AddRectV(imgui.NewVec2(from.X+in, from.Y+in), imgui.NewVec2(to.X-in, to.Y-in), imgui.ColorU32Vec4(white), buttonRound*k, 2*k, 0)
 	}
+	if b.tall {
+		wide := b.face().wide(b.label)
+		b.face().write(draw, (from.X+to.X-wide)/2, from.Y+16*k, ink, b.label)
+		bigKey(draw, (from.X+to.X)/2, from.Y+41*k, ink, b.shortcut)
+		return
+	}
 	if b.shortcut == "" || b.cap || b.shortcut == b.label {
 		fade = 0
 	}
@@ -232,6 +235,9 @@ func (b barButton) draw(from, to imgui.Vec2, fade float32, hovered, focused bool
 			wide += buttonGap*k + capWide(b.shortcut)
 		}
 		left := float32(math.Round(float64(x - wide/2)))
+		if b.spread {
+			left = from.X + 9*k
+		}
 		if b.glyph != noGlyph {
 			half := b.glyph.wide() * iconSize * k / 2
 			b.glyph.draw(draw, left+half, y, iconSize*k, imgui.ColorU32Vec4(ink))
@@ -242,6 +248,9 @@ func (b barButton) draw(from, to imgui.Vec2, fade float32, hovered, focused bool
 			left += b.face().wide(b.label) + buttonGap*k
 		}
 		if b.cap && b.shortcut != "" {
+			if b.spread {
+				left = to.X - 7*k - capWide(b.shortcut)
+			}
 			keyCap(draw, left, y, ink, b.shortcut)
 		}
 	}
@@ -282,8 +291,10 @@ func dashedBox(draw *imgui.DrawList, from, to imgui.Vec2, color imgui.Vec4) {
 // wide is the width of a sign by its size.
 func (g glyph) wide() float32 {
 	switch g {
-	case glyphSound, glyphMuted, glyphSwap:
+	case glyphSound, glyphMuted, glyphSwap, glyphKeys:
 		return 1.1
+	case glyphOut:
+		return 1
 	}
 	return .9
 }
@@ -345,6 +356,52 @@ func (g glyph) draw(d *imgui.DrawList, x, y, s float32, col uint32) {
 		d.AddTriangleFilled(at(2, -4.4), at(5.4, -2.2), at(2, 0), col)
 		line(4.6, 2.2, -3, 2.2)
 		d.AddTriangleFilled(at(-2, 4.4), at(-5.4, 2.2), at(-2, 0), col)
+	case glyphList:
+		for _, v := range []float32{-3.4, 0, 3.4} {
+			line(-4.4, v, 4.4, v)
+		}
+	case glyphPicture, glyphSubtitles:
+		line(-4.6, -3.8, 4.6, -3.8, 4.6, 3.8, -4.6, 3.8, -4.6, -4.2)
+		if g == glyphPicture {
+			line(-4.6, -1.4, 4.6, -1.4)
+			line(-4.6, 1.4, 4.6, 1.4)
+			break
+		}
+		line(-2.8, 1.8, -.4, 1.8)
+		line(.6, 1.8, 2.8, 1.8)
+		line(-2.8, -.4, .4, -.4)
+	case glyphHand:
+		line(0, -4.2, 0, 4.2)
+		line(-5, -4.2, -5, 4.2)
+		line(5, -4.2, 5, 4.2)
+		d.AddTriangleFilled(at(-3.6, -1.8), at(-1.2, 0), at(-3.6, 1.8), col)
+		d.AddTriangleFilled(at(3.6, -1.8), at(1.2, 0), at(3.6, 1.8), col)
+	case glyphInfo:
+		d.AddCircleV(at(0, 0), 4.6*s/10, col, 0, thick)
+		box(-.6, -.8, .6, 2.6)
+		box(-.6, -2.7, .6, -1.6)
+	case glyphKeys:
+		line(-5.4, -3.6, 5.4, -3.6, 5.4, 3.6, -5.4, 3.6, -5.4, -4)
+		for _, h := range []float32{-3.4, -1.2, 1, 3.2} {
+			box(h-.5, -2, h+.5, -1)
+			box(h-.5, -.1, h+.5, .9)
+		}
+		box(-2.4, 1.7, 2.4, 2.5)
+	case glyphBelow, glyphAbove, glyphLeft, glyphRight:
+		line(-4.6, -3.8, 4.6, -3.8, 4.6, 3.8, -4.6, 3.8, -4.6, -4.2)
+		switch g {
+		case glyphBelow:
+			box(-4.6, .6, 4.6, 3.8)
+		case glyphAbove:
+			box(-4.6, -3.8, 4.6, -.6)
+		case glyphLeft:
+			box(-4.6, -3.8, -.4, 3.8)
+		default:
+			box(.4, -3.8, 4.6, 3.8)
+		}
+	case glyphOut:
+		line(1, -1, 1, 4, -5, 4, -5, -1.4, -5, -1, 1, -1)
+		box(-1.4, -4.6, 5, .4)
 	case glyphOpen, glyphLocked:
 		padlock(d, at, s/10, thick, g == glyphLocked, col)
 	}
@@ -367,78 +424,53 @@ func padlock(d *imgui.DrawList, at func(x, y float32) imgui.Vec2, tenth, thick f
 	d.PathStrokeV(col, thick, 0)
 }
 
-// buildRow is the row of controls, w x h with its upper left corner at x, y.
-func (o *overlay) buildRow(x, y, w, h, k float32) {
-	if k <= 0 {
-		k = 1
-	}
-	keys := w >= rowKeys*k // The keys are on the buttons where there is room.
-	least := float32(rowWide)
-	if o.bar.titles {
-		least += 60
-	}
-	k = setScale(min(k, w/least))
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 3*k))
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(4*k, 0))
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowMinSize, imgui.NewVec2(1, 1))
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	defer imgui.PopStyleVarV(4)
-	imgui.SetNextWindowPosV(imgui.NewVec2(x, y), imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
-	imgui.BeginV("row", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	defer imgui.End()
-	o.cover(x, y, x+w, y+h)
-
-	left, right := rowButtons(o.bar)
-	for _, side := range [][]barButton{left, right} {
-		for i := range side {
-			side[i].cap = keys && side[i].glyph != noGlyph || keys && side[i].label != side[i].shortcut
-		}
-	}
-	gap, top := 4*k, y+(h-imgui.FrameHeight())/2
-	at := x + gap
-	for _, b := range left {
-		imgui.SetCursorScreenPos(imgui.NewVec2(at, top))
-		o.button(b, 0)
-		at += b.space().X + gap
-	}
-	end := x + w
-	for i := len(right) - 1; i >= 0; i-- {
-		end -= right[i].space().X + gap
-		imgui.SetCursorScreenPos(imgui.NewVec2(end, top))
-		o.button(right[i], 0)
-	}
-	o.positionBar(at+6*k, y, end-6*k, h, k)
+// buildControls is the ruler, the buttons and the help line, in their place under the film.
+func (o *overlay) buildControls(p place, k float32) {
+	k = setScale(k)
+	defer o.beginArea("controls", p)()
+	placed("controls", p.from(), p.to())
+	ruler := place{p.x, p.y, p.w, C.ruler_units * k}
+	row := place{p.x, ruler.y + ruler.h, p.w, C.buttons_units * k}
+	help := place{p.x, row.y + row.h, p.w, p.y + p.h - row.y - row.h}
+	draw := imgui.WindowDrawList()
+	draw.AddRectFilled(ruler.from(), ruler.to(), imgui.ColorU32Vec4(rulerBack))
+	o.ruler(ruler)
+	o.buttonRow(row)
+	o.helpLine(help)
+	o.dimmed("row", place{p.x, p.y, p.w, ruler.h + row.h}, o.barLight)
+	o.dimmed("help", help, max(o.barLight, o.helpLight))
 }
 
-// positionBar is the place in the left film, from x0 to x1, with the time at its right.
-func (o *overlay) positionBar(x0, y, x1, h, k float32) {
-	p := &o.pos
+// rulerSteps are the distances that the times on the ruler can have, and the lines between two.
+var rulerSteps = []struct{ seconds, lines int }{
+	{1, 5}, {5, 5}, {10, 10}, {30, 6}, {60, 6}, {300, 5}, {600, 10}, {1800, 6}, {3600, 12}, {36000, 10},
+}
+
+// ruler is the length of the left film with its times, and where it is. A press on it jumps there.
+func (o *overlay) ruler(r place) {
+	p, k := &o.pos, look.k
 	long := p.long
-	if !(long > 0) || math.IsInf(long, 0) {
+	x0, x1 := r.x+26*k, r.x+r.w-26*k
+	if !(long > 0) || math.IsInf(long, 0) || x1 <= x0 {
 		p.letGo()
 		return // Not known yet.
 	}
-	full := clock(long, long)
-	time := faceFigures.wide(full + " / " + full)
-	x1 -= time + 10*k
-	if x1 <= x0 {
-		p.letGo()
-		return
-	}
-	imgui.SetCursorScreenPos(imgui.NewVec2(x0, y))
-	imgui.InvisibleButton("position", imgui.NewVec2(x1-x0, h))
-	o.take(imgui.NewVec2(x0, y), imgui.NewVec2(x1, y+h))
-	placed("position", imgui.NewVec2(x0, y), imgui.NewVec2(x1, y+h))
+	imgui.SetCursorScreenPos(r.from())
+	imgui.InvisibleButton("position", imgui.NewVec2(r.w, r.h))
+	o.take(r.from(), r.to())
+	placed("position", imgui.NewVec2(x0, r.y), imgui.NewVec2(x1, r.y+r.h))
 	p.step = long / float64(x1-x0)
 	active := imgui.IsItemActive()
 	if active && !p.held {
 		p.held, p.asked = true, -1
 	}
+	pointed := -1.
+	if imgui.IsMousePosValid() { // Not when the pointer has left the window: the last place holds then.
+		pointed = long * float64(max(0, min(1, (imgui.MousePos().X-x0)/(x1-x0))))
+	}
 	if p.held { // The last move can come with the release.
-		if imgui.IsMousePosValid() { // Not when the pointer has left the window: the last place holds then.
-			p.aim = long * float64(max(0, min(1, (imgui.MousePos().X-x0)/(x1-x0))))
+		if pointed >= 0 {
+			p.aim = pointed
 		}
 		switch {
 		case !active:
@@ -456,23 +488,320 @@ func (o *overlay) positionBar(x0, y, x1, h, k float32) {
 		at = 0
 	}
 	p.drawnAt, p.drawn = at, clock(at, long)
+	if pointed >= 0 {
+		o.hint("Goes to " + clock(pointed, long) + ".")
+	}
 
 	draw := imgui.WindowDrawList()
 	snap := func(v float32) float32 { return float32(math.Round(float64(v))) }
-	middle, half := snap(y+h/2), max(1, snap(2*k))
-	knob := x0 + (x1-x0)*float32(min(1, at/long))
-	draw.AddRectFilledV(imgui.NewVec2(x0, middle-half), imgui.NewVec2(x1, middle+half), imgui.ColorU32Vec4(barEmpty), half, 0)
-	draw.AddRectFilledV(imgui.NewVec2(x0, middle-half), imgui.NewVec2(knob, middle+half), imgui.ColorU32Vec4(textDim), half, 0)
-	radius := 5 * k
-	if p.held || imgui.IsItemHovered() {
-		radius = 6.5 * k
+	head := x0 + (x1-x0)*float32(min(1, at/long))
+	draw.AddRectFilled(r.from(), imgui.NewVec2(head, r.y+r.h), imgui.ColorU32Vec4(rulerDone))
+	step := rulerSteps[len(rulerSteps)-1]
+	for _, s := range rulerSteps {
+		if float64(s.seconds)/p.step >= float64(72*k) {
+			step = s
+			break
+		}
 	}
-	draw.AddCircleFilled(imgui.NewVec2(knob, middle), radius, imgui.ColorU32Vec4(textBright))
-	// The time stands at the right, so that what is behind the slash does not move.
-	end := x1 + 10*k + time - faceFigures.wide(" / "+full)
-	faceFigures.write(draw, end-faceFigures.wide(p.drawn), middle, textBright, p.drawn)
-	faceFigures.write(draw, end, middle, textDim, " / "+full)
+	line := hairline()
+	for i := 0; ; i++ {
+		t := float64(i) * float64(step.seconds) / float64(step.lines)
+		if t > long {
+			break
+		}
+		x, high := snap(x0+float32(t/p.step)), float32(5)
+		switch {
+		case i%step.lines == 0:
+			high = 11
+			word := clock(t+.001, long)
+			if long >= 3600 && step.seconds >= 60 {
+				word = word[:len(word)-3] // Only the hours and minutes.
+			}
+			faceFigures.write(draw, x-faceFigures.wide(word)/2, r.y+31*k, textGroup, word)
+		case step.lines%2 == 0 && i%step.lines == step.lines/2:
+			high = 8
+		}
+		draw.AddRectFilled(imgui.NewVec2(x, r.y+23*k-high*k), imgui.NewVec2(x+line, r.y+23*k), imgui.ColorU32Vec4(rulerLine))
+	}
+	wide := 8 * k
+	if p.held || imgui.IsItemHovered() {
+		wide = 9.5 * k
+	}
+	draw.AddRectFilled(imgui.NewVec2(snap(head-k), r.y), imgui.NewVec2(snap(head+k), r.y+r.h), imgui.ColorU32Vec4(white))
+	draw.AddTriangleFilled(imgui.NewVec2(head-wide, r.y+k), imgui.NewVec2(head+wide, r.y+k), imgui.NewVec2(head, r.y+wide*1.4), imgui.ColorU32Vec4(white))
 }
+
+// picturesText is the pictures after the last full second, at that many per second.
+func picturesText(at, fps float64) string {
+	if !(fps > 0) || !(at >= 0) {
+		return ""
+	}
+	return fmt.Sprintf(":%02d", int((at-math.Floor(at))*fps+.01))
+}
+
+// fit is how much is on the buttons of the row: the words go first, and then the keys. It goes by the width alone,
+// so that no state changes it.
+type fit int
+
+const (
+	fitWords fit = iota
+	fitKeys
+	fitSigns
+)
+
+func (f fit) button(b barButton) barButton {
+	b.cap = f != fitSigns
+	if f != fitWords && b.short {
+		b.label, b.room = "", ""
+	}
+	return b
+}
+
+// slotButtons are those in the changing part of the row, for a page of the panel.
+func (o *overlay) slotButtons(page int) (out []barButton, help []string) {
+	b := o.bar
+	add := func(b barButton, s string) { out, help = append(out, b), append(help, s) }
+	if page == panelPicture {
+		hand := barButton{label: "Sync by hand", glyph: glyphHand, short: true, shortcut: "Y", key: keyManualSync, on: b.manual, dead: o.panel.alone}
+		add(hand, "Steps the two pictures separately until they match, and locks them there. Shift: finds the sync by itself again.")
+		add(barButton{label: "Swap sides", glyph: glyphSwap, short: true, shortcut: "X", key: keySwapSides, dead: o.panel.alone || b.manual}, "The left version goes to the right, and the right one to the left.")
+		return
+	}
+	at, nudge := -1, 0
+	commentary := false
+	for i, t := range o.panel.tracks {
+		if t.now {
+			at, nudge, commentary = i, t.ms, t.commentary
+		}
+	}
+	none := at < 0
+	step := func(plain, fine int) int {
+		switch {
+		case o.alted.Load():
+			return fine
+		case o.shifted.Load():
+			return plain | 0x10000
+		}
+		return plain
+	}
+	what := "track"
+	if page == panelSubtitles {
+		what = "subtitles"
+		add(barButton{label: "Subtitles off", shortcut: "O", key: keyNoSubtitles, name: "Off", on: o.panel.noSubtitles}, "Shows the picture without subtitles.")
+	}
+	add(barButton{label: "Flip", shortcut: "T", key: keyFlip}, "Goes back and forth between the last two.")
+	add(barButton{label: "Earlier", shortcut: "F", key: step(keyEarlier, keyEarlierFine), dead: none}, "Moves the "+what+" 10 ms earlier. Shift: 100 ms. Alt: 1 ms.")
+	value := fmt.Sprintf("%+d ms", nudge)
+	if nudge == 0 {
+		value = "0 ms"
+	}
+	add(barButton{label: value, room: "-1000 ms", key: keyUndo, name: "Reset", dead: nudge == 0}, "Moved by so much. A click, or Backspace, takes that back.")
+	add(barButton{label: "Later", shortcut: "H", key: step(keyLater, keyLaterFine), dead: none}, "Moves the "+what+" 10 ms later. Shift: 100 ms. Alt: 1 ms.")
+	if page == panelSound {
+		word := "Mark commentary"
+		if commentary {
+			word = "No commentary"
+		}
+		add(barButton{label: word, room: "Mark commentary", key: keyCommentaryTrack + max(0, at), name: "Commentary", on: commentary, dead: none}, "Says that this track is a commentary, or that it is none. A commentary is never the default.")
+	}
+	return
+}
+
+// syncWord is how the two pictures are kept together.
+func (b barState) syncWord() (word string, sign glyph, help string) {
+	switch {
+	case b.manual:
+		return "By hand", glyphOpen, "You step the two pictures yourself. Enter locks them, Escape goes back."
+	case b.locked:
+		return "In sync", glyphLocked, "The two versions show the same moment, in the whole film."
+	}
+	return "Not locked", glyphOpen, "The two versions are not matched by their pictures. Sync by hand does it, or Shift+Y."
+}
+
+// buttonRow is the row of buttons, with the changing part at a place of its own.
+func (o *overlay) buttonRow(p place) {
+	k, b := look.k, o.bar
+	defer buttonsHigh(buttonHigh, 10)()
+	gap, edge := 6*k, 14*k
+	play, playWord, sound, soundWord := glyphPlay, "Play", glyphSound, "off"
+	if b.playing {
+		play, playWord = glyphPause, "Pause"
+	}
+	if b.muted {
+		sound, soundWord = glyphMuted, "on"
+	}
+	type item struct {
+		barButton
+		help string
+	}
+	left := []item{
+		{barButton{glyph: glyphStepBack, shortcut: ",", key: keyStepBack, off: b.manual}, "One picture back. Held down it goes on."},
+		{barButton{label: playWord, glyph: play, short: true, shortcut: "Space", key: 32, room: "Pause", off: b.manual}, "Plays the film or stops it."},
+		{barButton{glyph: glyphStep, shortcut: ".", key: keyForward, off: b.manual}, "One picture on. Held down it plays."},
+	}
+	titles := item{barButton{label: "Titles", glyph: glyphList, short: true, shortcut: "B", key: keyBack, off: b.manual}, "Back to the list of titles. Everything that you chose stays."}
+	if !b.titles {
+		titles.key, titles.dead, titles.help = 0, true, "There is no list of titles: the files were opened by themselves."
+	}
+	volume := []item{
+		{barButton{glyph: sound, shortcut: "M", key: keyMute, on: false}, fmt.Sprintf("Turns the sound %s. It is at %d %%.", soundWord, o.panel.volume)},
+		{barButton{label: "-", name: "-", key: keyQuieter}, fmt.Sprintf("Quieter. The sound is at %d %%.", o.panel.volume)},
+		{barButton{label: "+", name: "=", key: keyLouder}, fmt.Sprintf("Louder. The sound is at %d %%.", o.panel.volume)},
+	}
+	full := item{barButton{label: "Full screen", glyph: glyphFull, short: true, shortcut: "F11", key: keyFullscreen}, "Only the picture, on the whole screen."}
+	if b.full {
+		full.glyph, full.help = glyphWindow, "Back to the window."
+	}
+	right := []item{
+		{barButton{label: "Info", glyph: glyphInfo, short: true, shortcut: "I", key: keyInfo, on: b.info != [2]releaseInfo{}}, "What is known about the files that are shown, over the picture. Black areas inside a file are hatched then."},
+		{barButton{label: "Shortcuts", glyph: glyphKeys, short: true, shortcut: "?", key: keyHelp, on: b.help}, "What each key does. Hold the key to look at them for a moment."},
+		full,
+	}
+
+	long := max(o.pos.long, 0)
+	whole := clock(long, long)
+	timeWide := faceTime.wide(whole) + faceFigures.wide(":00") + 14*k + faceFigures.wide("/ "+whole)
+	word, sign, syncHelp := b.syncWord()
+	status := 24*k + max(faceButton.wide("In sync"), faceButton.wide("Not locked")) + gap
+	measure := func(f fit, list []item) (wide float32) {
+		for _, i := range list {
+			wide += f.button(i.barButton).space().X + gap
+		}
+		return wide
+	}
+	// The part that changes has room for the widest of its three contents.
+	slot := func(f fit) (wide float32) {
+		for page := range panelPages {
+			buttons, _ := o.slotButtons(page)
+			all := float32(0)
+			for _, b := range buttons {
+				all += f.button(b).space().X + gap
+			}
+			if page == panelPicture {
+				all += status
+			}
+			wide = max(wide, all)
+		}
+		return wide
+	}
+	f := fitWords
+	for ; f < fitSigns; f++ {
+		if measure(f, append(append(append([]item{titles}, left...), volume...), right...))+timeWide+slot(f)+4*16*k+2*edge <= p.w {
+			break
+		}
+	}
+	// The narrowest windows get smaller buttons.
+	if need := measure(f, append(append(append([]item{titles}, left...), volume...), right...)) + timeWide + slot(f) + 4*8*k + 2*edge; need > p.w && need > 0 {
+		k = setScale(k * max(.3, p.w/need))
+		gap, edge = 6*k, 14*k
+		defer buttonsHigh(buttonHigh, 10)()
+		timeWide = faceTime.wide(whole) + faceFigures.wide(":00") + 14*k + faceFigures.wide("/ "+whole)
+		status = 24*k + max(faceButton.wide("In sync"), faceButton.wide("Not locked")) + gap
+	}
+	draw := imgui.WindowDrawList()
+	top := p.y + (p.h-buttonHigh*k)/2 + 2*look.k
+	middle := top + buttonHigh*k/2
+	x := p.x + edge
+	show := func(i item) {
+		b := f.button(i.barButton)
+		o.put(b, x, top, 0, i.help)
+		x += b.space().X + gap
+	}
+	rule := func(x float32) {
+		draw.AddRectFilled(imgui.NewVec2(x, middle-10*k), imgui.NewVec2(x+hairline(), middle+10*k), imgui.ColorU32Vec4(cardLine))
+	}
+	show(titles)
+	rule(x + 3*k)
+	x += 12 * k
+	for _, i := range left {
+		show(i)
+	}
+	x += 6 * k
+	from := x
+	now := o.pos.drawn
+	x = from + faceTime.wide(whole) - faceTime.wide(now)
+	faceTime.write(draw, x, middle, textBright, now)
+	x = from + faceTime.wide(whole)
+	faceFigures.write(draw, x, middle+3*k, textDim, picturesText(o.pos.drawnAt, b.fps))
+	x += faceFigures.wide(":00") + 14*k
+	if long > 0 {
+		faceFigures.write(draw, x, middle+3*k, textDim, "/ "+whole)
+	}
+	placed("time", imgui.NewVec2(from, top), imgui.NewVec2(from+timeWide, top+buttonHigh*k))
+	x = from + timeWide + 14*k
+	for _, i := range volume {
+		show(i)
+	}
+
+	x = p.x + p.w - edge + gap - measure(f, right)
+	end := x - 12*k
+	for _, i := range right {
+		show(i)
+	}
+	rule(end + 3*k)
+	buttons, help := o.slotButtons(o.page())
+	x = end - 6*k + gap
+	for _, b := range buttons {
+		x -= f.button(b).space().X + gap
+	}
+	if o.page() == panelPicture {
+		at := x - status
+		sign.draw(draw, at+9*k, middle, iconSize*k, imgui.ColorU32Vec4(textBright))
+		faceButton.write(draw, at+22*k, middle, textBright, word)
+		placed("sync", imgui.NewVec2(at, top), imgui.NewVec2(x-gap, top+buttonHigh*k))
+		if imgui.IsMouseHoveringRect(imgui.NewVec2(at, top), imgui.NewVec2(x-gap, top+buttonHigh*k)) {
+			o.hinted = syncHelp
+		}
+	}
+	for i, b := range buttons {
+		show(item{b, help[i]})
+	}
+	setScale(o.k)
+}
+
+// helpLine says what the thing under the mouse does, what was just done, or what is going on. What
+// was just done stays until the mouse is on something else.
+func (o *overlay) helpLine(p place) {
+	k, edge := look.k, float32(16*look.k)
+	wide := p.w - 2*edge
+	if o.place == 0 && !o.bar.full && pop.ctx == nil {
+		func() { // The way back to the panel.
+			defer buttonsHigh(24, 8)()
+			b := barButton{label: "Show panel", shortcut: "C", key: keyPanel, cap: true}
+			size := b.space().X
+			o.put(b, p.x+p.w-14*k-size, p.y+2*k, 0, "Brings the panel back.")
+			wide -= size
+		}()
+	}
+	hint := cmp.Or(o.hinted, o.hintAway)
+	said := o.said()
+	if said != o.saidLast {
+		o.saidLast, o.saidOver = said, hint
+	}
+	s, color := said, textBright
+	if said == "" || hint != "" && hint != o.saidOver {
+		s, color = hint, textHelp
+	}
+	if hint == "" { // The next thing that is pointed at counts, also the same one.
+		o.saidOver = ""
+	}
+	if s == "" {
+		s, color = cmp.Or(o.bar.moving, o.panel.heard, "Point at anything to read what it does."), textHelp
+	}
+	fits := func(s string) bool { return faceHelp.wide(s) <= wide }
+	o.saidFits = said == "" || fits(said)
+	faceHelp.write(imgui.WindowDrawList(), p.x+edge, p.y+13*k, color, shorten(s, fits))
+	placed("help", p.from(), p.to())
+	if helpHook != nil {
+		helpHook(s)
+	}
+}
+
+// helpHook receives what the help line says. Internal GUI regression seam; nil in the executable.
+var helpHook func(string)
+
+// said is what was just done, or went wrong.
+func (o *overlay) said() string { return cmp.Or(o.bar.message, o.bar.picture) }
 
 // buildList names the keys that have no button, at the left edge of the film, which is
 // at x, y. The mouse goes through it.

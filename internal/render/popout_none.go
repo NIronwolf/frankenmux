@@ -16,4 +16,8 @@ func popoutPlace(p panelPlace) panelPlace { return p }
 
 func popoutRemember(panelPlace) {}
 
+func panelMoved(string) {}
+
+func rememberLight(int) {}
+
 func popoutFrame() {}

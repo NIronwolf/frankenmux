@@ -5,98 +5,96 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 )
 
 const (
-	infoWide    = .4
-	infoLetters = 65
+	infoWide   = 320 // At 100%.
+	infoEdge   = 14  // From the edges of the room for the picture.
+	infoPad    = 16
+	infoLabels = 83
 )
 
-// buildInfo shows what I asks for in the corners of the film, which is at x, y: above which
-// files these are, below where they are. low is how much of the lower edge is taken. It lies
-// behind all windows of the layer and is none itself, so the mouse goes through it.
-func (o *overlay) buildInfo(x, y, w, h, low, k float32) {
-	k = setScale(k)
+// buildInfo shows what I asks for: a card for each file, in the upper corners of p. The cards lie over
+// the picture, which stays as it is, and the mouse goes through them.
+func (o *overlay) buildInfo(p place, k float32) {
+	k = min(k, p.w/(2*infoWide+3*infoEdge))
 	for side, r := range o.bar.info {
-		lines := r.lines()
-		if len(lines) > 0 && lines[0] == r.number { // Its ticket says it.
-			lines = lines[1:]
+		if r == (releaseInfo{}) {
+			continue
 		}
-		o.corner(fmt.Sprint("info ", side), r.ticket, lines, x, y, w, h, .6*h, k, side == 1, false, func(s string) (role, imgui.Vec4) {
-			switch s {
-			case r.title, r.file:
-				return faceStrong, textBright
+		at := k
+		for range 12 { // A low window gets smaller cards.
+			if o.infoCard(side, r, p, infoEdge*k, at, false) <= p.h-2*infoEdge*k {
+				break
 			}
-			return faceText, textDim
-		})
-		if r.place != "" {
-			o.corner(fmt.Sprint("place ", side), 0, strings.Split(r.place, "\n"), x, y, w, h-low, .25*h, k, side == 1, true, func(string) (role, imgui.Vec4) { return faceText, textBright })
+			at *= .92
 		}
+		o.infoCard(side, r, p, infoEdge*k, at, true)
 	}
 	setScale(k)
 }
 
-// corner writes lines into a corner of the film, at most most high. n is the version whose ticket
-// is above them, 0 for none.
-func (o *overlay) corner(name string, n int, lines []string, x, y, w, h, most, k float32, right, below bool, as func(string) (role, imgui.Vec4)) {
-	if len(lines) == 0 {
-		return
-	}
+// infoCard draws one of them, edge from the edges of p, or only says how high it is.
+func (o *overlay) infoCard(side int, r releaseInfo, p place, edge, k float32, draws bool) (high float32) {
+	setScale(k)
 	draw := imgui.BackgroundDrawList()
-	film := imgui.NewVec4(x, y, x+w, y+h)
-	// Each side has at most 40% of the film's width, which holds about 65 letters. Long
-	// names wrap; the text gets smaller where that is too high.
-	look.k = k
-	letter := faceText.wide("nnnnnnnnnn") / 10
-	k = max(k, k*infoWide*w/(infoLetters*letter))
-	measure := func(s string, wrap float32) imgui.Vec2 {
-		r, _ := as(s)
-		font, size := r.font()
-		return font.CalcTextSizeA(size, math.MaxFloat32, wrap, s)
+	from := imgui.NewVec2(p.x+edge, p.y+edge)
+	if side == 1 {
+		from.X = p.x + p.w - edge - infoWide*k
 	}
-	var wide, high, pad, gap, inner, head float32
-	for {
-		look.k = k
-		pad, gap = 10*k, 1*k
-		inner = infoWide*w - 2*pad
-		wide, high, head = 0, 2*pad-gap, 0
-		if n > 0 {
-			wide, head = ticketNormal*k, ticketHigh(ticketNormal)+6*k
-			high += head
+	if draws {
+		to := imgui.NewVec2(from.X+infoWide*k, from.Y+o.infoCard(side, r, p, edge, k, false))
+		box(draw, from, to, infoBack, infoLine, cardRound)
+		placed(fmt.Sprint("info ", side), from, to)
+	}
+	x, y, inner := from.X+infoPad*k, from.Y+13*k, float32((infoWide-2*infoPad)*k)
+	write := func(face role, x, wide float32, color imgui.Vec4, s string) {
+		font, size := face.font()
+		if draws {
+			clip := imgui.NewVec4(p.x, p.y, p.x+p.w, p.y+p.h)
+			draw.AddTextFontPtrV(font, size, imgui.NewVec2(x, y), imgui.ColorU32Vec4(color), s, wide, &clip)
 		}
-		for _, s := range lines {
-			size := measure(s, inner)
-			wide, high = max(wide, size.X), high+size.Y+gap
+		y += font.CalcTextSizeA(size, math.MaxFloat32, wide, s).Y
+	}
+	if draws {
+		next := ticket(draw, r.ticket, x, y, ticketNormal*k).X + 9*k
+		name := cmp.Or(r.row.said.Group, r.title)
+		face := faceGroupCard
+		name = shorten(name, func(s string) bool { return face.groupWide(s) <= x+inner-next })
+		if name != "..." {
+			face.writeGroup(draw, next, y+ticketHigh(ticketNormal)/2, textGroup, name)
 		}
-		if high <= most || k < .3 {
-			break
+	}
+	y += ticketHigh(ticketNormal) + 7*k
+	write(faceStrong, x, inner, textBright, r.file)
+	y += 2 * k
+	write(faceText, x, inner, textDim, r.folder)
+	y += 9 * k
+	if draws {
+		draw.AddRectFilled(imgui.NewVec2(x, y), imgui.NewVec2(x+inner, y+hairline()), imgui.ColorU32Vec4(cardLine))
+	}
+	y += 8 * k
+	for _, l := range r.table() {
+		if l.value == "" {
+			continue
 		}
-		k *= .9
+		at := y
+		write(faceText, x, inner, textDim, l.name)
+		y = at
+		face := faceText
+		if l.best {
+			face = faceStrong
+		}
+		write(face, x+infoLabels*k, inner-infoLabels*k, textBright, l.value)
+		if draws && l.best {
+			underline(draw, x+infoLabels*k, y-2*k, faceStrong.wide(l.value), textBright)
+		}
+		y += 2 * k
 	}
-	from := imgui.NewVec2(x, y)
-	if right {
-		from.X = x + w - wide - 2*pad
-	}
-	if below {
-		from.Y = y + h - high
-	}
-	to := imgui.NewVec2(from.X+wide+2*pad, from.Y+high)
-	box(draw, from, to, infoBack, infoLine, 0)
-	placed(name, from, to)
-	top := from.Y + pad
-	if n > 0 {
-		ticket(draw, n, from.X+pad, top, ticketNormal*k)
-		top += head
-	}
-	for _, s := range lines {
-		r, color := as(s)
-		font, size := r.font()
-		draw.AddTextFontPtrV(font, size, imgui.NewVec2(from.X+pad, top), imgui.ColorU32Vec4(color), s, inner, &film)
-		top += measure(s, inner).Y + gap
-	}
+	return y + 11*k - from.Y
 }

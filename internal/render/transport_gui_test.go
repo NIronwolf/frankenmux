@@ -246,7 +246,7 @@ func TestTransportRow(t *testing.T) {
 	injectMouse(50, 50, false, 0)
 	until("the row goes again", func() bool { return buttonGroups() == 0 })
 	injectKey(keyHelp, 1, 0)
-	until("the shortcuts bring the row", func() bool { return buttonGroups() == 1 && fade() == 1 })
+	until("the shortcuts bring the row", func() bool { return buttonGroups() == 2 && fade() == 1 })
 	time.Sleep(peekTime)
 	injectKey(keyHelp, 0, 0)
 	until("and take it away", func() bool { return buttonGroups() == 0 })

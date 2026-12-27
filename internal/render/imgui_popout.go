@@ -18,6 +18,7 @@ package render
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 void overlay_make_main_current(void);
+void overlay_dirty(void);
 void *main_window(void);
 */
 import "C"
@@ -79,6 +80,22 @@ func popoutRemember(p panelPlace) {
 	pop.Lock()
 	defer pop.Unlock()
 	pop.place = p
+	panelTo(p.Side)
+	lightNow.Store(int32(p.light()))
+}
+
+// panelMoved puts the panel at a side of the film, and rememberLight keeps lightNow, for the next time too.
+func panelMoved(side string) {
+	pop.Lock()
+	defer pop.Unlock()
+	pop.place.Side = side
+	panelTo(side)
+}
+
+func rememberLight(percent int) {
+	pop.Lock()
+	defer pop.Unlock()
+	pop.place.Light = &percent
 }
 
 func popoutPlace(p panelPlace) panelPlace {
@@ -145,6 +162,7 @@ func popoutClose() {
 	pop.Lock()
 	defer pop.Unlock()
 	pop.want, pop.place, pop.failed = false, panelPlace{}, false
+	panelTo("")
 }
 
 //export frankenmuxPopoutChanged
@@ -232,13 +250,19 @@ func popoutFrame() {
 	pop.last = now
 	gl3.NewFrame()
 	imgui.NewFrame()
-	o.placed, o.items, o.stepAt = nil, nil, nil
+	o.placed, o.items, o.stepAt, o.hinted = nil, nil, nil, ""
 	w, h, k := float32(s.fw), float32(s.fh), float32(s.scale)
 	look.fonts, look.unit = o.fonts, unit
 	if o.bar.browse || len(o.panel.rows) == 0 {
 		o.buildAway(w, h, k)
 	} else {
-		o.buildPanel(w, h, 0, 0, 0, 0, io.DisplaySize(), k)
+		all := place{0, 0, w, h}
+		o.lights(barRect{}, all.units())
+		if w > 2.1*h {
+			o.buildPanel(all, true, 10, min(k, h/panelTopHigh))
+		} else {
+			o.buildPanel(all, false, 0, min(k, w/panelSideWide))
+		}
 	}
 	if pop.seen.dialog { // As the main window is behind it.
 		imgui.ForegroundDrawListViewportPtr().AddRectFilled(imgui.NewVec2(0, 0), io.DisplaySize(), imgui.ColorU32Vec4(veil))
@@ -249,14 +273,26 @@ func popoutFrame() {
 	readFrame(popoutHook, int(s.fw), int(s.fh))
 	C.popout_swap(window)
 	o.settle = max(0, o.settle-1)
+	popoutSays(o.hinted, o.pointer() != nil)
 	popoutBack()
 	pop.frames++
 	pop.cost += (min(float64(C.glfwGetTime())-now, .05) - pop.cost) / 8 // One slow frame does not count for much.
 }
 
+// popoutSays gives the help line, in the main window, what is under the mouse in the panel's window.
+func popoutSays(hint string, over bool) {
+	if hint != ov.hintAway || over != ov.awayOver {
+		ov.hintAway, ov.awayOver, ov.settle = hint, over, max(ov.settle, 4)
+		C.overlay_dirty()
+	}
+}
+
 // feed gives ImGui what the mouse did. While a dialog is open in the main window that comes first.
 func (o *overlay) feed(io *imgui.IO, events []popEvent, unit float32) {
-	away := func() { io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32) }
+	away := func() {
+		io.AddMousePosEvent(-math.MaxFloat32, -math.MaxFloat32)
+		o.at.Store(nil)
+	}
 	if pop.seen.dialog {
 		away()
 	}
@@ -267,6 +303,7 @@ func (o *overlay) feed(io *imgui.IO, events []popEvent, unit float32) {
 		switch e.kind {
 		case C.pop_cursor:
 			io.AddMousePosEvent(e.x*unit, e.y*unit)
+			o.at.Store(&[2]float64{float64(e.x), float64(e.y)})
 		case C.pop_leave:
 			away()
 		case C.pop_scroll:
@@ -329,7 +366,8 @@ func popoutRelease() {
 		pop.ctx = nil
 		popoutBack()
 	}
-	pop.o, pop.failed, pop.cost = overlay{}, false, 0
+	pop.o, pop.failed, pop.cost = newOverlay(), false, 0
+	popoutSays("", false)
 	pop.Lock()
 	pop.released = true
 	pop.Unlock()
@@ -345,15 +383,16 @@ func injectPanelMouse(x, y float64, press bool, mods int) {
 
 // buildAway is the panel's window, w x h, while no title is open.
 func (o *overlay) buildAway(w, h, k float32) {
-	_, _, done := panelStyle(w, k)
-	defer done()
-	o.beginPanel(0, w, h)
-	defer imgui.End()
-	imgui.PushTextWrapPosV(0)
-	text(textDim, "No title is open. Choose one in the main window.")
-	imgui.PopTextWrapPos()
-	o.button(barPutBack, 0)
+	k = setScale(k)
+	defer o.beginArea("panel", place{0, 0, w, h})()
+	draw := imgui.WindowDrawList()
+	centered(draw, w/2, h/2-40*k, w-28*k, "No title is open", "Choose one in the main window.")
+	wide := min(180*k, w-28*k)
+	defer buttonsHigh(buttonHigh, 10)()
+	o.put(barPutBack, (w-wide)/2, h/2+30*k, wide, "")
 }
+
+var barPutBack = barButton{label: "Put panel back", key: keyPutPanel, name: "Put panel back"}
 
 // popoutStaysInFront, popoutFocused, mainMinimizes and popoutPointer are for GUI tests, on the startup thread.
 func popoutStaysInFront() bool { return C.popout_stays_in_front() != 0 }

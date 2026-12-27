@@ -15,7 +15,7 @@ The mouse outside ImGui, the areas that take a click and the tests count in unit
 - **Red** is only for deletion and errors: *Marked*, what deletes, the whole card of a marked version, what cannot be used.
 - **White** (filled) is the main button of a page or form. There is at most one.
 - **Gray** (filled) is a state that is no choice for the final file: on the left or right, this tab, *Default*.
-- The outlines around the film are blue for the left file and pink for the right one, and nothing else is.
+- The outlines around the film are blue for the left file and pink for the right one, and nothing else is. Each goes around the file's whole image, bars included.
 - Everything else is gray on gray: the page `pageBack`, cards `cardBack`, dialogs `dialogBack`, fields `fieldBack`.
   Text is `textBright`, or `textDim` where it comes second.
 - The main library has a white star, not a color.
@@ -29,6 +29,17 @@ in the corners of the picture, in the form and in the list of marked files. `tic
   stripes, 13 to 18 with stripes that lean the other way. Then it starts again.
 - Small is 38 wide, normal 54. The height is 0.68 of the width.
 - These colors are for nothing but a version.
+
+## The small film frame
+
+`filmFrame` (film.go, imgui_film.go) shows what is chosen for the final file as a frame of 70 mm film: the picture in the color
+of its version, the sound tracks beside it, the subtitles below it, each with the number of its version and its language.
+More than two channels look like the data on a print, mono and stereo like a wave form.
+
+- It is drawn as wide as its place, and is 700 units wide and 211 to 295 high by the rows of subtitles. Leave the room of 297 always, so that nothing below it moves.
+- The picture never changes its place or size. Up to 10 sound tracks and 15 subtitles have a place; the last one counts the rest.
+- What is not chosen yet is an empty outline.
+- `readStill` gets the picture out of the file. It waits for the disk, so never call it on the window's thread or the render owner.
 
 ## Fonts
 
@@ -61,8 +72,9 @@ A button is an outline with a word, a sign, or both. All are drawn by `button` i
 | Has the keyboard | a white ring |
 
 - The key is in a cap on the button, where there is room for it, and only where the key acts now. Where
-  there is none, `?` turns the words into the keys.
-- A button keeps its width in all its states: it is as wide as its longest word.
+  there is none, the help line names it, and `?` shows all keys.
+- A button keeps its width in all its states: it is as wide as its longest word (`barButton.room`).
+- Every button says in the help line what a click does (`hint`).
 
 ## Tags
 
@@ -73,9 +85,25 @@ thin line. So has a fact that only a name states, if it was looked for in the fi
 Every tag has a sentence, shown when the mouse is on it. A new tag needs one in `tagAbout`, or a test fails.
 `cardTag.about` gives the lines, wherever they are shown.
 
+## The comparison
+
+From top to bottom, or from side to side: the film, the controls, the panel. The sizes that the mouse needs too are in `native.h`, the others at the top of `imgui_panel.go`.
+
+- The controls are 121 high: the ruler 40, the buttons 45, the help line 26, and a gap. They are always below the film, and as wide as it has room.
+- The panel is 256 high below the film, 264 above it, and 460 wide at a side. It has the pages and places, then the cards, then *Final file so far*, which stays while the cards scroll.
+- The film has a margin of 11. Its size goes by the two versions shown (`sharedCanvas`) and by nothing else.
+- While the film plays, the controls and the panel fade, each on its own (`fade.go`). What is drawn in them needs nothing for that: `dimmed` darkens all of it at the end. Dialogs, tooltips and the shortcuts do not fade.
+- Tooltips and dialogs are opaque.
+- Around the film it is black. With Info open it is gray (`filmAround`), so that black bars, which are hatched then, are not taken for the empty part of the window.
+- The cards of Info lie beside the film where there is room, else over it. The loupe is over them.
+- The keyboard (`keyboard.go`) takes the place of a panel below or above the film; elsewhere it lies over the lower part of the film. It has only keys that act on this page: a new key goes in there and into the list in `controls.go`.
+
 ## What never moves
 
+`TestNothingMoves` measures this on all pages and in all places of the panel.
+
 1. A control keeps its place and size in every state. What does not apply is off, not gone.
-2. Picking, marking, keeping and pointing at something change no size of a card, the panel or the film.
+2. Picking, marking, keeping, playing, Info, the shortcuts and pointing at something change no size of a card, the panel or the film.
+   Only another version on the left or right can change the size of the film.
 3. A version keeps its number, color and place in the list while its title is open.
 4. A list scrolls only when the person scrolls it, or to bring into view what a key has just chosen.

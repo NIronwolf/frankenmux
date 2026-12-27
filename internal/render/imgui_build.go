@@ -79,27 +79,6 @@ func (o *overlay) dialogOpen() bool {
 	return o.bar.asking || buildShown.form.id != 0 || buildShown.list.open
 }
 
-// lowBox is a window at the lower end of the panel: x, y, w, h.
-func (o *overlay) lowBox(name string, x, y, w, h float32, fill func(wide float32)) {
-	imgui.SetNextWindowPosV(imgui.NewVec2(x, y), imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
-	imgui.BeginV(name, nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	defer imgui.End()
-	o.cover(x, y, x+w, y+h)
-	fill(imgui.ContentRegionAvail().X)
-}
-
-// buildButton opens the form.
-func (o *overlay) buildButton(wide float32) {
-	off := o.panel.build.off
-	o.button(barButton{label: "Build final file...", key: keyBuild, name: "Build", main: true, dead: off != ""}, wide)
-	if off == "" {
-		off = "Makes one file of the picked picture and the tracks that are kept"
-	}
-	tip(off)
-}
-
 // signHigh is the height of signLine: always two lines, so that nothing moves.
 func signHigh() float32 { return imgui.FrameHeight() + imgui.TextLineHeight() }
 
@@ -136,6 +115,15 @@ func (o *overlay) signLine(wide float32) {
 	if s.percent >= 0 {
 		thick := 3 * look.k
 		percentBar(draw, imgui.NewVec2(at.X, to.Y-thick), wide, thick, float32(s.percent)/100)
+	}
+}
+
+// flow puts what is wide units wide beside the last thing, or below it where the panel is
+// too narrow for that.
+func flow(wide float32) {
+	style := imgui.CurrentStyle()
+	if end := imgui.WindowPos().X + imgui.WindowWidth() - style.WindowPadding().X; imgui.ItemRectMax().X+style.ItemSpacing().X+wide <= end {
+		imgui.SameLine()
 	}
 }
 

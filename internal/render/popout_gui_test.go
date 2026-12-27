@@ -45,7 +45,7 @@ func startPanelRun(t *testing.T, o Options) *panelRun {
 	r := &panelRun{t: t, done: make(chan error, 1), places: map[string]barRect{}}
 	browseHook = func(s browseState) { r.mu.Lock(); defer r.mu.Unlock(); r.shown = s }
 	placeHook = func(n string, at barRect) { r.mu.Lock(); defer r.mu.Unlock(); r.places[n] = at }
-	rowHook = func(i int, at barRect, _ float64) { r.mu.Lock(); defer r.mu.Unlock(); r.rows[i] = at }
+	rowHook = func(i int, at, _ barRect) { r.mu.Lock(); defer r.mu.Unlock(); r.rows[i] = at }
 	statusHook, pictureHook = r.status.add, r.picture.add
 	t.Cleanup(func() {
 		statusHook, pictureHook, browseHook, placeHook, rowHook = nil, nil, nil, nil, nil
@@ -99,6 +99,22 @@ func (r *panelRun) place(name string) (at barRect) {
 		return ok && now != barRect{} && time.Since(since) > 150*time.Millisecond
 	})
 	return
+}
+
+// scrolledTo turns the wheel until a thing in the panel's list is in sight, and returns where it is.
+func scrolledTo(place func() (at, list barRect)) barRect {
+	at, list := place()
+	for range 100 {
+		up := at.y0 < list.y0
+		if !up && at.y1 <= list.y1 {
+			break
+		}
+		injectMove((list.x0+list.x1)/2, (list.y0+list.y1)/2)
+		injectWheel(map[bool]float64{true: .5, false: -.5}[up])
+		time.Sleep(100 * time.Millisecond)
+		at, list = place()
+	}
+	return at
 }
 
 // press clicks on something of the panel, in the window that it is in.
@@ -173,12 +189,12 @@ func TestPanelWindow(t *testing.T) {
 		r.until("a title", func() bool { return strings.Contains(r.status.last(), "\nB PTS") })
 	}
 	open()
-	r.until("the panel beside the picture", func() bool { return panelBeside() > 0 })
+	r.until("the panel beside the picture", func() bool { return panelIn() })
 	time.Sleep(500 * time.Millisecond)
 	w0, h0, small, _ := windowState()
 	is := func(what string, out, beside bool) {
 		t.Helper()
-		r.until(what, func() bool { return panelOut() == out && (panelBeside() > 0) == beside })
+		r.until(what, func() bool { return panelOut() == out && panelIn() == beside })
 		time.Sleep(100 * time.Millisecond)
 		w, h, percent, _ := windowState()
 		if w != w0 || h != h0 {
@@ -195,7 +211,7 @@ func TestPanelWindow(t *testing.T) {
 		r.press("Pull panel out", 0)
 		is(page+": pulled out", true, false)
 		if page != "Subtitles" {
-			r.press("Put panel back", 0)
+			r.press("Panel below", 0)
 			is(page+": put back", false, true)
 		}
 	}
@@ -479,7 +495,7 @@ func TestPanelWindowRealKeys(t *testing.T) {
 	r.until("a pause again", func() bool { return !moves() })
 	putBack := func() {
 		t.Helper()
-		put := r.place(barPutBack.label)
+		put := r.place("Panel below")
 		walk()
 		send("move %f %f", put.x0+15-x, put.y1-6-y)
 	}
@@ -488,7 +504,7 @@ func TestPanelWindowRealKeys(t *testing.T) {
 	r.until("the film going on while the period is held", moves)
 	send("button 1")
 	send("button 0")
-	r.until("the panel put back", func() bool { return !panelOut() && panelBeside() > 0 })
+	r.until("the panel put back", func() bool { return !panelOut() && panelIn() })
 	send("key %d 0", period)
 	time.Sleep(500 * time.Millisecond)
 	if moves() {
@@ -510,7 +526,7 @@ func TestPanelWindowRealKeys(t *testing.T) {
 	time.Sleep(2 * peekTime) // A tap would leave them.
 	send("button 1")
 	send("button 0")
-	r.until("the panel put back again", func() bool { return !panelOut() && panelBeside() > 0 })
+	r.until("the panel put back again", func() bool { return !panelOut() && panelIn() })
 	send("key %d 0", slash)
 	r.until("the shortcuts gone", func() bool { return !labels() })
 	r.press("Pull panel out", 0)
@@ -566,7 +582,7 @@ func TestPanelWindowPace(t *testing.T) {
 	for round := range 4 {
 		out := round%2 == 1
 		click(map[bool]int{false: keyPutPanel, true: keyPullPanel}[out])
-		r.until("the panel's place", func() bool { return panelOut() == out && (panelBeside() == 0) == out })
+		r.until("the panel's place", func() bool { return panelOut() == out && panelIn() != out })
 		time.Sleep(time.Second)
 		drawn := 0
 		currentRenderer.call(func() {

@@ -5,7 +5,6 @@
 package render
 
 import (
-	"cmp"
 	"fmt"
 	"sync/atomic"
 
@@ -57,52 +56,6 @@ func tip(s string) {
 	}
 }
 
-// careLine is the last line of a version in the panel, wide units wide: where it is, and
-// the buttons for marking and moving it.
-func (o *overlay) careLine(i int, wide float32) {
-	r := o.panel.rows[i]
-	c := r.care
-	from := imgui.CursorScreenPos()
-	style := imgui.CurrentStyle()
-	mark := barButton{label: "Mark for deletion", key: keyMarkFile + i, room: "Mark for deletion", name: fmt.Sprint("Mark ", i)}
-	help := "Marks it for deletion. Nothing is deleted yet: that is done with the button Marked files below."
-	if r.marked {
-		mark.label, mark.bad, help = "Marked", true, "Marked for deletion. A click takes the mark away."
-	}
-	if i == o.panel.sides[1] {
-		mark.shortcut = "Del"
-	}
-	off := c.off
-	if off == "" && !r.marked {
-		off = r.kept
-	}
-	if off != "" {
-		help = off
-	}
-	mark.dead = off != ""
-	move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i), dead: c.off != ""}
-	if move.space().X+style.ItemSpacing().X+mark.space().X > wide {
-		move.label = "Move to main"
-	}
-	size := mark.space().X
-	at := from.X + wide - size
-	imgui.SetCursorScreenPos(imgui.NewVec2(at, from.Y))
-	o.button(mark, size)
-	tip(help)
-	imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
-	switch {
-	case c.main:
-		mainWord()
-	case r.marked:
-	case c.moving != "":
-		text(textBright, c.moving)
-	case c.move:
-		imgui.SetCursorScreenPos(from)
-		o.button(move, 0)
-		tip(cmp.Or(c.off, "Moves this file to the main library"))
-	}
-}
-
 // movingLine is a line about the moves in the current window, wide units wide, with the
 // button that cancels the one that runs.
 func (o *overlay) movingLine(s string, wide float32) {
@@ -117,14 +70,9 @@ func (o *overlay) movingLine(s string, wide float32) {
 	o.button(cancel, 0)
 }
 
-// movingBox is that below the panel: x, y, w, h.
-func (o *overlay) movingBox(x, y, w, h float32) {
-	o.lowBox("moving", x, y, w, h, func(wide float32) { o.movingLine(o.bar.moving, wide) })
-}
-
 // say writes a sentence over the top of the picture, in as many lines as it needs. The
 // mouse goes through it.
-func (o *overlay) say(x, y, w, k float32) {
+func (o *overlay) say(s string, x, y, w, k float32) {
 	k = setScale(k)
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(14*k, 10*k))
 	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, hairline())
@@ -134,14 +82,13 @@ func (o *overlay) say(x, y, w, k float32) {
 	imgui.PushStyleColorVec4(imgui.ColBorder, infoLine)
 	defer imgui.PopStyleColorV(2)
 	wrap := min(w*.9-28*k, 620*k)
-	// Below the line that the sync and the like are told in.
-	imgui.SetNextWindowPosV(imgui.NewVec2(x+w/2, y+104*k), imgui.CondAlways, imgui.NewVec2(.5, 0))
+	imgui.SetNextWindowPosV(imgui.NewVec2(x+w/2, y+24*k), imgui.CondAlways, imgui.NewVec2(.5, 0))
 	imgui.BeginV("message", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
 		imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
 	defer imgui.End()
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + wrap)
 	faceTitle.push()
-	text(textBright, o.bar.message)
+	text(textBright, s)
 	imgui.PopFont()
 	imgui.PopTextWrapPos()
 }

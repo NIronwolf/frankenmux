@@ -50,7 +50,7 @@ func TestDropFiles(t *testing.T) {
 
 	var mu sync.Mutex
 	var panel panelState
-	rowHook = func(int, barRect, float64) { mu.Lock(); defer mu.Unlock(); panel = ov.panel }
+	rowHook = func(int, barRect, barRect) { mu.Lock(); defer mu.Unlock(); panel = ov.panel }
 	var status, picture statusLog
 	statusHook, pictureHook, holdInject = status.add, picture.add, true
 	defer func() { statusHook, pictureHook, holdInject, rowHook = nil, nil, false, nil }()
@@ -83,7 +83,7 @@ func TestDropFiles(t *testing.T) {
 	until("its picture and the hint", func() bool { return strings.Contains(status.last(), dropAnother) })
 	until("a window for it", func() bool {
 		w, _, percent, _ := windowState()
-		return math.Abs(percent-100) < .3 && math.Abs(float64(w-panelBeside()-427)) <= 2
+		return math.Abs(percent-100) < .3 && math.Abs(float64(w-beside()-427)) <= 2
 	})
 	until("its facts", func() bool { return shown().rows[0].facts != "" })
 	if p := shown(); !p.alone || p.rows[0].name != "Film [1978] 'a b'" {
@@ -151,7 +151,10 @@ func TestDropFiles(t *testing.T) {
 	injectKey(keyFullscreen, 1, 0)
 	until("full screen", func() bool { _, _, _, full := windowState(); return full })
 	time.Sleep(300 * time.Millisecond)
-	injectDrop(2000, 300, first)
+	w, _, _, _ := windowState()
+	var unit float64
+	currentRenderer.call(func() { unit = float64(look.unit) })
+	injectDrop(.6*float64(w)/unit, 300, first)
 	injectKey(keyFullscreen, 1, 0)
 	until("on the right half in full screen", func() bool { return list(5, 1, 0)() })
 

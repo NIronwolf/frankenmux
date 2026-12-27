@@ -85,7 +85,7 @@ const (
 func subtitleTracks(release int, s media.Source) []soundTrack {
 	out := make([]soundTrack, len(s.Subtitles))
 	for i, u := range s.Subtitles {
-		t := soundTrack{id: trackID{release, i}, name: trackName(u.Language.Or(""), u.Title.Or(""))}
+		t := soundTrack{id: trackID{release, i}, name: trackName(u.Language.Or(""), u.Title.Or("")), code: languageLetters(u.Language.Or(""))}
 		codec := u.Codec.Or("")
 		is, ok := subtitleKinds[codec]
 		if !ok {
@@ -108,7 +108,7 @@ func (b *soundBoard) separate(release int, files []subfiles.Track) []soundTrack 
 		if f.Index >= perFile {
 			continue
 		}
-		out = append(out, soundTrack{id: b.separateID(release, f.Path, f.Index), name: trackName(f.Language, f.Title),
+		out = append(out, soundTrack{id: b.separateID(release, f.Path, f.Index), name: trackName(f.Language, f.Title), code: languageLetters(f.Language),
 			sub: subtitleIs{subtitleKind: separateKinds[f.Format], forced: f.Forced, sdh: f.SDH, file: f.Path, index: f.Index}})
 	}
 	return out

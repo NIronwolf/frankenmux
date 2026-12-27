@@ -94,6 +94,8 @@ func TestLoupe(t *testing.T) {
 	places := map[string]barRect{} // On the render owner.
 	placeHook = func(name string, at barRect) { places[name] = at }
 	loupeNow.Store(&loupeLook{})
+	panelTo("right") // Where the list is a column.
+	defer panelTo("")
 	r := &panelRun{t: t, done: make(chan error, 1)}
 	holdInject, statusHook = true, r.status.add
 	defer func() {
@@ -103,8 +105,8 @@ func TestLoupe(t *testing.T) {
 	go func() {
 		r.done <- Run(Options{Paths: [2]string{full, small}, More: []string{cropped}, Duration: 240})
 	}()
-	r.until("the picture", func() bool { return r.status.last() != "" && panelBeside() > 0 })
-	scale := float64(panelBeside()) / 300 // Of the display. The picture has 1280x720 pixels all the same.
+	r.until("the picture", func() bool { return r.status.last() != "" && panelIn() })
+	scale := float64(layoutNow().k) // Of what is drawn. The picture has 1280x720 pixels all the same.
 	px := func(n float64) int { return int(math.Ceil(n * scale)) }
 
 	frames := make(chan loupeFrame, 1)
@@ -133,10 +135,10 @@ func TestLoupe(t *testing.T) {
 		}
 		w, h, percent, whole := windowState()
 		f.film.w, f.film.h = int(math.Round(12.8*percent)), int(math.Round(7.2*percent))
-		if !whole {
-			w, h = w-panelBeside(), h-rowPixels()
+		if f.film.x, f.film.y = (w-f.film.w)/2, (h-f.film.h+1)/2; !whole {
+			room := layoutNow().room
+			f.film.x, f.film.y = int(room.x)+(int(room.w)-f.film.w)/2, int(room.y)+(int(room.h)-f.film.h+1)/2
 		}
-		f.film.x, f.film.y = (w-f.film.w)/2, (h-f.film.h+1)/2
 		return f
 	}
 	rest := func() { time.Sleep(250 * time.Millisecond) }
@@ -253,10 +255,10 @@ func TestLoupe(t *testing.T) {
 	key(keyLoupe, 0)
 	f := shows("over the other half", 1, small)
 	save("loupe")
-	changed, beside := image.Rectangle{}, panelBeside()
+	changed, room := image.Rectangle{}, layoutNow().room
 	cover := []image.Rectangle{f.pixels("loupe 1").Inset(-px(4)), f.pixels("ticket 0").Inset(-1), f.pixels("ticket 1").Inset(-1)}
-	for y := range f.Rect.Dy() {
-		for x := range f.Rect.Dx() - beside { // The lengths of the files come into the panel meanwhile.
+	for y := range int(room.y + room.h) {
+		for x := range int(room.x + room.w) { // The lengths of the files come into the panel meanwhile.
 			// Letters can differ by a hair where ImGui has moved them in its texture.
 			if !within(f.RGBAAt(x, y), before.RGBAAt(x, y), 2) && !slices.ContainsFunc(cover, func(r image.Rectangle) bool { return image.Pt(x, y).In(r) }) {
 				changed = changed.Union(image.Rect(x, y, x+1, y+1))
@@ -293,8 +295,8 @@ func TestLoupe(t *testing.T) {
 	blocks("raw pixels", false)
 	save("loupe-raw")
 	f = shows("raw pixels", 1, small)
-	for y := range f.Rect.Dy() {
-		for x := range f.Rect.Dx() - beside {
+	for y := range int(room.y + room.h) {
+		for x := range int(room.x + room.w) {
 			if f.RGBAAt(x, y) != usual.RGBAAt(x, y) && !image.Pt(x, y).In(f.pixels("loupe 1")) {
 				t.Fatalf("raw pixels: the picture has %v at %d,%d, not %v", f.RGBAAt(x, y), x, y, usual.RGBAAt(x, y))
 			}
@@ -502,7 +504,7 @@ func TestLoupe(t *testing.T) {
 	point(900, 500)
 	shows("again", 1, cropped)
 	f = frame()
-	for name, at := range map[string]barRect{"the panel": {x0: float64(f.Rect.Dx()-60) / f.unit, y0: 300}, "the bar": f.places["position"]} {
+	for name, at := range map[string]barRect{"the panel": {x0: float64(layoutNow().panel.x+60) / f.unit, y0: float64(layoutNow().panel.y+90) / f.unit}, "the bar": f.places["position"]} {
 		injectMove(at.x0+20, at.y0+5)
 		rest()
 		none(name)
@@ -512,7 +514,7 @@ func TestLoupe(t *testing.T) {
 	shows("back from there", 1, cropped)
 	// The panel goes from under the mouse, which stays: the wheel is the loupe's.
 	f = frame()
-	injectMove(float64(f.Rect.Dx()-panelBeside()+20)/f.unit, 400)
+	injectMove(float64(layoutNow().panel.x+20)/f.unit, float64(layoutNow().panel.y+20)/f.unit)
 	rest()
 	none("the panel again")
 	key(keyPanel, 0)
@@ -572,14 +574,15 @@ func TestLoupe(t *testing.T) {
 				colors[got] = true
 			}
 		}
-		if in.Dx() < 300 || len(colors) < 15 {
+		if float64(in.Dx()) < 280*scale || len(colors) < 15 {
 			t.Errorf("%s: only %d colors in %v", what, len(colors), in)
 		}
 		loupeNow.Store(&loupeLook{})
 	}
 	same("the colors in SDR")
 	right := frame().numbers[1]
-	injectDrop(900, 500, loupeClip(t, "loupe-hdr", 1280, 200, false))
+	f = frame()
+	injectDrop((float64(f.film.x)+.75*float64(f.film.w))/f.unit, (float64(f.film.y)+.5*float64(f.film.h))/f.unit, loupeClip(t, "loupe-hdr", 1280, 200, false))
 	r.until("the HDR file on the right", func() bool { return frame().numbers[1] == 4 })
 	time.Sleep(time.Second)
 	same("the colors in HDR")
@@ -660,8 +663,9 @@ func TestLoupe(t *testing.T) {
 	} {
 		file := loupeShape(t, c.name, small, c.vf, c.turn)
 		blues[filepath.Base(file)] = 130
-		was := frame().numbers[1]
-		injectDrop(900, 500, file)
+		f := frame()
+		was := f.numbers[1]
+		injectDrop((float64(f.film.x)+.75*float64(f.film.w))/f.unit, (float64(f.film.y)+.5*float64(f.film.h))/f.unit, file)
 		r.until(c.name, func() bool { return frame().numbers[1] != was })
 		time.Sleep(time.Second)
 		loupeNow.Store(&loupeLook{Raw: true})
@@ -675,7 +679,8 @@ func TestLoupe(t *testing.T) {
 	}
 	// The black above the picture ends in the same row in both, where mpv rounds its place otherwise in the size of the file.
 	number := frame().numbers[1]
-	injectDrop(900, 500, loupeShape(t, "loupe-odd", small, "crop=640:270,scale=480:202:flags=neighbor,setsar=1", "0"))
+	f = frame()
+	injectDrop((float64(f.film.x)+.75*float64(f.film.w))/f.unit, (float64(f.film.y)+.5*float64(f.film.h))/f.unit, loupeShape(t, "loupe-odd", small, "crop=640:270,scale=480:202:flags=neighbor,setsar=1", "0"))
 	r.until("a film with bars of its own", func() bool { return frame().numbers[1] != number })
 	time.Sleep(time.Second)
 	loupeNow.Store(&loupeLook{Raw: true, Times: 16})

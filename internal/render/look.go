@@ -44,15 +44,25 @@ var (
 	fieldLine    = rgb(0x5a5a5a)
 	selectedBack = rgb(0x3a3a3a) // With a white bar at the left.
 	noteBack     = rgb(0x343434) // A warning that stops nothing.
-	infoBack     = faint(rgb(0x141414), .97)
+	infoBack     = rgb(0x141414) // Nothing shines through it.
 	infoLine     = rgb(0x4c4c4c)
 	overFilm     = faint(pageBack, .97) // The shortcuts and messages over the picture.
-	barEmpty     = rgb(0x5c5c5c)        // The rest of the position bar.
+	rulerBack    = rgb(0x232323)
+	rulerDone    = rgb(0x343434) // The part of the film before this picture.
+	rulerLine    = rgb(0x8c8c8c)
+	cardLine     = rgb(0x434343) // Between the tracks of a version.
+	trackNow     = rgb(0x434343) // The one that is heard or shown, if it is not kept.
+	meterBack    = rgb(0x1a1a1a)
+	keyLine      = rgb(0x8c8c8c) // Around a key that does something, on the drawn keyboard,
+	keyUnused    = rgb(0x3a3a3a) // and one that does not.
+	filmAround   = rgb(0x3e3e3e) // What is in no file, while Info shows that.
+	hatchLine    = faint(white, .38)
 	scrollGrab   = rgb(0x5c5c5c)
 
 	// Text.
 	textBright = rgb(0xededed)
 	textDim    = rgb(0xb0b0b0) // The second in rank.
+	textHelp   = rgb(0xd6d6d6)
 	textDone   = rgb(0xb4b4b4) // A title that is done.
 	textGroup  = rgb(0xc6c6c6) // A release group.
 	textOff    = rgb(0x979797) // A button that is off.
@@ -85,6 +95,11 @@ var (
 		tagCodec: rgb(0x534b63), tagSound: rgb(0x2e4e52), tagSubtitles: rgb(0x47503f), tagOther: rgb(0x404040),
 		tagState: stateFill,
 	}
+
+	// The small film frame (film.go).
+	filmBack  = rgb(0x0b0b0b)
+	filmHole  = rgb(0x545454)
+	filmEmpty = rgb(0x6a6a6a) // Around the place of what is not chosen yet.
 
 	// The versions: the color, and the darker one of the stripes.
 	ticketColors = [6][2]imgui.Vec4{
@@ -166,6 +181,12 @@ const (
 	faceYear
 	faceHeading      // Of a page or a dialog,
 	faceHeadingLight // and what is after it, such as the year. No page has that yet (#201).
+	faceHeadingSmall // Of a box in the panel.
+	faceGroupCard    // A release group on a card.
+	faceTime         // Where the film is.
+	faceHelp         // The help line.
+	faceKey          // What a key does, on the drawn keyboard,
+	faceKeyName      // and what is on it.
 	faceNumber       // On a ticket. Its size goes by that.
 	roles
 )
@@ -197,12 +218,18 @@ var roleLooks = [roles]roleLook{
 	faceMain:         {fontPark650, 14 * parkEm, parkMiddle},
 	faceTag:          {fontPark500, 13.2 * parkEm, parkMiddle},
 	faceCap:          {fontRouted, 12 * routedEm, routedMiddle},
-	faceFigures:      {fontRouted, 14.5 * routedEm, routedMiddle},
+	faceFigures:      {fontRouted, 15.5 * routedEm, routedMiddle},
 	faceGroup:        {fontRouted, 14.5 * routedEm, routedMiddle},
 	faceTitle:        {fontPark600, 17 * parkEm, parkMiddle},
 	faceYear:         {fontPark500, 15 * parkEm, parkMiddle},
 	faceHeading:      {fontGrenze600, 22 * grenzeEm, grenzeMiddle},
 	faceHeadingLight: {fontGrenze400, 22 * grenzeEm, grenzeMiddle},
+	faceHeadingSmall: {fontGrenze600, 20 * grenzeEm, grenzeMiddle},
+	faceGroupCard:    {fontRouted, 20.5 * routedEm, routedMiddle},
+	faceTime:         {fontRouted, 24 * routedEm, routedMiddle},
+	faceHelp:         {fontPark500, 15 * parkEm, parkMiddle},
+	faceKey:          {fontPark500, 12 * parkEm, parkMiddle},
+	faceKeyName:      {fontRouted, 13 * routedEm, routedMiddle},
 	faceNumber:       {fontRouted, .56 * routedEm, routedMiddle}, // Times the width of the ticket.
 }
 
@@ -330,17 +357,23 @@ func (r role) write(draw *imgui.DrawList, x, y float32, color imgui.Vec4, s stri
 }
 
 // A release group is in capitals with some room between them.
-const groupSpace = .05 * 14.5
+const groupSpace = .05 / routedEm // By the size of the font.
 
-func groupWide(s string) float32 {
-	s = strings.ToUpper(s)
-	return faceGroup.wide(s) + float32(len([]rune(s))-1)*groupSpace*look.k
-}
+func groupWide(s string) float32 { return faceGroup.groupWide(s) }
 
 func writeGroup(draw *imgui.DrawList, x, y float32, color imgui.Vec4, s string) {
-	for _, r := range strings.ToUpper(s) {
-		faceGroup.write(draw, x, y, color, string(r))
-		x += faceGroup.wide(string(r)) + groupSpace*look.k
+	faceGroup.writeGroup(draw, x, y, color, s)
+}
+
+func (r role) groupWide(s string) float32 {
+	s = strings.ToUpper(s)
+	return r.wide(s) + float32(len([]rune(s))-1)*groupSpace*r.pixels(look.k)
+}
+
+func (r role) writeGroup(draw *imgui.DrawList, x, y float32, color imgui.Vec4, s string) {
+	for _, c := range strings.ToUpper(s) {
+		r.write(draw, x, y, color, string(c))
+		x += r.wide(string(c)) + groupSpace*r.pixels(look.k)
 	}
 }
 
@@ -418,6 +451,13 @@ func keyCap(draw *imgui.DrawList, x, y float32, color imgui.Vec4, key string) {
 	faceCap.write(draw, x+(wide-faceCap.wide(key))/2, y, color, key)
 }
 
+// bigKey is a key as large as on a keyboard, with its middle at x, y.
+func bigKey(draw *imgui.DrawList, x, y float32, color imgui.Vec4, key string) {
+	half := 13 * look.k
+	draw.AddRectV(imgui.NewVec2(x-half, y-half), imgui.NewVec2(x+half, y+half), imgui.ColorU32Vec4(color), capRound*look.k, hairline(), 0)
+	faceTitle.write(draw, x-faceTitle.wide(key)/2, y, color, key)
+}
+
 func capWide(key string) float32 {
 	if key == "" {
 		return 0
@@ -488,6 +528,20 @@ func percentBar(draw *imgui.DrawList, at imgui.Vec2, wide, high, part float32) {
 	}
 }
 
+// underline says that something is clearly better than the others. y is where it is.
+func underline(draw *imgui.DrawList, x, y, wide float32, color imgui.Vec4) {
+	thick := max(1, float32(math.Round(1.7*float64(look.k))))
+	y = float32(math.Round(float64(y)))
+	draw.AddRectFilled(imgui.NewVec2(x, y), imgui.NewVec2(x+wide, y+thick), imgui.ColorU32Vec4(color))
+}
+
+// meter compares a figure with the largest one. Its middle is at y.
+func meter(draw *imgui.DrawList, x, y, wide, part float32) {
+	high := 6 * look.k
+	draw.AddRectFilledV(imgui.NewVec2(x, y-high/2), imgui.NewVec2(x+wide, y+high/2), imgui.ColorU32Vec4(meterBack), high/2, 0)
+	draw.AddRectFilledV(imgui.NewVec2(x, y-high/2), imgui.NewVec2(x+max(high, wide*min(1, part)), y+high/2), imgui.ColorU32Vec4(textDim), high/2, 0)
+}
+
 // star is the sign of the main library, with its middle at x, y.
 func star(draw *imgui.DrawList, x, y, radius float32, color imgui.Vec4) {
 	for i := range 10 {
@@ -501,9 +555,13 @@ func star(draw *imgui.DrawList, x, y, radius float32, color imgui.Vec4) {
 	draw.PathFillConcave(imgui.ColorU32Vec4(color))
 }
 
+const mainWordText = "Main library"
+
+func mainWordWide() float32 { return 17*look.k + faceButtonSmall.wide(mainWordText) }
+
 // mainWord says at the cursor that something is in the main library.
 func mainWord() {
-	const word = "Main library"
+	const word = mainWordText
 	at, high := imgui.CursorScreenPos(), imgui.TextLineHeight()
 	draw, y := imgui.WindowDrawList(), at.Y+high*parkMiddle
 	star(draw, at.X+6*look.k, y, 6*look.k, textBright)

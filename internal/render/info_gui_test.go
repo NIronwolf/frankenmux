@@ -34,6 +34,8 @@ func TestInfoOverFilm(t *testing.T) {
 		defer mu.Unlock()
 		places[name], info = at, ov.bar.info
 	}
+	panelTo("right") // The window has room for 200% then.
+	defer panelTo("")
 	holdInject = true
 	defer func() { holdInject, placeHook = false, nil }()
 	done := make(chan error, 1)
@@ -67,16 +69,16 @@ func TestInfoOverFilm(t *testing.T) {
 		defer mu.Unlock()
 		return places["info 0"], places["info 1"]
 	}
-	// apart checks a frame with both sides, each in its corner and at most 40% of the film wide.
+	// apart checks a frame with both sides, each in its corner of the picture's room and not over the other.
 	apart := func(what string) (l, r barRect) {
 		t.Helper()
 		l, r = where()
 		var unit float64
 		currentRenderer.call(func() { unit = float64(look.unit) })
-		_, _, percent, _ := windowState()
-		film := 640 * percent / 100 / unit
-		if l.x1 <= l.x0 || r.x1 <= r.x0 || l.x1 >= r.x0 || l.y0 != r.y0 || math.Abs(r.x1-l.x0-film) > 1.5 || max(l.y1, r.y1)-l.y0 > film*9/16 || max(l.x1-l.x0, r.x1-r.x0) > .4*film+1 {
-			t.Errorf("%s: left %v, right %v, on a film %.0f wide", what, l, r, film)
+		room := layoutNow().room
+		x0, y0, x1, y1 := float64(room.x)/unit, float64(room.y)/unit, float64(room.x+room.w)/unit, float64(room.y+room.h)/unit
+		if l.x1 <= l.x0 || r.x1 <= r.x0 || l.x1 >= r.x0 || l.y0 != r.y0 || l.y0 < y0 || l.y0 > y0+20 || math.Abs((l.x0-x0)-(x1-r.x1)) > 1 || max(l.y1, r.y1) > y1 {
+			t.Errorf("%s: left %v, right %v, in %.0f,%.0f to %.0f,%.0f", what, l, r, x0, y0, x1, y1)
 		}
 		return
 	}
@@ -93,22 +95,17 @@ func TestInfoOverFilm(t *testing.T) {
 			i[1].file == filepath.Base(plain) && i[1].title == "" && i[1].sound == "" && strings.HasPrefix(i[1].facts, "640x360")
 	})
 	l, r := apart("the window")
-	// Where they are, in the lower corners, and nothing below the row.
-	if i := shown(); !strings.HasSuffix(i[0].place, "Shown at 100%") || !strings.Contains(i[0].place, "picture ") || !strings.Contains(i[1].place, "ynced") {
-		t.Errorf("the places: %q, %q", i[0].place, i[1].place)
-	}
-	mu.Lock()
-	below := [2]barRect{places["place 0"], places["place 1"]}
-	mu.Unlock()
-	if below[0].x0 != l.x0 || math.Abs(below[1].x1-r.x1) > 1 || below[0].y0 < l.y1 || below[1].y0 < r.y1 || math.Abs(below[0].y1-below[1].y1) > 1 {
-		t.Errorf("the lower corners are at %v, under %v and %v", below, l, r)
+	if i := shown(); i[0].shown != "100 %" || i[0].picture == "" || i[0].time == "" || !strings.Contains(i[1].sync, "ynced") {
+		t.Errorf("the rest of the table: %+v", i)
 	}
 	x, y := (l.x0+l.x1)/2, (l.y0+l.y1)/2
 	injectMouse(x-30, y, true, 0) // Lets the split go.
 	injectMouse(x-30, y, false, 0)
 	injectMove(x, y)
 	rest()
-	if at, _, _ := splitState(); math.Abs(at-(x-l.x0)/(r.x1-l.x0)) > .01 {
+	var unit float64
+	currentRenderer.call(func() { unit = float64(look.unit) })
+	if at, _, _ := splitState(); math.Abs(at-.5-(x-(l.x0+r.x1)/2)*unit/640) > .01 {
 		t.Errorf("the split is at %.3f with the mouse at %.0f of %v and %v", at, x, l, r)
 	}
 	if w, h, p, _ := windowState(); w != w0 || h != h0 || p != percent0 {

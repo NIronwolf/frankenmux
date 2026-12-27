@@ -102,7 +102,8 @@ int on_startup_thread(void) {return startup_thread;}
 static GLFWwindow *window;
 #ifdef FRANKENMUX_IMGUI
 #include "imgui_platform.h"
-extern void frankenmuxOverlayFrame(int, int, int, int, int, int, int, int, int);
+extern void frankenmuxOverlayFrame(layout *);
+extern int frankenmuxOverlayTaken(double x, double y);
 extern void frankenmuxOverlayShutdown(void);
 extern void frankenmuxOverlayEvent(uintptr_t, int, int, int, int, double, double);
 extern void frankenmuxClipboard(char *);
@@ -144,45 +145,75 @@ static void track_mods(int key, int action) { // GLFW has them from 340 on: Shif
 // The framebuffer's size and whether it fills a screen, in one value: the picture's
 // place depends on all three, so the render owner must never see half a change.
 static _Atomic unsigned long long geometry;
-// The panel beside the picture: its full width in framebuffer pixels, which follows the
-// display scaling, and whether it is shown.
-enum { panel_units = 300 };
-static _Atomic int panel_wide, panel_on;
-// The row of controls under the film, the same way. Its height is always kept free, but
-// in full screen, where the row comes and goes over the film.
-enum { row_units = 30 };
-static _Atomic int row_high, row_on;
+// The display scaling, 1 for 100%.
+static _Atomic float ui_scale = 1;
 static void set_geometry(int w, int h) {
   float scale = 1;
   glfwGetWindowContentScale(window, &scale, NULL);
-  panel_wide = (int)(panel_units * scale + .5f);
-  row_high = (int)(row_units * scale + .5f);
+  ui_scale = scale > 0 ? scale : 1;
   atomic_store(&geometry, (unsigned long long)(glfwGetWindowMonitor(window) != NULL) << 62 |
                               (unsigned long long)w << 31 | (unsigned long long)h);
 }
 static int geometry_full(unsigned long long g) { return (int)(g >> 62); }
 static int geometry_w(unsigned long long g) { return (int)(g >> 31 & 0x7fffffff); }
 static int geometry_h(unsigned long long g) { return (int)(g & 0x7fffffff); }
+// The panel, whether it is shown and on which side of the film, and the controls under the
+// film, which have their room at all times, but in full screen: there they come and go over it.
+static _Atomic int panel_on, panel_side, usual_side = place_bottom, row_on, strip_height; // panel_side is 0 until the person has said it.
 void show_panel(int on) { panel_on = on; atomic_store(&redraw, 1); }
-int panel_pixels(void) { return panel_on ? panel_wide : 0; }
-// beside is the panel's width in a window of this geometry: never more than a third, and
-// none in full screen.
-static int beside(unsigned long long g) {
-  int full = panel_pixels(), third = geometry_w(g) / 3;
-  return geometry_full(g) ? 0 : full < third ? full : third;
-}
-int panel_beside(void) { return beside(geometry); }
+void panel_at(int side) { panel_side = side; atomic_store(&redraw, 1); }
+int panel_place(void) { return panel_side ? panel_side : usual_side; }
 void show_row(void) { row_on = 1; atomic_store(&redraw, 1); }
-int row_pixels(void) { return row_on ? row_high : 0; }
 // The height of a window that was made for a picture that needs all of it. While the window
-// has that height the row comes and goes over the picture, as in full screen. A window
-// of any other height, because it was resized or the desktop refused, has the row below.
+// has that height the controls come and go over the picture, as in full screen. A window
+// of any other height, because it was resized or the desktop refused, has them below.
 static _Atomic int over_height;
 void row_over_at(int h) { over_height = h; atomic_store(&redraw, 1); }
-static int row_lies_over(unsigned long long g) {
-  return geometry_full(g) || (row_on && over_height && abs(geometry_h(g) - over_height) <= 2);
+// layout_in is where everything in a window of w x h pixels is. It depends on nothing but
+// that, the display, and where the panel is: never on what is shown there, so that nothing moves
+// when that changes. Sizes are for a window of 1920x1080 and follow its size, a little less than in proportion.
+static layout layout_in(int w, int h, int full, int over) {
+  const float scale = ui_scale;
+  const double wide = w / (1920. * scale), high = h / (1080. * scale);
+  double k = pow(fmax(fmin(wide, high), 1e-3), .6);
+  if (k < .66) k = .66;
+  k = fmin(k, 1.7 * high); // A low window keeps a third of itself for the film.
+  layout l = {.w = w, .h = h, .strip = full ? 0 : strip_height, .full = full, .scale = scale, .k = (float)(fmax(k, .1) * scale)};
+  const int bar = row_on ? (int)(controls_units * l.k + .5f) : 0;
+  l.place = panel_on && !full ? panel_place() : place_none;
+  l.over = full || (over && row_on && l.place != place_bottom && l.place != place_top);
+  int x = 0, y = 0, fw = w, fh = h - l.strip > 1 ? h - l.strip : 1;
+  if (l.place == place_left || l.place == place_right) {
+    int side = (int)(panel_side_units * l.k + .5f);
+    if (side > w / 3) side = w / 3;
+    l.panel = (rect){l.place == place_left ? 0 : w - side, 0, side, fh};
+    if (l.place == place_left) x = side;
+    fw = w - side > 1 ? w - side : 1;
+  } else if (l.place != place_none) {
+    int tall = (int)((l.place == place_top ? panel_top_units : panel_bottom_units) * l.k + .5f);
+    l.panel = (rect){0, l.place == place_top ? 0 : fh - tall, w, tall};
+    if (l.place == place_top) y = tall;
+    fh = fh - tall > 1 ? fh - tall : 1;
+  }
+  l.bar = (rect){x, y + fh - bar, fw, bar};
+  if (!l.over) fh = fh - bar > 1 ? fh - bar : 1;
+  l.room = (rect){x, y, fw, fh};
+  l.margin = l.over ? 0 : (int)(film_margin * l.k + .5f);
+  if (l.margin > fw / 4) l.margin = fw / 4;
+  if (l.margin > fh / 4) l.margin = fh / 4;
+  return l;
 }
-int row_over(void) { return row_lies_over(geometry); }
+static layout layout_of(unsigned long long g) {
+  const int h = geometry_h(g);
+  return layout_in(geometry_w(g), h, geometry_full(g), over_height && abs(h - over_height) <= 2);
+}
+layout layout_now(void) { return layout_of(geometry); }
+void film_room(int w, int h, int over, int *fw, int *fh) {
+  layout l = layout_in(w, h, 0, over);
+  *fw = l.room.w - 2 * l.margin;
+  *fh = l.room.h - 2 * l.margin;
+}
+int row_over(void) { return layout_now().over; }
 static int composed_ids[2] = {-1, -1};
 // Measurement readback cadence: 1 reads every composed present. Larger values
 // sample every Nth present so synchronous readbacks do not starve the owner.
@@ -208,7 +239,6 @@ unsigned long readback_sequence(void) { return readback_seq; }
 // In-window diagnostics use a fixed bitmap strip outside the media viewport.
 // No font library, synchronous mpv query, callback work or media-texture writes.
 static char status_text[512];
-static _Atomic int strip_height; // of status_text, in pixels
 // Each status line is 14 pixels tall at 2x; with its 4-pixel gap two lines fill
 // the original 40-pixel strip, and every further line adds 18.
 int strip_pixels(int lines) { return lines ? 4 + 18 * lines : 0; }
@@ -306,18 +336,19 @@ static void draw_text(const char *text, int x, int y, int pixel, int w) {
   glDisable(GL_SCISSOR_TEST);
 }
 
-typedef struct { int x, y, w, h; } rect;
 static _Atomic int canvas_w, canvas_h;
 // Size of the comparison canvas in the window when A is shown at 100%.
 static _Atomic int natural_w, natural_h;
 void set_natural_size(int w, int h) { natural_w = w; natural_h = h; }
-// picture_rect is where the picture goes: as large as fits above the row, if that is not over it, and the
-// strip, and beside the panel, not stretched, centered. Window sizes come in whole units of the desktop, which under
+// picture_rect is where the picture goes, in GL's coordinates: as large as fits in its room, not stretched,
+// centered. Window sizes come in whole units of the desktop, which under
 // display scaling can miss the size asked for by a pixel or two; the exact 50, 100
 // and 200% win then, so that no pixel is doubled or left out.
 static rect picture_rect(unsigned long long g) {
-  int w = geometry_w(g) - beside(g), strip = geometry_full(g) ? 0 : strip_height + (row_lies_over(g) ? 0 : row_pixels());
-  int h = geometry_h(g) > strip ? geometry_h(g) - strip : 1;
+  const layout l = layout_of(g);
+  int w = l.room.w - 2 * l.margin, h = l.room.h - 2 * l.margin;
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
   double scale = (double)w / canvas_w;
   if ((double)h / canvas_h < scale) scale = (double)h / canvas_h;
   rect r = {0, 0, (int)(canvas_w * scale + .5), (int)(canvas_h * scale + .5)};
@@ -325,8 +356,8 @@ static rect picture_rect(unsigned long long g) {
     int ew = (int)(natural_w * k + .5), eh = (int)(natural_h * k + .5);
     if (ew <= w && eh <= h && abs(ew - r.w) <= 2 && abs(eh - r.h) <= 2) { r.w = ew; r.h = eh; }
   }
-  r.x = (w - r.w) / 2;
-  r.y = strip + (h - r.h) / 2;
+  r.x = l.room.x + l.margin + (w - r.w) / 2;
+  r.y = l.h - l.room.y - l.margin - h + (h - r.h) / 2;
   return r;
 }
 double picture_percent(void) { return natural_w ? 100. * picture_rect(geometry).w / natural_w : 0; }
@@ -433,6 +464,15 @@ static void drag_window(void) {
   glfwSetWindowPos(window, wx + (int)(x - press_x), wy + (int)(y - press_y));
 #endif
 }
+// Something to press comes before the band that resizes the window, but not before its corners.
+static int taken_at(double x, double y) {
+#ifdef FRANKENMUX_IMGUI
+  return frankenmuxOverlayTaken(x, y);
+#else
+  (void)x; (void)y;
+  return 0;
+#endif
+}
 // The band inside the window's edges that resizes it on Wayland, as on_window_message has
 // it for Windows. window_edge says which edges a place is at, in the numbers of
 // glfwDragWaylandWindow: top 1, bottom 2, left 4, right 8, and sums for the corners.
@@ -447,6 +487,7 @@ static int window_edge(double x, double y) {
   if (x < 0 || y < 0 || x >= w || y >= h || (x >= edge && y >= edge && x < w - edge && y < h - edge)) return 0;
   int vertical = y < corner ? 1 : y >= h - corner ? 2 : 0, across = x < corner ? 4 : x >= w - corner ? 8 : 0;
   if (vertical && across) return vertical + across;
+  if (taken_at(x, y)) return 0;
   return y < edge || y >= h - edge ? vertical : across;
 }
 // edge_cursor shows by the cursor's shape that the mouse is at an edge.
@@ -840,7 +881,7 @@ static LRESULT CALLBACK on_window_message(HWND w, UINT msg, WPARAM wp, LPARAM lp
       if (top < corner && right < corner) return HTTOPRIGHT;
       if (bottom < corner && left < corner) return HTBOTTOMLEFT;
       if (bottom < corner && right < corner) return HTBOTTOMRIGHT;
-      return left < edge ? HTLEFT : right < edge ? HTRIGHT : top < edge ? HTTOP : HTBOTTOM;
+      if (!taken_at(left, top)) return left < edge ? HTLEFT : right < edge ? HTRIGHT : top < edge ? HTTOP : HTBOTTOM;
     }
   }
   return CallWindowProcW(glfw_proc, w, msg, wp, lp);
@@ -1135,6 +1176,10 @@ int window_open(int w, int h, int visible) {
 #endif
   glfwGetFramebufferSize(window, &w, &h);
   set_geometry(w, h);
+  // Below the film, or at its right on a very wide display. It stays there when the window changes.
+  int room_w = 0, room_h = 0;
+  window_room(&room_w, &room_h);
+  usual_side = room_w > 2.1 * room_h ? place_right : place_bottom;
   status_text[0] = picture_text[0] = 0; strip_height = row_on = over_height = 0;
   glfwMakeContextCurrent(window);
   fprintf(stderr, "GL renderer: %s\n", glGetString(GL_RENDERER));
@@ -1571,6 +1616,19 @@ unsigned loupe_fill(int side, int size, const int *x, const int *y, const int *o
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   return loupe_tex;
 }
+// still_texture puts a small picture into the texture tex, or into a new one if that is 0.
+unsigned still_texture(unsigned tex, int w, int h, const unsigned char *rgba) {
+  if (!tex) glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  return tex;
+}
 void canvas_size(int *w, int *h) { *w = canvas_w; *h = canvas_h; }
 void frame_read(unsigned char *rgba, int w, int h) { glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba); }
 int composed_identity(int i) { return composed_ids[i]; }
@@ -1649,7 +1707,7 @@ void composite(panel *a, panel *b) {
   glUniform1i(uniform_b, 1);
   glUniform1f(uniform_wipe, single ? 1 : last_wipe);
   glUniform1f(uniform_mark, line);
-  glUniform1f(uniform_mark_wide, (3 * panel_wide / panel_units + 1) / 2); // 2 pixels, more on a scaled display.
+  glUniform1f(uniform_mark_wide, floorf(1.5f * ui_scale + .5f)); // 2 pixels, more on a scaled display.
   glUniform2f(uniform_size, a->w, a->h);
   glUniform2f(uniform_origin, x, y);
   glUniform2f(uniform_view, vw, vh);
@@ -1692,7 +1750,9 @@ void composite(panel *a, panel *b) {
     double overlay_start = perf_enabled ? glfwGetTime() : 0;
     overlay_last = glfwGetTime();
     overlay_input = 0;
-    frankenmuxOverlayFrame(w, h, r.x, h - r.y - r.h, r.w, r.h, beside(g), strip_height, row_high);
+    layout l = layout_of(g);
+    l.film = (rect){r.x, h - r.y - r.h, r.w, r.h};
+    frankenmuxOverlayFrame(&l);
 #ifdef FRANKENMUX_IMGUI_SPIKE
     glfwMakeContextCurrent(window);
 #endif

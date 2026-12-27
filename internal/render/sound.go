@@ -78,11 +78,14 @@ var noTrack = trackID{-1, 0}
 
 // soundTrack is what is known of a sound or subtitle track.
 type soundTrack struct {
-	id      trackID
-	name    string // Language and title.
-	format  soundFormat
-	flagged bool   // The default track of its file.
-	broken  string // Why it cannot be played, "" if it can.
+	id       trackID
+	name     string // Language and title.
+	format   soundFormat
+	code     string // Its language in two letters.
+	flagged  bool   // The default track of its file.
+	bits     float64
+	channels int
+	broken   string // Why it cannot be played, "" if it can.
 
 	commentary bool       // By the file; the person may say otherwise.
 	sub        subtitleIs // In the panel of the subtitles.
@@ -94,7 +97,7 @@ type soundBoard struct {
 	// too, and none is the default until the person says so.
 	subtitles bool
 
-	tracks []soundTrack // By release as they are listed, in the order of the file; commentaries after all others.
+	tracks []soundTrack // By release as they are listed, in the order of the file; its commentaries after its others.
 	now    trackID      // The one that is heard.
 	last   trackID      // The one before it.
 	chosen bool         // By the user; until then it is the left release's default.
@@ -147,8 +150,8 @@ func (b *soundBoard) sort() {
 		return 0
 	}
 	slices.SortStableFunc(b.tracks, func(x, y soundTrack) int {
-		return cmp.Or(cmp.Compare(last(x), last(y)), cmp.Compare(b.place[x.id.release], b.place[y.id.release]),
-			cmp.Compare(x.id.release, y.id.release), cmp.Compare(x.sub.file, y.sub.file), cmp.Compare(x.id.n, y.id.n))
+		return cmp.Or(cmp.Compare(b.place[x.id.release], b.place[y.id.release]), cmp.Compare(x.id.release, y.id.release),
+			cmp.Compare(last(x), last(y)), cmp.Compare(x.sub.file, y.sub.file), cmp.Compare(x.id.n, y.id.n))
 	})
 }
 
@@ -423,7 +426,7 @@ func trackNote(t soundTrack, l lineup, percent int, inGap bool) string {
 	case l.known:
 		return ""
 	case percent >= 0:
-		return fmt.Sprintf("Not lined up yet: %d%%", percent)
+		return fmt.Sprintf("Lining up: %d %%", percent)
 	case l.failed != "":
 		return l.failed
 	}
@@ -445,6 +448,7 @@ type trackRow struct {
 	release            int  // The release's index,
 	first              bool // and whether this is the first of its tracks, or of its commentaries.
 	name, note, nudge  string
+	ms                 int // The nudge.
 	format             soundFormat
 	sub                subtitleIs
 	now, kept, isFirst bool
@@ -457,7 +461,7 @@ func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 	for i, t := range b.tracks {
 		other := b.isCommentary(t)
 		rows[i] = trackRow{release: t.id.release, first: i == 0 || b.tracks[i-1].id.release != t.id.release || other != b.isCommentary(b.tracks[i-1]),
-			commentary: other, name: t.name, format: t.format, sub: t.sub, note: note(t), nudge: nudgeText(b.nudge[t.id]),
+			commentary: other, name: t.name, format: t.format, sub: t.sub, note: note(t), nudge: nudgeText(b.nudge[t.id]), ms: b.nudge[t.id],
 			now: t.id == b.now, kept: slices.Contains(b.kept, t.id), isFirst: len(b.unsettled) == 0 && t.id == b.defaultTrack()}
 	}
 	return rows
@@ -467,7 +471,8 @@ func (b *soundBoard) soundRows(note func(soundTrack) string) []trackRow {
 func soundTracks(release int, s media.Source) []soundTrack {
 	out := make([]soundTrack, len(s.Audio))
 	for i, a := range s.Audio {
-		t := soundTrack{id: trackID{release, i}, name: trackName(a.Language.Or(""), a.Title.Or("")), flagged: a.Default.Value, commentary: a.Commentary.Value}
+		t := soundTrack{id: trackID{release, i}, name: trackName(a.Language.Or(""), a.Title.Or("")), flagged: a.Default.Value, commentary: a.Commentary.Value,
+			code: languageLetters(a.Language.Or("")), bits: float64(a.BitRate.Value), channels: a.Channels.Or(0)}
 		if !knownCodec(a) {
 			t.broken = "Cannot be played: its format is not known."
 		}

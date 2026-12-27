@@ -23,6 +23,8 @@ type panelPlace struct {
 	X      int  `json:"x,omitempty"`
 	Y      int  `json:"y,omitempty"`
 
+	Side  string    `json:"side,omitempty"`  // Of the film; "" for what the shape of the display is good for.
+	Light *int      `json:"light,omitempty"` // lightNow; nil for the usual.
 	Loupe loupeLook `json:"loupe,omitzero"`
 }
 

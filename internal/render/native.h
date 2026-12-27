@@ -30,6 +30,7 @@ int ctrl_down(void);
 // render owner, while the layer is drawn: the texture, size x size pixels, with a part of the picture of a side, each
 // of its pixels in a square. x and y are the first pixel and that after the last one, and where the two are in the texture.
 // own_x and own_y are the same for the picture of loupe_raw, which goes over it; NULL without that.
+unsigned still_texture(unsigned tex, int w, int h, const unsigned char *rgba);
 unsigned loupe_fill(int side, int size, const int *x, const int *y, const int *own_x, const int *own_y);
 // render owner, while the layer is drawn: from now on raw_render has the picture of a side w x h large too; without a size
 // that of none. Whether that of the picture in the window is there.
@@ -60,11 +61,26 @@ void composite(panel *, panel *);
 void status_readout(const char *);
 void picture_readout(const char *); // one line over the picture, "" for none
 int strip_pixels(int lines);
-void show_panel(int on);  // window thread: room for the panel beside the picture
-int panel_pixels(void);   // its full width; 0 when it is hidden
-int panel_beside(void);   // its width in the window as it is
+// Where the panel is, and where everything lies in the window, in pixels from its upper left corner.
+enum { place_none, place_bottom, place_right, place_left, place_top };
+typedef struct { int x, y, w, h; } rect;
+typedef struct {
+  int w, h, strip; // strip is what the diagnostics take at the bottom.
+  int place, full;
+  int over;        // The controls come and go over the film.
+  int margin;      // Around the film, inside its room.
+  float scale, k;  // The display scaling, and the size of things against 100%, in pixels.
+  rect film, room, bar, panel;
+} layout;
+// Sizes at 100%, in a window of 1920x1080. The controls are the ruler, the buttons and the help line.
+enum { ruler_units = 40, buttons_units = 45, help_units = 26, controls_units = ruler_units + buttons_units + help_units + 10,
+       panel_bottom_units = 256, panel_top_units = 264, panel_side_units = 460, film_margin = 11 };
+void show_panel(int on);  // window thread: room for the panel
+void panel_at(int side);  // any thread: on which side, one of the places above
+int panel_place(void);
 void show_row(void);      // window thread: room for the row of controls under the picture
-int row_pixels(void);     // its height; 0 without it
+layout layout_now(void); // without the film
+void film_room(int w, int h, int over, int *fw, int *fh); // what a window of w x h has for the film
 void row_over_at(int h);  // window thread: in a window h high it comes and goes over the picture; 0 for never
 int row_over(void);       // whether it does, there or in full screen
 void force_redraw(void);  // the next composite draws, whatever it thinks has changed

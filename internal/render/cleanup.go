@@ -57,6 +57,8 @@ type fileCare struct {
 	moving string // How far it is with the move.
 }
 
+const movingNow = "Moving..."
+
 // careOf is that for a file.
 func careOf(p titles.Place, now titles.Moving) fileCare {
 	c := fileCare{shown: true, main: p.Main, move: p.HasOne && !p.Main}
@@ -64,7 +66,7 @@ func careOf(p titles.Place, now titles.Moving) fileCare {
 	case p.Moving:
 		c.off, c.moving = "It is being moved to the main library", "Waiting to be moved"
 		if now.File.Path == p.File.Path {
-			c.moving = "Moving..."
+			c.moving = movingNow
 		}
 	case p.Held:
 		c.off = "It is needed for a final file that is being built"

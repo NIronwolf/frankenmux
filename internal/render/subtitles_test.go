@@ -212,7 +212,7 @@ func TestCommentary(t *testing.T) {
 		}
 		return
 	}
-	if got := order(); !slices.Equal(got, []trackID{a1, b0, b1, a0}) {
+	if got := order(); !slices.Equal(got, []trackID{a1, a0, b0, b1}) {
 		t.Fatalf("order %v", got)
 	}
 	b.start(0)

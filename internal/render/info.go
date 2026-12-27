@@ -2,6 +2,7 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,33 @@ type releaseInfo struct {
 	sound        string // The track that is heard, on the left side only,
 	subtitles    string // and the one that is shown, in the panel of the subtitles.
 
-	place string // Where it is and how it is synced, for the lower corner. Not in lines.
+	// These are only on the card. The rest of what it says is in row.
+	row                                     panelRow
+	time, picture, shown, speed, sync, warn string
+}
+
+// infoRow is one line of the table on the card.
+type infoRow struct {
+	name, value string
+	best        bool // Clearly better than on the other side.
+}
+
+func (r releaseInfo) table() []infoRow {
+	is, b := r.row.is, r.row.best
+	name, value, _ := strings.Cut(r.sound, ": ")
+	heard := infoRow{name: "Heard", value: value}
+	if name != "Sound" {
+		heard.value = r.sound
+	}
+	_, shown, _ := strings.Cut(r.subtitles, ": ")
+	return []infoRow{
+		{name: "Source", value: r.row.said.Source}, {name: "Edition", value: r.row.said.Edition},
+		{"Picture", is.size, b.size}, {"Range", is.hdr, b.hdr}, {name: "Codec", value: is.codec},
+		{"Bit rate", is.bits, b.rate}, {name: "Frame rate", value: is.fps}, {name: "Size", value: is.disk},
+		{"Sound", is.sound, b.lossless || b.channels}, heard, {name: "Subtitles", value: cmp.Or(shown, r.subtitles)},
+		{name: "Time", value: r.time}, {name: "Picture no.", value: r.picture}, {name: "Shown at", value: r.shown},
+		{name: "Speed", value: r.speed}, {name: "Sync", value: r.sync}, {name: "Note", value: r.warn},
+	}
 }
 
 func newReleaseInfo(path string, r panelRow) releaseInfo {
@@ -33,7 +60,7 @@ func newReleaseInfo(path string, r panelRow) releaseInfo {
 	if facts == "" {
 		facts = "Reading..."
 	}
-	return releaseInfo{ticket: r.number, number: fmt.Sprintf("Version %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts}
+	return releaseInfo{ticket: r.number, number: fmt.Sprintf("Version %d", r.number), title: r.title, file: filepath.Base(path), folder: filepath.Dir(path), facts: facts, row: r}
 }
 
 // soundInfo names the selected sound track. silent is that the player has it off.

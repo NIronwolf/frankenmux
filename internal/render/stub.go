@@ -11,3 +11,5 @@ func Run(Options) error {
 }
 
 func Main(f func() error) error { return f() }
+
+func rememberLight(int) {}

@@ -29,25 +29,15 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	gl3 "github.com/AllenDang/cimgui-go/impl/opengl3"
-
-	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 )
 
 const barBuilt = true
-
-// Sizes at 100% display scaling.
-const (
-	barSidesWide = 300 // The two pairs of step buttons next to each other.
-	barKeysWide  = 560 // With the keys on them.
-	barRowWide   = 900 // Those and the middle group.
-	barRates     = 150 // Added to both by the rate buttons in the same row.
-	barLine      = 44  // The height of one more row of buttons.
-)
 
 // barRect is a button group's place in window coordinates.
 type barRect struct{ x0, y0, x1, y1 float64 }
@@ -78,8 +68,26 @@ type overlay struct {
 	drag  int // The release being dragged, plus one; 0 for none.
 
 	shownTrack int     // The track last scrolled to, plus one.
-	shownHigh  float32 // How high its row was then.
-	below      float32 // The height of what is below the list, in the last frame.
+	k          float32 // The size of things in the comparison.
+	place      C.int   // Where the panel is in the main window.
+	still      stillTexture
+	scrolls    bool // The mouse is on a list inside a card of the row.
+
+	hinted   string // What the thing under the mouse does, in this frame,
+	hintAway string // and that from the panel's own window.
+	awayOver bool   // The mouse is there.
+	saidLast string // What the help line said last of what was done,
+	saidOver string // and what the mouse was on then.
+
+	lightAt                               time.Time
+	barLight, panelLight, helpLight, over float32 // How bright they are, and how much of the controls is there.
+
+	saidFits bool
+
+	areaLight float32 // How much the empty parts and the bars are shown, for Info,
+	areaAt    time.Time
+	areas     [2]area // and what they were last.
+	bars      [2]blackBars
 
 	low      bool // The versions' numbers are in the lower corners of the picture, out of the loupe's way.
 	pos      position
@@ -113,12 +121,16 @@ type overlay struct {
 	stepping        int // The key of the step button being pressed, 0 for none.
 }
 
-var ov = overlay{pos: position{aim: -1}}
+func newOverlay() overlay {
+	return overlay{pos: position{aim: -1}, barLight: 1, panelLight: 1, helpLight: 1}
+}
+
+var ov = newOverlay()
 
 func overlayMode() string { return "" }
 
 func (o *overlay) closed() {
-	ov = overlay{pos: position{aim: -1}}
+	ov = newOverlay()
 	titlesShown.fresh = true
 }
 
@@ -250,6 +262,13 @@ func overlayWants(e overlayEvent) bool {
 	return want
 }
 
+// frankenmuxOverlayTaken is whether a press at a place is for something in the layer.
+//
+//export frankenmuxOverlayTaken
+func frankenmuxOverlayTaken(x, y C.double) C.int {
+	return glfwBool(hit(&ov.taken, float64(x), float64(y)))
+}
+
 func hit(places *atomic.Pointer[[]barRect], x, y float64) bool {
 	rects := places.Load()
 	return rects != nil && slices.ContainsFunc(*rects, func(r barRect) bool { return r.has(x, y) })
@@ -305,27 +324,27 @@ func (o *overlay) init() {
 	o.glReady = true
 }
 
-// frankenmuxOverlayFrame draws the layer. The window is w x h framebuffer pixels, with
-// the picture's upper left corner at px, py, the panel's width on the right, the strip
-// at the bottom and the row, which is row pixels high, above it.
+// frankenmuxOverlayFrame draws the layer over the window that is laid out as l says.
 //
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
+func frankenmuxOverlayFrame(l *C.layout) {
 	o := &ov
-	if panel == 0 {
+	if l.place == C.place_none {
 		o.drop()
 	}
-	// A row that comes and goes needs the layer before there is anything to show: it sees the mouse.
+	// Controls that come and go need the layer before there is anything to show: it sees the mouse.
 	if !o.glReady && !o.failed && o.bar.over {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.dialogOpen() && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.bar.loupe == ([2]int{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
+	shown := o.bar.row || o.over > 0
+	if o.fading(); o.failed || !o.dialogOpen() && o.said() == "" && !o.bar.manual && !shown && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.areaLight == 0 && o.bar.loupe == ([2]int{}) && o.outlined() == 0 && o.fade == 0 && l.place == C.place_none {
 		o.pos.letGo()
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
 		o.beside.Store(nil)
 		o.hidden = true
+		o.lightAt = time.Now()
 		o.keys(false)
 		C.overlay_want(0)
 		return
@@ -357,57 +376,25 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		clear(platform.keyOwners)
 	}
 	io.SetConfigFlags(flags)
-	scale := overlayPlatformFrame(io, int(w), int(h), false)
+	scale := overlayPlatformFrame(io, int(l.w), int(l.h), false)
 	gl3.NewFrame()
 	imgui.NewFrame()
-	look.fonts, look.unit = o.fonts, max(1e-3, float32(w)/max(1, float32(platform.main.seen.geom.width)))
+	look.fonts, look.unit = o.fonts, max(1e-3, float32(l.w)/max(1, float32(platform.main.seen.geom.width)))
 	io.SetMouseDragThreshold(6 * look.unit)
 	setScale(scale)
-	o.placed, o.items, o.stepAt = nil, nil, nil
-	x, y, wide, high := float32(px), float32(py), float32(pw), float32(ph)
+	o.placed, o.items, o.stepAt, o.hinted = nil, nil, nil, ""
 	if o.bar.browse {
 		// All of the window is the list's.
-		x, y, wide, high = 0, 0, float32(w), float32(h)
-		panel = 0
-		o.buildBrowse(wide, high, scale)
-	}
-	beside := barRect{}
-	if panel > 0 {
-		beside = pixelRect(float32(w-panel), 0, float32(w), float32(h))
-	}
-	o.beside.Store(&beside)
-	if panel > 0 {
-		o.buildPanel(float32(panel), float32(h-strip), x, y, wide, high, io.DisplaySize(), scale)
-	}
-	if o.bar.empty {
-		buildEmpty(x, y, wide, high, scale)
-	}
-	tall, low := float32(row), float32(0)
-	if o.bar.over {
-		low = tall // Clear of the row, there or not.
-	}
-	o.buildOutline(x, y, wide, high, scale)
-	o.buildLoupe(filmPixels{int(px), int(py), int(pw), int(ph)}, low, scale)
-	o.buildInfo(x, y, wide, high, low, scale)
-	if o.fade > 0 {
-		o.buildList(x, y, wide, high, scale, panel > 0 || pop.ctx != nil)
-	}
-	if o.bar.manual {
-		o.build(x, y, wide, high-low, scale)
-	}
-	switch {
-	case o.bar.row && o.bar.over:
-		o.buildRow(x, y+high-tall, wide, tall, scale)
-	case o.bar.row:
-		o.buildRow(0, float32(h-strip-row), float32(w-panel), tall, scale)
-	default:
+		o.beside.Store(&barRect{})
+		w, h := float32(l.w), float32(l.h)
+		o.buildBrowse(w, h, scale)
+		if o.fade > 0 {
+			o.buildList(0, 0, w, h, scale, pop.ctx != nil)
+		}
 		o.pos.letGo()
-	}
-	if o.bar.message != "" && !o.bar.browse {
-		o.say(x, y, wide, scale)
-	}
-	if !o.bar.browse {
-		o.ask(float32(w), float32(h), scale)
+	} else {
+		o.compare(l, scale)
+		o.ask(float32(l.w), float32(l.h), scale)
 	}
 	o.keys(o.bar.browse && titlesShown.typing || o.dialogOpen())
 	if o.typing.Load() && len(platform.keyOwners) > 0 {
@@ -425,7 +412,76 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.settle = max(o.settle, 1)
 	}
 	C.overlay_want(C.int(min(1, o.settle)))
-	readFrame(frameHook, int(w), int(h))
+	readFrame(frameHook, int(l.w), int(l.h))
+}
+
+func placeOf(r C.rect) place {
+	return place{float32(r.x), float32(r.y), float32(r.w), float32(r.h)}
+}
+
+func (p place) units() barRect { return pixelRect(p.x, p.y, p.x+p.w, p.y+p.h) }
+
+// compare draws all that belongs to the comparison. scale is that of the display.
+func (o *overlay) compare(l *C.layout, scale float32) {
+	k := float32(l.k)
+	film, room, bar, panel := placeOf(l.film), placeOf(l.room), placeOf(l.bar), placeOf(l.panel)
+	o.k, o.place = k, l.place
+	beside := panel.units()
+	o.beside.Store(&beside)
+	o.lights(bar.units(), beside)
+	free := room // What the controls leave of it.
+	if l.over != 0 {
+		free.h -= bar.h
+	}
+	row := l.place == C.place_bottom || l.place == C.place_top
+	o.buildAreas(film, room, k)
+	o.buildOutline(film, k)
+	o.buildInfo(free, k) // The loupe goes over the cards.
+	o.buildLoupe(filmPixels{int(l.film.x), int(l.film.y), int(l.film.w), int(l.film.h)}, film.y+film.h-min(film.y+film.h, free.y+free.h), k)
+	if l.place != C.place_none && !(row && o.fade == 1) {
+		top := float32(2)
+		if l.place == C.place_top {
+			top = 10
+		}
+		o.buildPanel(panel, row, top, k)
+	}
+	if o.bar.empty {
+		buildEmpty(film.x, film.y, film.w, film.h, scale)
+	}
+	if o.bar.manual {
+		o.build(free, k)
+	}
+	if o.fade > 0 {
+		at := panel
+		if !row {
+			high := float32(keysHigh)
+			if free.w < keysOneRow*k {
+				high = keysHighest
+			}
+			at = place{free.x, 0, free.w, min(high*k, free.h)}
+			if at.y = free.y + free.h - at.h; o.bar.manual { // Its buttons are down there.
+				at.y = free.y
+			}
+		}
+		o.keyboard(at, row, l.place == C.place_top, k)
+	}
+	switch {
+	case l.over == 0:
+		o.buildControls(bar, k)
+	case o.over > 0:
+		imgui.PushStyleVarFloat(imgui.StyleVarAlpha, o.over)
+		o.buildControls(bar, k)
+		imgui.PopStyleVar()
+	default:
+		o.pos.letGo()
+	}
+	// Where the help line is not to be read, or too short, it is said over the picture.
+	if s := o.said(); s != "" && (l.bar.h == 0 || l.over != 0 && o.over < 1 || o.helpLight < 1 && o.barLight < 1 || !o.saidFits) {
+		o.say(s, film.x, film.y, film.w, k)
+	}
+	if !o.window && l.place != C.place_none {
+		o.film(film.x, film.y, film.w, film.h, k)
+	}
 }
 
 // ask is the question before quitting, the form for the final file and the list of builds, over
@@ -458,74 +514,83 @@ func (o *overlay) keys(typing bool) {
 	C.set_typing(glfwBool(typing))
 }
 
-// build places the button groups. k is the size of things against 100%.
-func (o *overlay) build(x, y, w, h, k float32) {
-	if k <= 0 {
-		k = 1
-	}
-	keys := w >= barKeysWide*k
-	k = setScale(min(k, w/barSidesWide)) // A small window gets small buttons.
-	pad := imgui.NewVec2(10*k, 6*k)
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, pad)
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
-	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, pad)
-	defer imgui.PopStyleVarV(3)
-	bottom := y + h - 16*k
-	row, rates, below := float32(barRowWide), o.bar.rates[0] > 0, false
-	if rates {
-		if below = w < (barSidesWide+barRates)*k; !below {
-			row += barRates * 2 // The middle must clear both.
-		}
-	}
+// build places the button groups of manual sync mode in the lower corners and the middle of p.
+func (o *overlay) build(p place, k float32) {
+	const side, middle, high, edge = 280, 300, 116, 14
+	k = setScale(min(k, p.w/(2*side+middle+4*edge)))
+	y := p.y + p.h - (high+edge)*k
 	for i, steps := range barSides {
-		buttons := slices.Clone(steps[:])
-		if rates {
-			b := rateButton(i, o.bar.rates)
-			b.below, b.on = below, o.bar.pace == paceLeft+pace(i)
-			buttons = append(buttons, b)
+		box := place{p.x + edge*k, y, side * k, high * k}
+		if i == 1 {
+			box.x = p.x + p.w - (side+edge)*k
 		}
-		for j := range buttons {
-			buttons[j].cap = keys
-		}
-		o.group([]string{"left", "right"}[i], x+w*(.25+.5*float32(i)), bottom, .5, 1, buttons...)
+		o.stepBox(i, steps, box)
 	}
-	if w < row*k {
-		bottom -= 64 * k
-		if below {
-			bottom -= barLine * k
-		}
+	box := place{p.x + (p.w-middle*k)/2, y + 24*k, middle * k, (high - 24) * k}
+	end := o.beginBox("middle", box)
+	defer end()
+	line := cmp.Or(o.bar.moved, "Not moved")
+	if o.bar.rates[0] > 0 {
+		line += ". " + paceText(o.bar.pace, o.bar.rates)
 	}
-	middle := barMiddle
-	middle[0].cap, middle[1].cap = true, true
-	o.group("middle", x+w/2, bottom, .5, 1, middle[:]...)
+	draw := imgui.WindowDrawList()
+	if short := shorten(line, func(s string) bool { return faceText.wide(s) <= box.w-20*k }); short != line {
+		if imgui.IsWindowHovered() {
+			o.hinted = line + "."
+		}
+		line = short
+	}
+	faceText.write(draw, box.x+(box.w-faceText.wide(line))/2, box.y+22*k, textBright, line)
+	defer buttonsHigh(buttonHigh, 10)()
+	cancel, lock := barMiddle[1], barMiddle[0]
+	cancel.cap, lock.cap, lock.main = true, true, true
+	left := (box.w - 34*k) * .4
+	o.put(cancel, box.x+12*k, box.y+box.h-41*k, left, "Leaves the sync as it was before.")
+	o.put(lock, box.x+12*k+left+10*k, box.y+box.h-41*k, box.w-34*k-left, "These two pictures are the same moment: the whole film is matched by them.")
 }
 
-// group is a row of buttons at x, y, which is the point ax, ay of it (0 to 1 each way).
-func (o *overlay) group(name string, x, y, ax, ay float32, buttons ...barButton) {
-	imgui.SetNextWindowPosV(imgui.NewVec2(x, y), imgui.CondAlways, imgui.NewVec2(ax, ay))
-	imgui.SetNextWindowBgAlpha(1)
-	imgui.BeginV(name, nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoMove|
-		imgui.WindowFlagsNoSavedSettings|imgui.WindowFlagsNoNav|imgui.WindowFlagsNoFocusOnAppearing)
-	if name == "middle" {
-		lines := []string{o.bar.moved}
-		if o.bar.rates[0] > 0 {
-			lines = append(lines, paceText(o.bar.pace, o.bar.rates))
-		}
-		for _, line := range lines {
-			free := imgui.ContentRegionAvail().X - imgui.CalcTextSize(line).X
-			imgui.SetCursorPosX(imgui.CursorPosX() + max(0, free/2))
-			imgui.TextUnformatted(line)
-		}
+// beginBox begins a box over the picture. What is behind it shows through a little.
+func (o *overlay) beginBox(name string, p place) (end func()) {
+	imgui.PushStyleColorVec4(imgui.ColWindowBg, overFilm)
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowRounding, cardRound*look.k)
+	done := o.beginArea(name, p)
+	placed(name, p.from(), p.to())
+	return func() {
+		done()
+		imgui.PopStyleVar()
+		imgui.PopStyleColor()
 	}
-	for i, b := range buttons {
-		if i > 0 && !b.below {
-			imgui.SameLine()
-		}
-		o.button(b, 0)
+}
+
+// stepBox has the three keys of a side, as they lie on the keyboard.
+func (o *overlay) stepBox(side int, steps [2]barButton, p place) {
+	k := look.k
+	defer o.beginBox([]string{"left", "right"}[side], p)()
+	draw := imgui.WindowDrawList()
+	at := o.panel.sides[side]
+	x := p.x + 12*k
+	if at < len(o.panel.rows) {
+		x = ticket(draw, o.panel.rows[at].number, x, p.y+9*k, ticketSmall*k).X + 9*k
 	}
-	p, s := imgui.WindowPos(), imgui.WindowSize()
-	o.cover(p.X, p.Y, p.X+s.X, p.Y+s.Y)
-	imgui.End()
+	word := [2]string{"Left picture", "Right picture"}[side]
+	faceStrong.write(draw, x, p.y+9*k+ticketHigh(ticketSmall)/2, textBright, word)
+	defer buttonsHigh(62, 4)()
+	each := (p.w - 24*k - 12*k) / 3
+	rate := rateButton(side, o.bar.rates)
+	rate.on = o.bar.pace == paceLeft+pace(side) && o.bar.rates[0] > 0
+	help := "Both videos at the picture rate of this one. Again: each at its own speed."
+	if o.bar.rates[0] == 0 {
+		rate.label, rate.dead, help = "Same rate", true, "Both videos have the same picture rate."
+	}
+	steps[0].label, steps[1].label = "Back", "Forward"
+	for i, b := range []barButton{steps[0], rate, steps[1]} {
+		b.tall = true
+		s := help
+		if i != 1 {
+			s = "Moves only the " + strings.ToLower(word) + " by one. Shift: one second."
+		}
+		o.put(b, p.x+12*k+float32(i)*(each+6*k), p.y+p.h-73*k, each, s)
+	}
 }
 
 // drop ends a drag.
@@ -541,286 +606,10 @@ func click(event int) {
 	}
 }
 
-// panelStyle is how the panel looks, w wide at the scale k. It returns the scale that fits and
-// the space at the edges; done ends it.
-func panelStyle(w, k float32) (fit float32, pad imgui.Vec2, done func()) {
-	if k <= 0 {
-		k = 1
-	}
-	k = setScale(min(k, w/200)) // A small window gets small text.
-	pad = imgui.NewVec2(8*k, 6*k)
-	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(8*k, 3*k))
-	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, pad)
-	imgui.PushStyleVarVec2(imgui.StyleVarItemSpacing, imgui.NewVec2(6*k, 4*k))
-	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 0)
-	return k, pad, func() { imgui.PopStyleVarV(4) }
-}
-
-// beginPanel begins the ImGui window of the panel, w x h from left on.
-func (o *overlay) beginPanel(left, w, h float32) {
-	imgui.SetNextWindowPosV(imgui.NewVec2(left, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
-	imgui.SetNextWindowSizeV(imgui.NewVec2(w, h), imgui.CondAlways)
-	imgui.BeginV("releases", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoMove|imgui.WindowFlagsNoSavedSettings|
-		imgui.WindowFlagsNoNav|imgui.WindowFlagsNoBringToFrontOnFocus|imgui.WindowFlagsNoFocusOnAppearing)
-	o.cover(left, 0, left+w, h)
-}
-
-// buildPanel is the list of releases, w x h at the window's right edge. The picture is
-// at fx, fy.
-func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k float32) {
-	left := window.X - w
-	k, pad, done := panelStyle(w, k)
-	defer done()
-	if o.bar.moving != "" {
-		high := imgui.FrameHeight() + 2*pad.Y
-		h -= high
-		o.movingBox(left, h, w, high)
-	}
-	if buildShown.list.sign.text != "" {
-		high := signHigh() + pad.Y
-		h -= high
-		o.lowBox("sign", left, h, w, high+pad.Y, o.signLine)
-	}
-	if o.panel.radarr.State != radarr.Off {
-		high := o.radarrHigh(w-2*pad.X) + 2*pad.Y
-		h -= high
-		o.lowBox("radarr", left, h, w, high, o.radarrLines)
-	}
-	if o.panel.build.shown {
-		high := imgui.FrameHeight() + 2*pad.Y
-		h -= high
-		o.lowBox("build", left, h, w, high, o.buildButton)
-	}
-	if m := o.panel.marks; m.n > 0 {
-		high := imgui.FrameHeight() + pad.Y
-		h -= high
-		o.lowBox("marked", left, h, w, high+pad.Y, func(wide float32) {
-			o.button(barButton{label: markedLabel(m.n, m.size), key: keyMarkedHere, name: "Marked files here"}, wide)
-			tip("The files of this title that are marked for deletion. They can be deleted there.")
-		})
-	}
-	o.beginPanel(left, w, h)
-	defer imgui.End()
-
-	o.heading(h > 300*k)
-	o.panelTabs()
-	if o.panel.sound || o.panel.subtitles {
-		o.trackList(k, h <= 300*k)
-		return
-	}
-	imgui.PushTextWrapPosV(0)
-	switch {
-	case o.panel.alone:
-		text(textBright, "Drop another file or a folder on the window to compare with this one.")
-	case h > 300*k: // A low window needs the room for the list.
-		help := "Click: on the right. Shift+click: on the left."
-		if !o.window { // The mouse cannot take one from there to the other window.
-			help += " Or drag one onto the picture."
-		}
-		text(textDim, help)
-	}
-	imgui.PopTextWrapPos()
-	buttons := max(o.below, imgui.FrameHeight()+imgui.CurrentStyle().ItemSpacing().Y)
-	imgui.BeginChildStrV("list", imgui.NewVec2(0, -buttons), 0, 0)
-	for _, i := range inOrder(o.panel.rows) {
-		o.row(i, k)
-	}
-	o.takeScrollBar()
-	imgui.EndChild()
-	o.below = o.high(func() {
-		o.button(barButton{glyph: glyphSwap, shortcut: "X", key: keySwapSides, cap: true}, 0)
-		o.placeButtons()
-	})
-	if !o.window {
-		o.film(fx, fy, fw, fh, k)
-	}
-}
-
 // buildEmpty is the window without a video, x, y, w, h.
 func buildEmpty(x, y, w, h, k float32) {
 	setScale(k)
 	centered(imgui.BackgroundDrawList(), x+w/2, y+h/2-20*look.k, w*.9, "Drop files or a folder here", "The versions of one title that you want to compare")
-}
-
-// rowHook receives where each release is in the window, scrolled out of sight or not, and
-// where the list ends.
-// Internal GUI regression seam; nil in the executable.
-var rowHook func(i int, at barRect, bottom float64)
-
-// row is one release: a click puts it on a side, a drag begins with it.
-func (o *overlay) row(i int, k float32) {
-	r := o.panel.rows[i]
-	rest := r.is.rest
-	switch {
-	case r.facts == "":
-		rest = "Reading..."
-	case rest == "": // There is no picture in it, or it could not be read.
-		rest = r.facts
-	}
-	imgui.PushIDInt(int32(i))
-	defer imgui.PopID()
-	at, wide, pad := imgui.CursorScreenPos(), imgui.ContentRegionAvail().X, 8*k
-	inner := wide - 2*pad
-	line, gap := imgui.FrameHeight(), 4*k
-	first := max(line, ticketHigh(ticketSmall))
-	name := float32(0)
-	if r.named {
-		name = imgui.CalcTextSizeV(r.name, false, inner).Y + gap
-	}
-	tags, tagged := placeTags(r.tags(), inner, k)
-	high := first + gap + name + tagged + imgui.CalcTextSizeV(rest, false, inner).Y + 2*pad
-	below := at.Y + high - pad + gap // Where the line about the file is, if there is one.
-	if r.care.shown {
-		high += line + gap
-	}
-
-	if rowHook != nil {
-		rowHook(i, pixelRect(at.X, at.Y, at.X+wide, at.Y+high), float64((imgui.WindowPos().Y+imgui.WindowHeight())/look.unit))
-	}
-	imgui.SetNextItemAllowOverlap()
-	clicked := imgui.InvisibleButton("row", imgui.NewVec2(wide, high))
-	to := imgui.NewVec2(at.X+wide, at.Y+high)
-	o.take(at, to)
-	hovered := imgui.IsItemHovered()
-	if hovered && o.drag == 0 {
-		about := r.file
-		if r.is.count != "" {
-			about += "\n" + r.is.count
-		}
-		o.nameTip(cmp.Or(tagTip(tags, at.X+pad, at.Y+pad+first+gap+name), about))
-	}
-	if imgui.IsItemActive() && imgui.IsMouseDraggingV(imgui.MouseButtonLeft, 6*k) && !o.window && !o.cancelled.Load() {
-		o.drag = i + 1
-		o.dragging.Store(true)
-	}
-	if o.show == i+1 {
-		o.show = 0
-		if top := imgui.WindowPos().Y; at.Y < top || at.Y+high > top+imgui.WindowSize().Y {
-			imgui.SetScrollHereYV(.5)
-		}
-	}
-	if clicked && o.drag == 0 && !o.cancelled.Load() {
-		side := 1
-		if o.shifted.Load() {
-			side = 0
-		}
-		click(keyPutRelease + i | side<<16)
-	}
-	end := imgui.CursorScreenPos()
-	draw := imgui.WindowDrawList()
-	dim := o.versionBox(draw, i, at, to, hovered && o.drag == 0 || o.drag == i+1)
-
-	x, y := at.X+pad, at.Y+pad
-	next := ticket(draw, r.number, x, y+(first-ticketHigh(ticketSmall))/2, ticketSmall*k).X + 6*k
-	top := y + (first-line)/2
-	for side, word := range []string{"Left", "Right"} {
-		if o.panel.sides[side] == i && !o.panel.alone {
-			next += chip(word, stateFill, next, top) + 6*k
-		}
-	}
-	pick := barButton{label: "Pick", key: keyMarkRelease + i, on: o.panel.picked == i, kept: true, room: "Picked", keyRoom: "Shift+G", cap: inner >= pickKeyWide*k, name: fmt.Sprint("Pick ", i)}
-	if pick.on {
-		pick.label = "Picked"
-	}
-	switch i {
-	case o.panel.sides[1]:
-		pick.shortcut = "G"
-	case o.panel.sides[0]:
-		pick.shortcut = "Shift+G"
-	}
-	size := pick.space().X
-	// The running times are below each other, in all cards.
-	// The pictures after the full seconds have their place even where they are not known.
-	time, pictures := faceFigures.wide(r.is.time), faceFigures.wide(":00")
-	if from := at.X + wide - pad - size - 8*k - pictures; next+time <= from {
-		faceFigures.write(draw, from-time, y+first/2, textBright, r.is.time)
-		faceFigures.write(draw, from, y+first/2, dim, r.is.pictures)
-	}
-	imgui.SetCursorScreenPos(imgui.NewVec2(at.X+wide-pad-size, top))
-	o.button(pick, size)
-	imgui.PushTextWrapPosV(imgui.CursorPosX() + pad + inner)
-	y += first + gap
-	if r.named {
-		imgui.SetCursorScreenPos(imgui.NewVec2(x, y))
-		text(textBright, r.name)
-		y += name
-	}
-	drawTags(tags, x, y, r.marked, 1)
-	imgui.SetCursorScreenPos(imgui.NewVec2(x, y+tagged))
-	text(dim, rest)
-	imgui.PopTextWrapPos()
-	if r.care.shown {
-		imgui.SetCursorScreenPos(imgui.NewVec2(x, below))
-		o.careLine(i, inner)
-	}
-	imgui.SetCursorScreenPos(end)
-	imgui.Dummy(imgui.NewVec2(0, 0))
-}
-
-// pickKeyWide is how much a card needs for the key on the button Pick.
-const pickKeyWide = 330
-
-// versionBox is the ground of version i: green when it is picked, red when it is marked for deletion,
-// and with a line around it while it is on screen. It returns the color for what is second in rank there.
-func (o *overlay) versionBox(draw *imgui.DrawList, i int, from, to imgui.Vec2, hovered bool) imgui.Vec4 {
-	ground, line, dim := cardBack, faint(black, 0), textDim
-	if i == o.panel.sides[0] || i == o.panel.sides[1] {
-		line = shownLine
-	}
-	switch {
-	case o.panel.rows[i].marked:
-		ground, line, dim = markedBack, markedFill, textOnRed
-	case o.panel.picked == i:
-		ground, line = pickedBack, pickedLine
-	case hovered:
-		ground = cardHover
-	}
-	box(draw, from, to, ground, line, cardRound)
-	if hovered && ground != cardHover {
-		box(draw, from, to, faint(white, .04), faint(black, 0), cardRound)
-	}
-	return dim
-}
-
-// film shows where a dragged release would go, and puts it there when it is let go.
-func (o *overlay) film(x, y, w, h, k float32) {
-	down := imgui.IsMouseDown(imgui.MouseButtonLeft)
-	if o.cancelled.Load() {
-		o.drop()
-		if !down {
-			o.cancelled.Store(false)
-		}
-	}
-	if o.drag == 0 {
-		return
-	}
-	p := imgui.MousePos()
-	side := -1
-	if p.X >= x && p.X < x+w && p.Y >= y && p.Y < y+h {
-		side = 0
-		if p.X >= x+w/2 {
-			side = 1
-		}
-	}
-	if !down {
-		if side >= 0 {
-			click(keyPutRelease + o.drag - 1 | side<<16)
-		}
-		o.drop()
-		return
-	}
-	draw := imgui.ForegroundDrawListViewportPtr()
-	for i, word := range []string{"Left", "Right"} {
-		alpha := float32(.1)
-		if i == side {
-			alpha = .35
-		}
-		from := imgui.NewVec2(x+w/2*float32(i)+2*k, y+2*k)
-		to := imgui.NewVec2(x+w/2*float32(i+1)-2*k, y+h-2*k)
-		draw.AddRectFilled(from, to, imgui.ColorU32Vec4(faint(white, alpha)))
-		tag(draw, word, (from.X+to.X-imgui.CalcTextSize(word).X)/2, (from.Y+to.Y)/2, k)
-	}
-	tag(draw, o.panel.rows[o.drag-1].name, p.X+14*k, p.Y+10*k, k)
 }
 
 // tag is a word on a dark ground at x, y.

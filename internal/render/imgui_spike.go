@@ -225,8 +225,11 @@ func showPanel(panelState) {}
 
 func cancelDrag() bool { return false }
 
+//export frankenmuxOverlayTaken
+func frankenmuxOverlayTaken(x, y C.double) C.int { return 0 }
+
 //export frankenmuxOverlayFrame
-func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
+func frankenmuxOverlayFrame(l *C.layout) {
 	o := &ov
 	if !o.inited {
 		o.init()
@@ -237,7 +240,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	o.frame++
 	io := imgui.CurrentIO()
 
-	o.glfwScale = overlayPlatformFrame(io, int(w), int(h), o.viewports)
+	o.glfwScale = overlayPlatformFrame(io, int(l.w), int(l.h), o.viewports)
 	gl3.NewFrame()
 	imgui.NewFrame()
 	o.applyTheme()
@@ -254,7 +257,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	}
 	if shot {
 		path := C.CString(fmt.Sprintf("%s/shot-%d.ppm", o.shotDir, o.frame))
-		C.overlay_screenshot(path, w, h)
+		C.overlay_screenshot(path, l.w, l.h)
 		C.free(unsafe.Pointer(path))
 	}
 	if o.viewports {

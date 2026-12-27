@@ -26,7 +26,6 @@ func TestWindowSizes(t *testing.T) {
 	a := sampledFFmpeg(t, "window-a", "setsar=4/3")
 	b := sampledFFmpeg(t, "window-b", "hflip,negate,scale=640:360,setsar=1")
 	const w, h = 427, 240
-	strip := float64(18*stripLines() + min(4, stripLines()))
 
 	var status, picture statusLog
 	statusHook, pictureHook, holdInject = status.add, picture.add, true
@@ -54,7 +53,7 @@ func TestWindowSizes(t *testing.T) {
 		return func() bool {
 			gw, gh, percent, full := windowState()
 			near := func(got int, want float64) bool { return math.Abs(float64(got)-want) <= 2 }
-			return !full && near(gw, w*scale+float64(panelBeside())) && (panelBeside() > 0) == barBuilt && near(gh, h*scale+strip+float64(rowPixels())) && math.Abs(percent-100*scale) < .2 &&
+			return !full && near(gw, w*scale+float64(beside())) && panelIn() == barBuilt && near(gh, h*scale+float64(under())) && math.Abs(percent-100*scale) < .2 &&
 				strings.Contains(status.last(), fmt.Sprintf("\n%.0f%%", 100*scale))
 		}
 	}

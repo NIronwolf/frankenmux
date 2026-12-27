@@ -81,48 +81,18 @@ const (
 	glyphSwap
 	glyphOpen   // The sync is not locked,
 	glyphLocked // and it is.
+	glyphList
+	glyphPicture
+	glyphSubtitles
+	glyphHand // Two pictures that are moved towards each other.
+	glyphInfo
+	glyphKeys
+	glyphBelow // Where the panel is.
+	glyphRight
+	glyphLeft
+	glyphAbove
+	glyphOut
 )
-
-func lockGlyph(locked bool) glyph {
-	if locked {
-		return glyphLocked
-	}
-	return glyphOpen
-}
-
-// rowButtons are the buttons of the row, left and right of the position bar.
-func rowButtons(b barState) (left, right []barButton) {
-	play, sound, full := glyphPlay, glyphSound, glyphFull
-	if b.playing {
-		play = glyphPause
-	}
-	if b.muted {
-		sound = glyphMuted
-	}
-	if b.full {
-		full = glyphWindow
-	}
-	if b.titles {
-		left = append(left, barButton{label: "Titles", shortcut: "B", key: keyBack, off: b.manual})
-	}
-	left = append(left, []barButton{
-		{glyph: glyphStepBack, shortcut: ",", key: keyStepBack, off: b.manual},
-		{glyph: play, shortcut: "Space", key: 32, off: b.manual},
-		{glyph: glyphStep, shortcut: ".", key: keyForward, off: b.manual},
-	}...)
-	if !b.sound && !b.subtitles {
-		// In the mode the button locks the pair, as Enter does.
-		sync := barButton{label: "Sync", glyph: lockGlyph(b.locked), shortcut: "Y", key: keyManualSync, room: "Sync", keyRoom: "Enter"}
-		if b.manual {
-			sync.label, sync.shortcut, sync.key = "Lock", "Enter", keySetAnchor
-		}
-		right = append(right, sync)
-	}
-	return left, append(right,
-		barButton{glyph: sound, shortcut: "M", key: keyMute},
-		barButton{glyph: full, shortcut: "F11", key: keyFullscreen},
-		barButton{label: "?", shortcut: "?", key: keyHelp})
-}
 
 // The comma and period keys. Holding one steps on or plays, so their buttons pass on the
 // press and the release themselves, as those of manual sync mode do.

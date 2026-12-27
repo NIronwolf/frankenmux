@@ -79,6 +79,8 @@ func TestSubtitlesPanel(t *testing.T) {
 		places[n], panel, bar = r, ov.panel, ov.bar
 	}
 	var status statusLog
+	panelTo("right") // Where the list is a column.
+	defer panelTo("")
 	statusHook, holdInject = status.add, true
 	defer func() { statusHook, browseHook, placeHook, holdInject = nil, nil, nil, false }()
 	done := make(chan error, 1)
@@ -172,39 +174,33 @@ func TestSubtitlesPanel(t *testing.T) {
 		t.Fatalf("opened as %q", order)
 	}
 	opened()
-	press(48+4, 4) // The largest that fits: the clicks need tracks in sight.
+	press(48+3, 4) // Room for the tracks.
 	time.Sleep(time.Second)
 	press(48+2, 0)
 
-	// The commentary by the file is in a group below all others.
+	// The commentary by the file is the last one of its version.
 	click("Sound")
 	until("the sound panel", in3(true, false))
 	until("its tracks", func() bool { p, _ := open(); return len(p.tracks) == 3 })
-	for i, want := range []trackRow{{release: 0, first: true}, {release: 1, first: true}, {release: 0, first: true, commentary: true}} {
+	for i, want := range []trackRow{{release: 0, first: true}, {release: 0, first: true, commentary: true}, {release: 1, first: true}} {
 		if r := track(i); r.release != want.release || r.first != want.first || r.commentary != want.commentary {
 			t.Errorf("sound track %d: %+v", i, r)
 		}
 	}
-	until("the group is below the others", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		last, head, first := places["track 1"], places["commentary"], places["track 2"]
-		return last != (barRect{}) && last.y1 <= head.y0 && head.y1 <= first.y0
-	})
-	click("track 2")
-	until("it is heard", func() bool { return track(2).now })
+	click("track 1")
+	until("it is heard", func() bool { return track(1).now })
 	press(keyKeep, 1)
 	until("it cannot be the default", message("A commentary can be kept"))
 	press(keyKeep, 0)
-	until("but it can be kept", func() bool { r := track(2); return r.kept && !r.isFirst })
-	click("Commentary 2")
+	until("but it can be kept", func() bool { r := track(1); return r.kept && !r.isFirst })
+	click("Commentary")
 	until("not a commentary by the button", func() bool {
 		r := track(1)
 		return r.now && r.kept && r.isFirst && !r.commentary && !track(2).commentary
 	})
 	click("track 2")
 	until("the other version's track", func() bool { return track(2).now })
-	click("Commentary 2")
+	click("Commentary")
 	until("a commentary by the button", func() bool { r := track(2); return r.now && r.commentary && r.first })
 	press(keyPrevRelease, 0)
 	press(keyKeep, 0)
@@ -239,7 +235,7 @@ func TestSubtitlesPanel(t *testing.T) {
 	until("H", func() bool { return track(3).nudge == "10 ms later" && strip("DELAY -2.990 S")() })
 	press(keyEarlier, 1)
 	until("Shift+F", func() bool { return track(3).nudge == "90 ms earlier" })
-	click("Backspace")
+	click("Reset")
 	until("no nudge", func() bool { return track(3).nudge == "" })
 	press(keyLater, 0)
 	press(keyKeep, 0)

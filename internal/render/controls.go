@@ -180,8 +180,31 @@ func sizeKey(key int) (scale float64, ok bool) {
 	return 0, false
 }
 
-// naturalSize is the size of the comparison canvas when A is shown at 100%. The
-// canvas has the shape of the larger file, and A lies in it as large as fits.
+// sharedCanvas is the smallest frame that has the whole image of both files, each as large as the larger one.
+// Widescreen films are as wide as each other, as in a cinema with a fixed screen width; an older one beside its
+// widened version is as high.
+func sharedCanvas(shown [2][2]int) [2]int {
+	a, b := shown[0], shown[1]
+	switch {
+	case a[0] <= 0 || a[1] <= 0:
+		return b
+	case b[0] <= 0 || b[1] <= 0:
+		return a
+	}
+	shape := func(s [2]int) float64 { return float64(s[0]) / float64(s[1]) }
+	narrow, wide := a, b
+	if shape(a) > shape(b) {
+		narrow, wide = b, a
+	}
+	if shape(narrow) >= 1.5 || shape(wide) >= 1.9 {
+		w := max(a[0], b[0])
+		return [2]int{w, int(math.Round(float64(w) / shape(narrow)))}
+	}
+	h := max(a[1], b[1])
+	return [2]int{int(math.Round(float64(h) * shape(wide))), h}
+}
+
+// naturalSize is the size of the comparison canvas when A is shown at 100%. A lies in it as large as fits.
 func naturalSize(a, canvas [2]int) [2]int {
 	if a[0] <= 0 || a[1] <= 0 {
 		return canvas
@@ -190,30 +213,40 @@ func naturalSize(a, canvas [2]int) [2]int {
 	return [2]int{int(math.Round(float64(canvas[0]) * s)), int(math.Round(float64(canvas[1]) * s))}
 }
 
-// windowSize is the window content that shows a picture of size natural at scale
-// (0: as large as fits) with the row of controls below it and the panel beside it, within
-// room. Where the row's height would make the picture smaller, over says that the row goes over it instead.
-func windowSize(natural [2]int, scale float64, room [2]int, strip, row, panel int) (size [2]int, over bool) {
-	size, fit := sizeWith(natural, scale, room, strip+row, panel)
-	if row > 0 && (scale == 0 || scale > fit) {
-		if all, more := sizeWith(natural, scale, room, strip, panel); more > fit {
+// roomFor is what a window of w x h has for the film. over is that the controls come and go over it.
+type roomFor func(w, h int, over bool) (int, int)
+
+// windowSize is the smallest window, within room, that shows a picture of size natural at scale (0: as large as
+// fits). A scale that does not fit becomes the largest one that does. Where the
+// controls' height would make the picture smaller, over says that they go over it instead.
+func windowSize(natural [2]int, scale float64, room [2]int, space roomFor) (size [2]int, over bool) {
+	size, fit := sizeWith(natural, scale, room, space, false)
+	if scale == 0 || scale > fit {
+		if all, more := sizeWith(natural, scale, room, space, true); more > fit {
 			return all, true
 		}
 	}
 	return size, false
 }
 
-// sizeWith is that for strip pixels below the picture, and the largest scale that fits. A
-// scale that does not fit becomes that one. The panel is that many
-// pixels wide, or a third of the window if that is less (beside in native.c).
-func sizeWith(natural [2]int, scale float64, room [2]int, strip, panel int) (size [2]int, fit float64) {
-	wide := max(room[0]-panel, room[0]*2/3)
-	fit = math.Min(float64(wide)/float64(natural[0]), float64(room[1]-strip)/float64(natural[1]))
+// sizeWith is that with the controls over the picture or not, and the largest scale that fits.
+func sizeWith(natural [2]int, scale float64, room [2]int, space roomFor, over bool) (size [2]int, fit float64) {
+	w, h := space(room[0], room[1], over)
+	fit = math.Min(float64(w)/float64(natural[0]), float64(h)/float64(natural[1]))
 	if scale == 0 || scale > fit {
 		scale = fit
 	}
-	w := max(1, int(math.Round(float64(natural[0])*scale)))
-	return [2]int{w + min(panel, w/2), max(1, int(math.Round(float64(natural[1])*scale))) + strip}, fit
+	film := [2]int{max(1, int(math.Round(float64(natural[0])*scale))), max(1, int(math.Round(float64(natural[1])*scale)))}
+	// All that is beside the film gets smaller with the window, so it is found step by step.
+	size = film
+	for range 40 {
+		w, h := space(size[0], size[1], over)
+		if w == film[0] && h == film[1] {
+			break
+		}
+		size[0], size[1] = max(1, size[0]+film[0]-w), max(1, size[1]+film[1]-h)
+	}
+	return [2]int{min(size[0], room[0]), min(size[1], room[1])}, fit
 }
 
 // isUIKey reports whether a control only prints or changes the window, so it
@@ -222,7 +255,7 @@ func sizeWith(natural [2]int, scale float64, room [2]int, strip, panel int) (siz
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyInfo || key == keyLoupe || key == keyFullscreen || key == keyPanel || key == keyPullPanel || key == keyPutPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
+	return size || key == keyInfo || key == keyLoupe || key == keyFullscreen || key == keyPanel || key >= keyPullPanel && key <= keyPanelTop || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
 }
 
 // keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by
@@ -333,7 +366,7 @@ var (
 		{keys: "I", action: "show / hide which files these are and where they are, over the picture", edge: "what is playing", manual: true},
 		{keys: "L", action: "loupe on / off at the mouse (not in manual sync): the right version, the left one while Shift is held", edge: "loupe (Shift: left)"},
 		{keys: "Wheel / Ctrl+Wheel", action: "with the loupe: closer or less close / larger or smaller loupe", edge: "loupe: closer / size"},
-		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
+		{keys: "?", action: "show / hide the shortcuts, as a keyboard where the panel is; hold it to look at them"},
 		{keys: "Escape", action: "get out of manual sync or of dragging a version"},
 		{keys: "Q", action: "quit", edge: "quit", manual: true},
 	}}

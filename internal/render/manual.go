@@ -199,8 +199,13 @@ type barState struct {
 
 	areas [2]area // What the left and right file cover of the film; empty for no outline.
 
+	bars [2]blackBars // In those files.
+
 	loupe      [2]int // The numbers of the versions it can show, left and right; both zero without it.
 	loupeFiles [2]loupeFile
+
+	picture string  // What is said about the picture for a moment.
+	fps     float64 // Pictures per second of the left one, 0 if that is not known.
 
 	info [2]releaseInfo // Shown over the left and right half of the film; empty for no.
 }
@@ -223,6 +228,9 @@ type barButton struct {
 	room     string // Another word it can have: there is always room for it,
 	keyRoom  string // and for this key.
 	name     string // For the GUI tests, where the shortcut does not name it.
+	spread   bool   // The face is at the left end, and the key at the right one.
+	tall     bool   // The word is above the key.
+	short    bool   // Its sign can do without the word.
 }
 
 var (
@@ -230,7 +238,7 @@ var (
 		{{glyph: glyphStepBack, shortcut: "A", key: keyLeftBack}, {glyph: glyphStep, shortcut: "D", key: keyLeftForward}},
 		{{glyph: glyphStepBack, shortcut: "J", key: keyRightBack}, {glyph: glyphStep, shortcut: "L", key: keyRightForward}},
 	}
-	barMiddle = [2]barButton{{label: "Lock", glyph: lockGlyph(false), shortcut: "Enter", key: keySetAnchor}, {label: "Cancel", shortcut: "Esc", key: keyEscape}}
+	barMiddle = [2]barButton{{label: "Lock this pair", shortcut: "Enter", key: keySetAnchor}, {label: "Cancel", shortcut: "Esc", key: keyEscape}}
 )
 
 // rateButton is the button for the rate of one side's film.

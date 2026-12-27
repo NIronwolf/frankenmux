@@ -42,7 +42,7 @@ func lookFilms(t *testing.T, dir, library string) {
 		args                []string
 	}{
 		{dir, "Amber Road (1999) Extended 1080p BluRay Remux HDR TrueHD Atmos-LANTERN.mkv", "1920x1080", hdr, 14, []string{"-c:a:0", "truehd", "-strict", "-2", "-ac:a:0", "6", "-c:a:1", "ac3", "-ac:a:1", "2", "-c:s", "copy"}},
-		{dir, "Amber Road (1999) 1080p BluRay x264 DTS-HD MA-MOTHWING.mkv", "1920x1080", "null", 20, []string{"-c:a:0", "flac", "-ac:a:0", "6", "-c:a:1", "ac3", "-c:s", "copy"}},
+		{dir, "Amber Road (1999) 1080p BluRay x264 DTS-HD MA-MOTHWING.mkv", "1920x1080", "crop=1920:804,pad=1920:1080:0:138", 20, []string{"-c:a:0", "flac", "-ac:a:0", "6", "-c:a:1", "ac3", "-c:s", "copy"}},
 		{library, "Amber Road (1999) 1080p WEB-DL-HOLLOW.mkv", "1920x804", "null", 24, []string{"-c:a:0", "eac3", "-ac:a:0", "6", "-c:a:1", "eac3", "-c:s", "copy"}},
 		{dir, "Amber Road (1999) 720p WEBRip-PLINTH.mkv", "1280x536", "null", 28, []string{"-c:a", "aac", "-c:s", "copy"}},
 		{dir, "Amber Road (1999) 720p WEB Theatrical-CINDER.mkv", "1280x720", "null", 30, []string{"-c:a", "opus", "-strict", "-2", "-c:s", "copy"}},
@@ -52,7 +52,7 @@ func lookFilms(t *testing.T, dir, library string) {
 		{dir, "Dvořákův Říjen (2008) 1080p BluRay-LANTERN.mkv", "1280x720", "null", 24, []string{"-c:a", "aac", "-c:s", "copy"}},
 		{dir, "Dvořákův Říjen (2008) 720p WEB-DL-QUILL.mkv", "640x360", "null", 30, []string{"-c:a", "aac", "-c:s", "copy"}},
 	} {
-		from := guiFixture(t, "look-"+f.name, func(dir string) (string, error) {
+		from := guiFixture(t, "look-2-"+f.name, func(dir string) (string, error) {
 			out := filepath.Join(dir, f.name)
 			args := []string{"-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=" + f.size + ":r=24:c0=0x20343c:c1=0x8a4a20:c2=0x101418:n=3:speed=.004:seed=7", "-f", "lavfi", "-i", "sine=300:r=48000",
 				"-i", lines, "-i", blocks, "-t", "40", "-map", "0:v", "-map", "1", "-map", "1", "-map", "2", "-map", "3", "-vf", f.vf,
@@ -95,7 +95,7 @@ func TestLook(t *testing.T) {
 	r := &panelRun{t: t, done: make(chan error, 1), places: map[string]barRect{}}
 	var panel panelState
 	cards := map[int]barRect{}
-	rowHook = func(i int, at barRect, _ float64) { r.mu.Lock(); defer r.mu.Unlock(); cards[i] = at }
+	rowHook = func(i int, at, _ barRect) { r.mu.Lock(); defer r.mu.Unlock(); cards[i] = at }
 	browseHook = func(s browseState) { r.mu.Lock(); defer r.mu.Unlock(); r.shown = s }
 	placeHook = func(n string, at barRect) {
 		r.mu.Lock()
@@ -213,7 +213,16 @@ func TestLook(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	r.until("picked", func() bool { return now().picked == now().sides[0] })
+	key(32, 0)
 	time.Sleep(2 * time.Second)
+	save("04b-playing")
+	at := r.place("film")
+	injectMove((at.x0+at.x1)/2, (at.y0+at.y1)/2)
+	time.Sleep(1200 * time.Millisecond)
+	save("04c-playing-panel")
+	key(32, 0)
+	away()
+	time.Sleep(time.Second)
 	save("05-picture")
 	right := now().sides[1]
 	point(fmt.Sprint("Mark ", right))
@@ -221,8 +230,8 @@ func TestLook(t *testing.T) {
 	r.mu.Lock()
 	card := cards[right]
 	r.mu.Unlock()
-	k := (card.x1 - card.x0) / 270
-	injectMove(card.x0+20*k, card.y0+46*k)
+	k := float64(layoutNow().k) / float64(look.unit)
+	injectMove(card.x0+20*k, card.y0+62*k)
 	time.Sleep(700 * time.Millisecond)
 	save("06b-tag")
 	away()
@@ -232,10 +241,36 @@ func TestLook(t *testing.T) {
 	injectKey(47, 0, 1)
 	time.Sleep(500 * time.Millisecond)
 	key(keyInfo, 0)
+	time.Sleep(3 * time.Second) // The bars are looked for.
 	save("08-info")
 	key(keyInfo, 0)
+	was := now().sides[1]
+	click(keyPutRelease + slices.IndexFunc(now().rows, func(r panelRow) bool { return r.said.Group == "MOTHWING" }) | 1<<16)
+	time.Sleep(time.Second)
+	key(keyInfo, 0)
+	time.Sleep(4 * time.Second)
+	save("08b-hatched")
+	key(keyInfo, 0)
+	click(keyPutRelease + was | 1<<16)
+	time.Sleep(time.Second)
+	for i, side := range panelNames[1:] {
+		click(keyPanelBelow + i)
+		time.Sleep(1200 * time.Millisecond)
+		save("16-" + side)
+		injectKey(47, 1, 1)
+		time.Sleep(500 * time.Millisecond)
+		save("17-" + side + "-shortcuts")
+		injectKey(47, 0, 1)
+		time.Sleep(300 * time.Millisecond)
+		key(keyInfo, 0)
+		time.Sleep(700 * time.Millisecond)
+		save("18-" + side + "-info")
+		key(keyInfo, 0)
+	}
+	panelMoved("")
+	time.Sleep(500 * time.Millisecond)
 	key(keyLoupe, 0)
-	at := r.place("ticket 0")
+	at = r.place("ticket 0")
 	injectMove(at.x1+700, at.y1+250)
 	time.Sleep(300 * time.Millisecond)
 	save("09-loupe")

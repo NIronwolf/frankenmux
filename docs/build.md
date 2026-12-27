@@ -52,44 +52,55 @@ HDR sources carry a persistent brightness warning. No native HDR output is claim
 pixel for each pixel of file A as it is meant to be shown (non-square pixels count at
 their shown width; B is scaled to match). Alt+1, Alt+2 and Alt+3 size the window for a
 picture at 50%, 100% and 200%; Alt+Enter or Alt+4 for the largest picture that fits the display. The
-row of controls and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
-display gets the largest size that does. Where the row's height is what is missing, such as for a 2160 lines high picture on a display
-of 2160 lines, the row lies over the picture and comes and goes with the mouse as in full screen, and the panel stays beside it.
-That is so for as long as the window keeps that height; in one of any other height the row is below the picture. After resizing by hand the picture fits the
-window and is never stretched. A new percentage shows over the picture for a moment, and I
-shows it all the time. When A and B have
-different shapes, both lie in one frame with the shape of the larger file, and the
-window has the shape of that frame. `--width` and `--height` open at a fixed size instead.
+controls and the panel with the versions come on top of that size. A picture that does not fit the usable part of the
+display gets the largest size that does. Where the height of the controls is what is missing, such as for a 2160 lines high picture on a display
+of 2160 lines, they lie over the picture and come and go with the mouse as in full screen, and the panel stays beside it.
+That is so for as long as the window keeps that height; in one of any other height the controls are below the picture. After resizing by hand the picture fits the
+window and is never stretched. A new percentage shows in the help line for a moment, and I shows it all the time.
 
-F11, or its button, turns full screen on and off. It shows the picture without the row and the panel, on
+The whole image of both files is always there. When A and B have different shapes, both lie in one frame that is just large enough for the two, so the film can
+get another size when another version is shown, and at no other time. Widescreen films are as wide as each other there, as in a cinema with a fixed screen width; an older 4:3 film beside
+its widened version is as high. `--width` and `--height` open at a fixed size instead.
+
+F11, or its button, turns full screen on and off. It shows the picture without the controls and the panel, on
 the display the window is on, and the window gets its size back afterwards. All keys work there
 except the size keys, which do nothing. Escape is for getting out of an action in progress,
 which is manual sync mode or the drag of a version; otherwise it does nothing. Q quits, and so does closing the window from the desktop (Alt+F4).
 
 **No border.** The window has no border and no title bar. Drag the picture to move it, from the panels of the sound and the subtitles too;
-the black around the picture and the open areas of the panel and the row work as well (beside and between the cards and buttons).
-A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners), and dragging it to an edge of the display snaps it, if the desktop does that.
+the black around the picture and the open areas of the panel and the controls work as well (beside and between the cards and buttons).
+A double click in any of those places maximizes the window, and another restores it. In full screen nothing moves. On Windows and Wayland the edges resize it (10 pixels, and 24 at the corners; a button that close to an edge stays a button), and dragging it to an edge of the display snaps it, if the desktop does that.
 On Wayland both need the GLFW that `make app` builds in (see [Linux](#linux)). With the system's GLFW, and for the edges on X11,
 the desktop's own way remains: Meta + drag to move, and Meta + drag with the middle or the right button to resize, whichever the desktop is set to.
 
-**The row of controls.** Under the video: one picture back (held down it goes on back), play or pause, one picture forward
-(held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
-A button does what its key does, with Shift too. The bar and the time are those of the left video.
-A click on the bar jumps when the button is let go. While the bar is dragged both sides show the last keyframe
+**The controls.** Under the video, from top to bottom:
+
+- the position slider, with a ruler that has the times;
+- the buttons: back to the list, one picture back (held down it goes on back), play or pause, one picture forward
+  (held down it plays, as the period key does), the time, the sound with - and +. At the right the sync and **Swap sides**, or in the sound and subtitles panels what acts on
+  the selected track, and then Info, Shortcuts and Full screen. In a narrow window some have only their sign;
+- the help line, which says what the thing under the mouse does. Without one it says what was just done, or in the sound and subtitles panels which track you hear or see.
+
+A button does what its key does, with Shift too. The slider and the time are those of the left video.
+A click on the slider jumps when the button is let go. While it is dragged both sides show the last keyframe
 (a picture stored whole, which needs no other one decoded before it) at or before the newest place, so the picture follows quickly; the two can be
 different moments, and the status says `MOVING (NOT MATCHED)`. Letting go makes one exact jump to that place, and both sides match again.
-A drag in playback stops it, and it goes on after the release. Any other control during a drag makes the exact jump first. The padlock on the sync button is closed while a sync of the whole video is in force,
+A drag in playback stops it, and it goes on after the release. Any other control during a drag makes the exact jump first. The padlock beside the sync button is closed while a sync of the whole video is in force,
 found automatically or locked by hand, and open otherwise. The button starts manual sync mode (Y), and in
 the mode it locks the pair (Enter); the three buttons at the left do nothing there, like their keys.
-In full screen, and in a window that the picture needs all of (see *Window size*), the row shows over the lower edge of the picture when the mouse moves and goes
-two seconds after it stops, unless the pointer is on it. The mouse in the panel does not bring it up.
+In full screen, and in a window that the picture needs all of (see *Window size*), the controls show over the lower edge of the picture when the mouse moves and go
+two seconds after it stops, unless the pointer is on them. The mouse in the panel does not bring them up.
 
-**What is playing.** I shows over the picture which files these are, the left one at the upper left and the right one at the
-upper right, and hides it again: the title inside the file if it has one, the file's name and folder, picture size, codec,
-picture rate, SDR or HDR, bit rate and file size. The lower corners say where each side is (time and picture number), its speed if that is not its own, the size on screen, how the right side is
-synced to the left one, and warnings about a file's picture timing; not in manual sync mode, whose buttons are there. The left side also names the sound track that is selected and the version it
+**Fading.** While the film plays, the controls and the panel fade to 42 % of their light, so that they do not outshine it. Each comes back while the mouse is over it, and both on
+a pause. How far they fade is a setting, from 0 (gone) to 100 (no fade), and remembered in `panel.json` in the data directory. Manual sync mode, dialogs and the shortcuts do not fade.
+
+**What is playing.** I, or **Info**, shows a card over the picture for each of the two files, the left one at the upper left and the right one at the
+upper right, and hides them again: the version's number, the file's name and folder, and a table with source, edition, picture size, HDR, codec, bit rate, picture rate, file size and sound,
+where each side is (time and picture number), its speed if that is not its own, the size on screen, how the right side is
+synced to the left one, and warnings about a file's picture timing. What is clearly better than on the other side is underlined. The left card also names the sound track that is heard and the version it
 comes from, with `(off)` or `(not heard)` while it is silent. The panels of the sound and the subtitles show one picture, so it is that one alone; the latter also names the subtitles that are shown. It works in full
-screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
+screen and in manual sync mode too. The cards lie over the picture where there is no room beside it: neither the window nor the picture changes its size, and the mouse goes through. In a small window they have smaller text.
+While they are there, the empty part of the window is gray, and black bars that are part of a file are hatched (see *Which black is in the file*).
 A build without the `imgui` tag prints it to stdout instead.
 
 **The loupe.** L switches it on and off. It shows the part of the picture around the mouse enlarged and follows the mouse: the right version, and the left one while
@@ -101,21 +112,24 @@ Ctrl and the wheel change the size of the loupe. Both are remembered, in `panel.
 and its size stay the same, so these squares are larger than those of the other file, and one can be a pixel of the screen wider than the next where the sizes do not divide evenly. The color of most files has fewer pixels than their
 brightness; that is still scaled up. If a file's pixels are not square, as on a DVD, it is also scaled in one direction, to its right shape. Subtitles in the picture are drawn at the size of the file.
 A file larger than 3840x2160 is scaled down to that in both. The colors are those of the picture.
-While it is on, the numbers of the two versions are in the upper corners of the picture. Both move to the lower corners when the loupe comes near, and back when it is away; I has the same numbers and replaces them.
+While it is on, the numbers of the two versions are in the upper corners of the picture. Both move to the lower corners when the loupe comes near, and back when it is away; the cards of Info have the same numbers and replace them.
 The mouse pointer is hidden while the loupe is in sight, because it would cover the middle. Over the panel and the controls there is no loupe, but the pointer. It lies over the split and the outline, and behind
-the panel, the row, what I shows and messages. The panels of the sound and the subtitles show the left picture alone, and so does the loupe there. In manual sync mode, where L steps the right picture, it is hidden, and it is
+the panel and the controls, and over the cards of Info. The panels of the sound and the subtitles show the left picture alone, and so does the loupe there. In manual sync mode, where L steps the right picture, it is hidden, and it is
 back afterwards. It works playing or paused and in full screen; while the film plays its pictures come first, so on a slow GPU the loupe and the split follow the mouse only with each picture. It needs the `imgui` tag.
 
 **Which black is in the file.** On a pause a thin outline shows what each file's own picture covers: light blue for the left file, pink for the right
 one, each on its side of the split. Black bars inside it are part of the file; black outside is only there because the two files or the window have different shapes.
 It is gone after 1.5 seconds, and stays while I is on, playing or paused. An outline around all of the picture area means that all black in it is in the file.
-Stepping does not bring it back. The place is the one that mpv reports for its video; the picture is not searched for bars. The panels of the sound and the subtitles have no outline,
+Stepping does not bring it back. The place is the one that mpv reports for its video, always the whole image of the file. The panels of the sound and the subtitles have no outline,
 nor has a build without the `imgui` tag.
 
-Buttons have their key on them where there is room. `?` or `/` fades the face of the others into the key, and back. A tap switches; holding the
-key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the picture
-names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Make default` are shown only where the
-key acts: on the versions left and right, and on the track that is heard.
+While Info is open, black bars inside a file are hatched. They are looked for when it is opened, by `ffmpeg` in ten pictures of the file, so they come a moment later. What is black at both edges in all of
+those pictures is a bar, as high as the smaller of the two; below 1% of the picture it is left out. It is a hint for the eye: nothing is cropped.
+
+Buttons have their key on them where there is room, and only where the key acts now: those on **Pick** and **Mark for deletion** are on the versions left and right, those on **Keep** and **Make default** on the track that is heard.
+
+**Shortcuts.** `?` or `/`, or the button, shows a keyboard in the place of the panel, at the same height, with what each key does on this page. Where the panel is at a side, hidden
+or in its own window, it lies over the lower part of the picture. Nothing else moves. A tap switches; holding the key shows it until it is let go. All keys work while it is there.
 
 On Wayland a program is not told where its window is or how much of the display is free.
 The app asks once at the start, with a maximized window that is never shown, so the size
@@ -200,12 +214,12 @@ This works for files in your folders. For others the buttons are off until their
 
 **Marked files...** in the list of titles shows all of them, with the title each was matched to, its path and what stays. The match goes by names and can be wrong, so look at it.
 **Delete for good...** asks once more, naming each file and its folder, and then deletes exactly those that were listed when you pressed it. Each is checked again just before, and left alone if it has changed or if no other version is left.
-**Marked files...** is also at the bottom of the panel, in all three tabs, as soon as a version of the title is marked. It closes the comparison and opens the same list with the files of this title only, which the list says;
-**Show all titles** adds the others. **Delete for good...** is always about the files in sight. **Back to the comparison**, Escape or B opens the comparison again, without the deleted files: on the Picture tab, at the same time in the film,
+**Marked files...** is also in the panel, on all three pages, and on as soon as a version of the title is marked. It closes the comparison and opens the same list with the files of this title only, which the list says;
+**Show all titles** adds the others. **Delete for good...** is always about the files in sight. **Back to the comparison**, Escape or B opens the comparison again, without the deleted files: on the Picture page, at the same time in the film,
 paused if it was, with the same versions on the left and right if they are still there.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
 
-**Building the final file.** **Build final file...** at the bottom of the panel, in all three tabs, is on as soon as a picture is picked. It opens a form with
+**Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked. It opens a form with
 
 - the parts in the order they get in the file: the picture, the sound with the default track first, commentaries, subtitles. Each has its version, format and group.
   What cannot be used has a red border and the reason, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
@@ -244,8 +258,8 @@ with one like any of the title's other versions, and why, and the list of final 
 bin/frankenmux 'version 1.mkv' 'version 2.mkv' 'version 3.mkv'
 ```
 
-The first two are shown left and right (A and B in the sync messages). A panel beside the picture
-lists all of them, with the title and year at the top: as the list of titles has it, else what the file names agree on. Each version has a card with
+The first two are shown left and right (A and B in the sync messages). The panel
+lists all of them. Each version has a card with
 
 - its number, whether it is on the left or right, and its running time to the picture, such as `1:57:35:12`. The last number is the pictures after the last full second
   of real time (not timecode), so at 23.976 a second it goes from 0 to 23. It is that of the picture track: a few seconds at both ends of the file are read for it, in the background and only once.
@@ -253,7 +267,7 @@ lists all of them, with the title and year at the top: as the list of titles has
 - colored tags. Picture size, SDR or the kind of HDR, codec and the first sound track (with how many more there are) are read from the file.
   *Atmos* and *DTS:X* are there if any of its sound tracks has them. Without a ground, only with a thin line, a name says so but nothing was found in the file.
   Source (Remux, Blu-ray, WEB-DL, WEBRip, HDTV, DVD), edition and group are only in the file's name, so they are as the name says; what it does not say has no tag;
-- picture rate, bit rate and file size;
+- picture rate, bit rate and file size, with a bar for the last two against the largest of the title. What is clearly the best of the title is underlined, and the bit rate if it is clearly the better one of the two that are compared;
 - a star and *Main library* if it is there, marked or not. The version you picked is green as a whole, a marked one red.
 
 The part of the name that differs is there only where the tags and the running time are the same as those of another version, and while a file is being read.
@@ -261,16 +275,16 @@ Rest the mouse on a card for the whole name and the number of pictures, and on a
 where the file does not say it, it is the whole file's, marked `total`. The list is in order of bit rate, largest first,
 as soon as all files are read, and stays that way: marking, renaming and moving change no place and no number, and files that are added later come after the others.
 The first two files on the command line stay on the left and right wherever they are in the list. A long list scrolls inside
-the panel. To put another version on a side:
+the panel, and Up and Down bring the version that they choose into view. To put another version on a side:
 
-- click it for the right side, Shift+click for the left;
+- press **Show left** or **Show right** on its card, or click the card for the right side, Shift+click for the left;
 - or drag it onto the left or right half of the picture; Escape or letting go elsewhere cancels;
 - or press Down or Up for the next or previous one on the right, with Shift on the left.
 
 A version that is on the other side already changes places with the one there; X does that too.
 The other side keeps its picture, and the place in the video, the split and playing or pausing
 stay as they are. The new pair is synced like a pair that is opened: from the stored result at
-once, or in the background with the progress over the picture. What was given for the first pair
+once, or in the background with the progress in the help line. What was given for the first pair
 on the command line (`--offset-*`, `--aligned-*`) does not apply to later pairs, which are
 synced automatically unless `--no-auto-sync` is given. Manual sync mode ends without locking
 when a side changes. While a file opens the old picture stays and says `RIGHT: LOADING 3`.
@@ -278,41 +292,45 @@ when a side changes. While a file opens the old picture stays and says `RIGHT: L
 G marks the version on the right as your pick, Shift+G the left one, and the button in the list
 any of them; the same again takes the mark away. A picked version cannot be marked for deletion: see *Cleaning up*.
 C hides the panel or shows it again. The window keeps its size through all of this; the size
-keys go by the version that is on the left when they are pressed. The panel is 300 units wide, but never
-more than a third of the window. A build without the `imgui` tag has the keys but no panel.
+keys go by the version that is on the left when they are pressed. A build without the `imgui` tag has the keys but no panel.
 
-**Pull panel out**, on all three tabs, gives the panel a window of its own, for example to have the film in full screen on one display and
-the panel on another. The main window keeps its size, and the picture may use the panel's room. **Put panel back**, or closing the panel's
+**Where the panel is.** Five small buttons put it below the picture, at its right, at its left, above it, or in a window of its own. Until one is pressed it is below, and at the right on a display that is
+more than 2.1 times as wide as it is high. The choice is remembered. Below and above, the cards are in a row; at the sides they are in a column.
+
+**The final file so far.** Beside the cards, on all three pages, a frame of film shows what is chosen: the picture, each sound track and each subtitle track in the color of its version, with its number and language,
+and about how large the file gets. What is not chosen yet is an empty outline. Below it is **Build final file...**, and at its left the button for the files that are being built.
+
+**A window of its own** lets you have the film in full screen on one display and
+the panel on another. The main window keeps its size, and the picture may use the panel's room. One of the other four buttons, or closing the panel's
 window, ends that; C hides and shows the panel wherever it is. All keys do the same from both windows, and what is typed goes to the main one.
 Only dragging a version onto the picture does not work from there. Forms and questions stay in the main window, and the panel waits for them.
 The panel's window belongs to the main one: it stays in front of the film, in full screen too, but not in front of other programs, and it is minimized with the main window.
 While the panel is out, a film in full screen stays when another window takes the focus; otherwise it is minimized then.
-Whether the panel is out, and its window's size, are remembered for the next start in `panel.json` in the data directory. Its place is remembered on
+The panel's place, and its window's size, are remembered for the next start in `panel.json` in the data directory. Where that window is, is remembered on
 Windows and X11, as long as that display is there. A window that is too large for that display, or hangs over its edge, is made to fit there. On Wayland a program cannot know or choose where its window is, so the desktop decides each time.
 
-**Sound.** The panel has three tabs: Picture, Sound and Subtitles. Click one, or go on with Tab and back with Shift+Tab. The
+**Sound.** The panel has three pages: Picture, Sound and Subtitles. Click one, or go on with Tab and back with Shift+Tab. The
 window and the picture keep their size. What is shown in the last two is the picture you picked, alone, or
 the left one if none is picked; going back, both sides are as they were. The sound panel lists every sound track of
-every version with its language, title, format, channels and bit rate, as far as the file says. The tracks of a version lie on one ground below its number, whether it is
-on the left or right of the picture panel, and its tags. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) have the word *lossless* in their tag, and
-Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what it means. The track that is heard has a white edge and a loudspeaker;
+every version with its language, title, format, channels and bit rate, as far as the file says. The tracks of a version lie on one card below its number. Lossless formats (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) say so when the mouse is on their tag, and
+Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what it means. The track that is heard has a white edge and says **Heard**;
 what is kept is green.
 
 - Down, Up or a click selects a track, which is heard at once at the same moment of the video.
-  T or **Flip last two** flips between the last two.
+  T or **Flip** flips between the last two.
 - G keeps the track or lets it go, Shift+G or **Make default** makes it the default. The first one kept is the
   default until then. What is kept is saved: see *Cleaning up*.
-- F and H move the track 10 ms earlier or later, with Shift 100 ms, with Alt 1 ms. Each track has
-  its own nudge, and Backspace or **Reset** removes it. It is hardly ever needed.
-- M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in all panels.
+- F and H, or **Earlier** and **Later**, move the track by 10 ms, with Shift 100 ms, with Alt 1 ms. Each track has
+  its own nudge. It is on the button between the two; that one or Backspace removes it. It is hardly ever needed.
+- M or the loudspeaker in the controls turns the sound off and on, - and = change the volume, in all panels.
 
-Commentaries are in a group of their own below all other tracks, again on a card per version, and have the tag *Commentary*. A track is one if the file marks it so or its
-title says so. Where that is wrong, select the track and use its button **Mark as commentary** or **Unmark as commentary**; that is saved like what is kept.
+Commentaries come after the other tracks of their version and say *Commentary*. A track is one if the file marks it so or its
+title says so. Where that is wrong, select the track and use **Mark commentary** or **No commentary** in the controls; that is saved like what is kept.
 A commentary can be kept, but it cannot be the default.
 
 A track of another version is placed by the sync of the two pictures and nothing else, changes
 of offset included. The sound itself is not analysed. If that sync is not known yet, it is found
-as for any pair, and until then the track is silent and says `Not lined up yet: 40%`. A track
+as for any pair, and until then the track is silent and says `Lining up: 40 %`. A track
 that cannot be played, or whose version cannot be lined up, says why. One whose version runs at
 another speed than the picture says that the picture takes on its speed
 if it is the default sound; it cannot be heard yet.
@@ -330,7 +348,7 @@ up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track 
 whether it is text or pictures, and the tags *Forced* and *SDH* (for the hard of hearing). *Separate file* is one that lies next to the video and whose name begins with
 the video's name, such as `Film.en.forced.srt`; language, forced and SDH are as that name says. Files ending in .srt, .ass, .ssa, .vtt, .sup, and .sub with or without .idx are listed.
 
-- None are shown until you choose some. Down, Up or a click shows a track over the picture at once. **Turn subtitles off** or O shows the picture without; Up from the first track gets there too.
+- None are shown until you choose some. Down, Up or a click shows a track over the picture at once. **Subtitles off** or O shows the picture without; Up from the first track gets there too.
 - T flips between the last two, Off included.
 - G keeps a track or lets it go. None is the default by itself: Shift+G makes it so, and the same again takes that back.
 - F, H and Backspace nudge as for sound.

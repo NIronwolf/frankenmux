@@ -79,6 +79,8 @@ func TestSoundPanel(t *testing.T) {
 		seen.places[name], seen.panel, seen.bar = at, ov.panel, ov.bar
 	}
 	var status, picture statusLog
+	panelTo("right") // Where the list is a column.
+	defer panelTo("")
 	statusHook, pictureHook, holdInject = status.add, picture.add, true
 	defer func() { statusHook, pictureHook, holdInject, placeHook = nil, nil, false, nil }()
 	store := &memStore{}
@@ -110,6 +112,9 @@ func TestSoundPanel(t *testing.T) {
 		if r == (barRect{}) {
 			t.Fatalf("%s is not in the panel", name)
 		}
+		if strings.HasPrefix(name, "track ") || strings.HasPrefix(name, "Keep ") || strings.HasPrefix(name, "Default ") {
+			r = scrolledTo(func() (at, list barRect) { return place(name), place("list") })
+		}
 		x, y := r.x0+8, (r.y0+r.y1)/2
 		for _, down := range []bool{false, true, false} {
 			injectMouse(x, y, down, mods)
@@ -134,7 +139,7 @@ func TestSoundPanel(t *testing.T) {
 
 	until("the panel", func() bool { return panel().rows != nil && panel().rows[2].facts != "" })
 	rest()
-	injectKey(48+4, 1, 4) // The largest that fits: the clicks need rows in sight, at 175% too.
+	injectKey(48+3, 1, 4) // Room for some of the tracks.
 	time.Sleep(time.Second)
 	w0, h0, percent0, _ := windowState()
 	same := func(what string) {
@@ -171,7 +176,10 @@ func TestSoundPanel(t *testing.T) {
 	until("its button", hears(0))
 	press(keyPrevRelease, 0)
 	until("Up goes round to the last, which is in sight", func() bool { return now() == 10 && place("track 10").y1 <= float64(h0) })
-	until("the track of another release says it is not lined up yet, and how far that is", func() bool { return strings.HasPrefix(row(10).note, "Not lined up yet") })
+	until("the track of another release says it is not lined up yet, and how far that is", func() bool {
+		n := row(10).note
+		return strings.HasPrefix(n, "Not lined up yet") || strings.HasPrefix(n, "Lining up")
+	})
 	until("then it is", func() bool { return row(10).note == "" })
 	if _, ok := LoadPairSync(context.Background(), store, [2]string{files[0], files[1]}); !ok {
 		t.Error("the sync found for the sound is not stored")

@@ -45,11 +45,11 @@ screen can be used for that long. On the Windows laptop, ask first.
 | Sync algorithm (`internal/sync`, alignment, budget, landing) and before a release | all | `FRANKENMUX_GUI_SYNC=all` |
 
 ```
-FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestDragLands|TestExactJump|TestHeldSteps|TestSplitFollows|TestInfo|TestLoupe|TestDropFiles|TestBrowseTitles|TestCleanUp|TestBuildForm|TestRadarr|TestPanelWindow' -v -count=1
-FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestDragLands|TestExactJump|TestHeldSteps|TestSplitFollows|TestInfo|TestLoupe|TestDropFiles|TestBrowseTitles|TestCleanUp|TestBuildForm|TestRadarr|TestPanelWindow' -v -count=1
+FRANKENMUX_GUI_SYNC=smoke go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestDragLands|TestExactJump|TestHeldSteps|TestSplitFollows|TestInfo|TestLoupe|TestNothingMoves|TestDropFiles|TestBrowseTitles|TestCleanUp|TestBuildForm|TestRadarr|TestPanelWindow' -v -count=1
+FRANKENMUX_GUI_SYNC=all   go test -tags 'mpvgl imgui' ./internal/render -run 'TestComposedSync|TestAnchorsInApp|TestInitialLanding|TestPauseAtEOF|TestSampledAnchoredBeforeFullScan|TestFullScan|TestAutoSync|TestWindowSizes|TestManualSync|TestRelease|TestSound|TestSubtitles|TestTransport|TestDragLands|TestExactJump|TestHeldSteps|TestSplitFollows|TestInfo|TestLoupe|TestNothingMoves|TestDropFiles|TestBrowseTitles|TestCleanUp|TestBuildForm|TestRadarr|TestPanelWindow' -v -count=1
 ```
 
-`TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestSplitFollows`, `TestInfoOverFilm` and `TestLoupe` move the pointer in a visible window, so a real mouse over it makes them
+`TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestSplitFollows`, `TestInfoOverFilm`, `TestLoupe` and `TestNothingMoves` move the pointer in a visible window, so a real mouse over it makes them
 fail. No test plays anything on the sound output: they run with `ao=null` or `ao=pcm`. On GNOME the tests can run on a display of their own, which also keeps windows away
 from the person at the machine:
 
@@ -109,10 +109,10 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   this checks the place of each start and not how long the sound is off. `TestSoundPanel` (visible, about 15 seconds,
   only with the `imgui` tag): the sound panel by keys and mouse.
   And `TestSubtitlesPlacing` (hidden, about half a minute): which line is over the picture, read from what the player shows, for own tracks, other versions, separate files,
-  nudges and a change of offset. `TestSubtitlesPanel` (visible, about 20 seconds, only with the `imgui` tag): the subtitles panel and the group of
+  nudges and a change of offset. `TestSubtitlesPanel` (visible, about 20 seconds, only with the `imgui` tag): the subtitles panel and the
   commentaries by keys and mouse, what is kept and saved, and that a version with a kept track cannot be marked. `TestTransportRow` (visible, about 20 seconds,
-  only with the `imgui` tag): the row under the picture. Each button by mouse, the position bar by click
-  and drag, the shortcuts by tap and by hold, and the row in full screen.
+  only with the `imgui` tag): the controls under the picture. Each button by mouse, the position slider by click
+  and drag, the shortcuts by tap and by hold, and the controls in full screen.
   `TestTransportDrag` (visible, about 45 seconds, only with the `imgui` tag): the position bar dragged over two encodings with
   a keyframe every 8 and every 10 seconds. It logs the time between changes of the picture and from the release to the exact one.
   `TestDragLandsExactly` (hidden, a few seconds, only with the `imgui` tag): the same by the picture numbers, and in a scene that B lacks.
@@ -120,10 +120,12 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestHeldSteps` (visible, about 20 seconds): the step keys held down and tapped, with every picture
   shown on the way counted, and the jumps of a minute.
   And `TestSplitFollows` (visible, about 10 seconds, only with the `imgui` tag): the split under the mouse,
-  held by a click, and left alone by the row, the panels and a double click, which maximizes the window.
-  And `TestInfoOverFilm` (visible, about 10 seconds, only with the `imgui` tag): what I shows over the picture, its place
-  in every window size and in full screen, and the mouse going through it.
-  And `TestLoupe` (visible, about three minutes, only with the `imgui` tag, on a display of 2560x1440): the loupe in the pixels of the window. The right version,
+  held by a click, and left alone by the controls, the panels and a double click, which maximizes the window.
+  And `TestInfoOverFilm` (visible, about 10 seconds, only with the `imgui` tag): the cards that I shows over the picture, their place
+  in every window size and in full screen, and the mouse going through them.
+  And `TestNothingMoves` (visible, about two and a half minutes, only with the `imgui` tag): the place and size of every button, card and of the film, before and after playing, pointing, picking, keeping, marking, Info, the
+  shortcuts and more, on all three pages and with the panel in all four places. Run it at 100% and at 175%.
+  And `TestLoupe` (visible, about three minutes, only with the `imgui` tag): the loupe in the pixels of the window. The right version,
   the left one with Shift, the same place in files of different size, with and without bars, the wheel, the colors in SDR and HDR, the versions' numbers in the
   corners, nothing else changed, what takes it away, and playback with and without it. A smaller file as in the picture and with its raw pixels,
   each a square of one color, with the picture unchanged, and for a cropped, a rotated and an anamorphic file and at the edge of black bars;
@@ -144,12 +146,12 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestLook` (visible, about 30 seconds, only with the `imgui` tag, and only with `FRANKENMUX_GUI_SHOTS=<folder>`): saves a picture of every
   screen of the program there, from generated clips with made-up names. It checks little by itself: look at the pictures, before and after a change of the look, at
   1920x1080 and 3440x1440 at 100% and 3840x2160 at 175%. `gdctl set --logical-monitor --primary --scale 1.75 --monitor Meta-0` sets the scaling of a headless mutter.
-  And `TestPanelWindow` (visible, about 30 seconds, only with the `imgui` tag): the panel in a window of its own, out and back on each tab, by C and
+  And `TestPanelWindow` (visible, about 30 seconds, only with the `imgui` tag): the panel in a window of its own, out and back on each page, by C and
   with a title closed and opened, the page with the marked files and back, the main window's size through all of it, and what is remembered. `TestPanelWindowRealKeys` (about 30 seconds): the keys, typing and the
   mouse there, as real input, and that the window stays in front of the film in full screen after a click on that.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the four
-  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestExactJumpBeforeFullScan`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestLoupe`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow` and `TestPanelWindowPace`. The unanchored diagnostic
+  `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestExactJumpBeforeFullScan`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestLoupe`, `TestNothingMoves`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow` and `TestPanelWindowPace`. The unanchored diagnostic
   `retimed-unanchored` must fail; in a tier its subtest
   passes only when `Run` reports `measurement failed`.
 - **one mode**: `FRANKENMUX_GUI_SYNC=<mode>` with `-run '^TestComposedSync$'` runs that
@@ -189,7 +191,7 @@ those stay visible.
 | `TestMixedRateBudget` | visible | same budget scoring, per rate pair |
 | `TestDecoderPaths` | visible | resize and fullscreen stress on each decoder path |
 | `TestForwardHold`, `TestObservedRate`, `TestChapterKeys` and the other hold tests | visible | production path without Measure, which always maps the window and uses real key state |
-| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestLoupe`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow`, `TestPanelWindowRealKeys`, `TestPanelWindowPace` | visible | the desktop decides real window sizes and full screen |
+| `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestLoupe`, `TestNothingMoves`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr`, `TestPanelWindow`, `TestPanelWindowRealKeys`, `TestPanelWindowPace` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored modes | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
 | `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestAutoSyncHeldSideStays`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync`, `TestDragLandsExactly`, `TestExactJumpBeforeFullScan` | hidden | composed picture identities after the sync, jumps, keys and through playback |

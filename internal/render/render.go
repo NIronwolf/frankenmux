@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/subfiles"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
@@ -563,7 +564,11 @@ func run(o Options, startupOnly bool) error {
 func sizeWindowFor(natural [2]int, scale float64, center C.int) {
 	var w, h C.int
 	C.window_room(&w, &h)
-	s, over := windowSize(natural, scale, [2]int{int(w), int(h)}, int(C.strip_pixels(C.int(stripLines()))), int(C.row_pixels()), int(C.panel_pixels()))
+	s, over := windowSize(natural, scale, [2]int{int(w), int(h)}, func(w, h int, over bool) (int, int) {
+		var fw, fh C.int
+		C.film_room(C.int(w), C.int(h), map[bool]C.int{true: 1}[over], &fw, &fh)
+		return int(fw), int(fh)
+	})
 	if over {
 		C.row_over_at(C.int(s[1]))
 	} else {
@@ -657,17 +662,17 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	takeDrops, arrivals := dropReader(ctx, &jobs)
 	// fitCanvas sets the comparison canvas, and its size at 100%, for the pair shown.
 	fitCanvas := func() {
-		best := 0
-		for _, r := range sides {
+		var shown [2][2]int
+		for i, r := range sides {
 			if sizes[r] == [2]int{} {
 				sizeCtx, done := context.WithTimeout(ctx, 5*time.Second)
 				sizes[r][0], sizes[r][1], _ = displaySize(sizeCtx, releases[r])
 				done()
 			}
-			if w, h := sizes[r][0], sizes[r][1]; w*h > best {
-				best = w * h
-				o.CanvasWidth, o.CanvasHeight = canvasSize(w, h)
-			}
+			shown[i] = sizes[r]
+		}
+		if c := sharedCanvas(shown); c[0] > 0 && c[1] > 0 {
+			o.CanvasWidth, o.CanvasHeight = canvasSize(c[0], c[1])
 		}
 		natural = naturalSize(sizes[sides[0]], [2]int{o.CanvasWidth, o.CanvasHeight})
 	}
@@ -1157,13 +1162,47 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		return b
 	}
 	verdict := radarrView{}
+	// The still of the picked picture for the film frame, and the black bars in the files for Info. Both
+	// are read once for each file, when they are first wanted.
+	type stillRead struct {
+		at int
+		*still
+	}
+	type barsRead struct {
+		at int
+		blackBars
+	}
+	stills, stillReads := map[int]*still{}, make(chan stillRead, 4)
+	bars, barReads := map[int]blackBars{}, make(chan barsRead, 4)
+	films := map[int]media.Source{}
+	wantStill := func() {
+		i := picked
+		film, known := films[i]
+		if _, asked := stills[i]; i < 0 || asked || !known || !barBuilt || o.Measure {
+			return
+		}
+		stills[i] = nil
+		path := releases[i]
+		jobs.Go(func() {
+			if s, err := readStill(ctx, path, film); err == nil {
+				select {
+				case stillReads <- stillRead{i, s}:
+				case <-ctx.Done():
+				}
+			}
+		})
+	}
+	barsOf := func(i int) blackBars { return bars[i] }
 	listReleases := func() {
 		tellApart(rows)
+		markBest(rows, sides)
+		wantStill()
 		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo && !subbing, subtitles: solo && subbing, volume: board.volume, muted: board.muted}
 		for i := range p.rows {
 			p.rows[i].kept = kept(i).Reason()
 		}
 		p.build = offer()
+		p.film, p.about = filmOf(rows, picked, stills[picked], &board, &subs), aboutSize(rows, picked, &board)
 		p.radarr = verdict
 		if known != nil {
 			p.marks = known.marks
@@ -1173,6 +1212,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			p.pair = home // What is on the left and right in the other panel.
 			listed = trackLines()
 			p.tracks, p.noSubtitles = listed, subs.now == noTrack
+			p.heard = trackSaid(rows, sides[0], picked, &board, &subs, subbing)
 		}
 		renderer.call(func() { showPanel(p) })
 	}
@@ -1209,6 +1249,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	listReleases()
 	// takeIn puts what was read about a file into the list.
 	takeIn := func(i int, r readRelease) {
+		films[i] = r.media
 		rows[i].facts, rows[i].title, rows[i].weight, rows[i].is = r.facts, r.title, weightOf(r.media), measure(r.media)
 		board.add(soundTracks(i, r.media))
 		subs.add(append(subtitleTracks(i, r.media), subs.separate(i, r.separate)...))
@@ -1236,6 +1277,27 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	}
 	var help peek
 	infoOn, loupeOn := s.info, s.loupe
+	wantBars := func() {
+		if !infoOn || solo || !barBuilt || o.Measure {
+			return
+		}
+		for _, i := range sides {
+			film, known := films[i]
+			if _, asked := bars[i]; asked || !known {
+				continue
+			}
+			bars[i] = blackBars{}
+			path, size, long := releases[i], sizes[i], film.Container.Duration.Or(0)
+			jobs.Go(func() {
+				if b, err := findBars(ctx, path, size, long); err == nil {
+					select {
+					case barReads <- barsRead{i, b}:
+					case <-ctx.Done():
+					}
+				}
+			})
+		}
+	}
 	defer func() {
 		s.volume, s.muted, s.info, s.loupe, s.noPanel = board.volume, board.muted, infoOn, loupeOn, !panelOn
 	}()
@@ -1269,6 +1331,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		case keyPullPanel, keyPutPanel:
 			s.panelOut = key == keyPullPanel
 			placePanel(panelOn, s.panelOut)
+		case keyPanelBelow, keyPanelRight, keyPanelLeft, keyPanelTop:
+			s.panelOut = false
+			panelMoved(panelNames[key-keyPanelBelow+1])
+			placePanel(panelOn, false)
 		case keyInfo:
 			if infoOn = !infoOn; !barBuilt || o.Measure {
 				fmt.Print(infoText(info()))
@@ -2370,6 +2436,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				unread--
 				arrange()
 				listReleases()
+			case r := <-stillReads:
+				stills[r.at] = r.still
+				listReleases()
+			case r := <-barReads:
+				bars[r.at] = r.blackBars
 			case l := <-lengths:
 				rows[l.at].is.lasts(l.pictureLength)
 				listReleases()
@@ -2377,6 +2448,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				drained = true
 			}
 		}
+		wantBars()
 		pollAuto()
 		if e := pollSound(); e != nil {
 			fmt.Printf("sound warning: %v\n", e)
@@ -3309,35 +3381,34 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return s + " - NOT HEARD"
 	}
-	// places adds where both sides are and how they are synced, for the lower corners.
+	// places adds where both sides are and how they are synced.
 	places := func(info *[2]releaseInfo, aligning, valid bool) {
+		shownAt := fmt.Sprintf("%d %%", int(math.Round(float64(C.picture_percent()))))
 		for i := range info {
 			if info[i].file == "" {
 				continue
 			}
+			r := &info[i]
 			native, mean, speed, known := rateOf(i)
-			lines := []string{placeText(cs[i].mapping(), frontPTS[i], cs[i].duration)}
-			if s := speedText(native, mean, speed, known); s != "" {
-				lines = append(lines, s)
-			}
+			at, picture, _ := strings.Cut(placeText(cs[i].mapping(), frontPTS[i], cs[i].duration), ", ")
+			r.time, r.picture, r.shown = at, strings.Replace(picture, "picture ", "", 1), shownAt
+			r.speed = strings.TrimPrefix(speedText(native, mean, speed, known), "Played at ")
 			for _, f := range timing.findings(i) {
 				if f.Warn {
-					lines = append(lines, strings.ToUpper(f.Text[:1])+f.Text[1:])
+					r.warn = strings.TrimPrefix(r.warn+". "+strings.ToUpper(f.Text[:1])+f.Text[1:], ". ")
 				}
 			}
 			switch {
 			case i == 0:
-				lines = append(lines, fmt.Sprintf("Shown at %d%%", int(math.Round(float64(C.picture_percent())))))
 			case aligning:
-				lines = append(lines, "Moved apart from the left one")
+				r.sync = "Moved apart from the left one"
 			case loose:
-				lines = append(lines, "Not matched while the bar is dragged")
+				r.sync = "Not matched while the bar is dragged"
 			case !valid:
-				lines = append(lines, "It has no picture for this moment")
+				r.sync = "It has no picture for this moment"
 			default:
-				lines = append(lines, syncText(mode, o.FrameAlignment, cs[1].offset, frontPTS))
+				r.sync = syncText(mode, o.FrameAlignment, cs[1].offset, frontPTS)
 			}
-			info[i].place = strings.Join(lines, "\n")
 		}
 	}
 	pairWaiting := false
@@ -3435,8 +3506,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				bar.row = !bar.over || help.on || pointerActive()
 				bar.playing, bar.muted = !paused || pairHold || tapResume || loose && looseResume, board.muted
 				if !solo { // The sound panel is not about the picture.
-					if bar.areas[0] = cs[0].area; !alone {
-						bar.areas[1] = cs[1].area
+					if bar.areas[0], bar.bars[0] = cs[0].area, barsOf(sides[0]); !alone {
+						bar.areas[1], bar.bars[1] = cs[1].area, barsOf(sides[1])
 					}
 				}
 				bar.locked = mode == syncAuto && !aligning && !hand.on
@@ -3448,9 +3519,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				}
 				if infoOn {
 					bar.info = info()
-					if !hand.on { // Its buttons are down there.
-						places(&bar.info, aligning, valid)
-					}
+					places(&bar.info, aligning, valid)
 				}
 			}
 			if hand.on {
@@ -3464,8 +3533,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					bar.rates, bar.pace = rates, paceOf(syncSpeed(o.FrameAlignment), rateOfB, rates)
 				}
 			}
-			showBar(bar)
-			showPosition(frontPTS[0], cs[0].duration)
+			bar.fps, _ = nativeFPS(0)
 			if !o.Measure {
 				// A fourth line, always reserved so the picture never resizes when a
 				// notice comes and goes. Measurement runs keep the fixed layout the
@@ -3495,19 +3563,23 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				if picture == "" && alone && barBuilt && !panelOn {
 					picture = dropAnother // The panel says it otherwise.
 				}
-				if side := onSide.active(now); side != "" && (full || !panelOn) {
+				if side := onSide.active(now); side != "" && (full || !panelOn || !barBuilt) {
 					picture = strings.TrimSuffix(side+" - "+picture, " - ")
 				}
-				if picture != lastPicture {
-					text := C.CString(picture)
-					C.picture_readout(text)
-					C.free(unsafe.Pointer(text))
+				if bar.picture = spoken(picture); picture != lastPicture {
+					if !barBuilt {
+						text := C.CString(picture)
+						C.picture_readout(text)
+						C.free(unsafe.Pointer(text))
+					}
 					lastPicture = picture
 					if pictureHook != nil {
 						pictureHook(picture)
 					}
 				}
 			}
+			showBar(bar)
+			showPosition(frontPTS[0], cs[0].duration)
 			if status != lastStatus {
 				if o.Measure || stripLines() > 0 {
 					text := C.CString(status)

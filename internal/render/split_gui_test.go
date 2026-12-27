@@ -33,6 +33,8 @@ func TestSplitFollows(t *testing.T) {
 		}
 		places <- now
 	}
+	panelTo("right") // Where the list is a column.
+	defer panelTo("")
 	statusHook, holdInject = status.add, true
 	defer func() { statusHook, holdInject, placeHook = nil, false, nil }()
 	done := make(chan error, 1)
@@ -56,22 +58,24 @@ func TestSplitFollows(t *testing.T) {
 	rest := func() { time.Sleep(150 * time.Millisecond) }
 	var wide, high float64
 	until("the film with its panel", func() bool {
-		if status.last() == "" || panelBeside() == 0 || buttonGroups() != 2 {
+		if status.last() == "" || !panelIn() || buttonGroups() != 2 {
 			return false
 		}
 		w, _, percent, _ := windowState()
-		wide, high = float64(w-panelBeside()), 360*percent/100
+		wide, high = float64(w)-float64(layoutNow().panel.w), 360*percent/100
 		return true
 	})
 	rest()
 	// The mouse is in window units, which are more than a pixel on a scaled Wayland display.
 	var unit float64
 	currentRenderer.call(func() { unit = float64(look.unit) })
+	w0, _, _, _ := windowState()
 	wide, high = wide/unit, high/unit
 	// The film fills the room beside the panel, or lies in its middle.
 	film := 640 * high / 360
 	x := func(part float64) float64 { return (wide-film)/2 + part*film }
-	y := high / 2
+	room := layoutNow().room
+	y := (float64(room.y) + float64(room.h)/2) / unit
 	split := func(what string, want float64, wantHeld bool) {
 		t.Helper()
 		if at, held, _ := splitState(); math.Abs(at-want) > .01 || held != wantHeld {
@@ -168,7 +172,7 @@ func TestSplitFollows(t *testing.T) {
 	full := func(want bool) func() bool {
 		return func() bool {
 			w, _, _, _ := windowState()
-			return (w == int(math.Round(wide*unit))+panelBeside()) != want
+			return (w == w0) != want
 		}
 	}
 	time.Sleep(500 * time.Millisecond)

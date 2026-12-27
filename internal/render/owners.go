@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -451,8 +452,31 @@ func windowState() (w, h int, percent float64, full bool) {
 	return
 }
 
-// panelBeside is the width of the panel in the window as it is.
-func panelBeside() (w int) { onMain(func() { w = int(C.panel_beside()) }); return }
+// layoutNow is where everything lies in the window as it is.
+func layoutNow() (l C.layout) { onMain(func() { l = C.layout_now() }); return }
+
+// besideFilm is how much of the window, in width and height, is not for the film.
+func besideFilm() (w, h int) {
+	onMain(func() {
+		var fw, fh C.int
+		l := C.layout_now()
+		C.film_room(l.w, l.h, l.over, &fw, &fh)
+		w, h = int(l.w-fw), int(l.h-fh)
+	})
+	return
+}
+
+// panelIn is whether the panel is in the main window.
+func panelIn() bool { return layoutNow().place != C.place_none }
+
+// panelNames are the sides of the film where the panel can be, as they are saved.
+var panelNames = [...]string{C.place_bottom: "bottom", C.place_right: "right", C.place_left: "left", C.place_top: "top"}
+
+// panelTo has the panel at a side of the film, by its name; where the display's shape has it for any other.
+func panelTo(name string) { C.panel_at(C.int(max(0, slices.Index(panelNames[:], name)))) }
+
+// panelSide is the name of the side where it is, or would be.
+func panelSide() string { return panelNames[C.panel_place()] }
 
 // placePanel shows the panel, or not, beside the picture or in its own window. The main window
 // keeps its size: the picture gets the room or gives it.
@@ -465,10 +489,7 @@ func placePanel(shown, out bool) {
 	popoutShow(shown && out)
 }
 
-// rowPixels is the height kept free for the row of controls under the film.
-func rowPixels() (h int) { onMain(func() { h = int(C.row_pixels()) }); return }
-
-// rowOver is whether it comes and goes over the film instead.
+// rowOver is whether the controls come and go over the film.
 func rowOver() (over bool) { onMain(func() { over = C.row_over() != 0 }); return }
 
 // splitState is where the split is, 0 to 1, whether it is held there, and how much of its

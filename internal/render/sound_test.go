@@ -147,7 +147,7 @@ func TestSoundRows(t *testing.T) {
 	rows := b.soundRows(func(t soundTrack) string { return "note" })
 	want := []trackRow{
 		{first: true, name: "x", note: "note"},
-		{name: "x", note: "note", nudge: "20 ms earlier", now: true},
+		{name: "x", note: "note", nudge: "20 ms earlier", ms: -20, now: true},
 		{release: 1, first: true, name: "x", note: "note", kept: true, isFirst: true},
 	}
 	if !slices.Equal(rows, want) {
@@ -207,7 +207,7 @@ func TestTrackNote(t *testing.T) {
 		{"speed", soundTrack{}, fast, -1, true, "re-encoding"},
 		{"gap", soundTrack{}, known, -1, true, "nothing at this moment"},
 		{"waiting", soundTrack{}, lineup{}, -1, true, "Not lined up yet"},
-		{"searching", soundTrack{}, lineup{failed: "before"}, 40, true, "Not lined up yet: 40%"},
+		{"searching", soundTrack{}, lineup{failed: "before"}, 40, true, "Lining up: 40 %"},
 		{"failed", soundTrack{}, lineup{failed: searchFailedText(quicksync.ErrNoMatch)}, -1, true, "do not look like the same video"},
 		{"unreadable", soundTrack{}, lineup{failed: searchFailedText(errors.New("x"))}, -1, true, "could not be read"},
 	} {
@@ -240,15 +240,15 @@ func TestSoundTracks(t *testing.T) {
 		name, facts, card, tags string
 		lossless                bool
 	}{
-		{"English", "DTS-HD MA, 5.1", "DTS-HD MA 5.1", "DTS-HD MA lossless|5.1", true},
-		{"French - Stereo mix", "AC-3, Stereo, 192 kb/s", "AC-3 Stereo", "Dolby Digital (AC-3)|Stereo|192 kb/s", false},
-		{"Language not given", "PCM, 8 channels", "PCM 8 channels", "PCM lossless|8 channels", true},
+		{"English", "DTS-HD MA, 5.1", "DTS-HD MA 5.1", "DTS-HD MA 5.1", true},
+		{"French - Stereo mix", "AC-3, Stereo, 192 kb/s", "AC-3 Stereo", "AC-3 Stereo", false},
+		{"Language not given", "PCM, 8 channels", "PCM 8 channels", "PCM 8 channels", true},
 		{"Language not given", "", "", "", false},
-		{"English", "TrueHD, Dolby Atmos, 7.1, 4.6 Mb/s", "TrueHD 7.1", "Dolby TrueHD lossless|Atmos|7.1|4.6 Mb/s", true},
-		{"English", "E-AC-3, Dolby Atmos, 5.1, 768 kb/s", "E-AC-3 5.1", "Dolby Digital Plus (E-AC-3)|Atmos|5.1|768 kb/s", false},
-		{"English", "DTS-HD MA, DTS:X, 7.1", "DTS-HD MA 7.1", "DTS-HD MA lossless|DTS:X|7.1", true},
-		{"English", "DTS, 5.1, 1.5 Mb/s", "DTS 5.1", "DTS|5.1|1.5 Mb/s", false},
-		{"English - Atmos 7.1", "E-AC-3, 7.1", "E-AC-3 7.1", "Dolby Digital Plus (E-AC-3)|Atmos|7.1", false},
+		{"English", "TrueHD, Dolby Atmos, 7.1, 4.6 Mb/s", "TrueHD 7.1", "TrueHD 7.1|Atmos", true},
+		{"English", "E-AC-3, Dolby Atmos, 5.1, 768 kb/s", "E-AC-3 5.1", "E-AC-3 5.1|Atmos", false},
+		{"English", "DTS-HD MA, DTS:X, 7.1", "DTS-HD MA 7.1", "DTS-HD MA 7.1|DTS:X", true},
+		{"English", "DTS, 5.1, 1.5 Mb/s", "DTS 5.1", "DTS 5.1", false},
+		{"English - Atmos 7.1", "E-AC-3, 7.1", "E-AC-3 7.1", "E-AC-3 7.1|Atmos", false},
 	} {
 		var tags []string
 		for _, tag := range got[i].format.tags() {

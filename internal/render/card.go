@@ -4,8 +4,8 @@ package render
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
@@ -42,6 +42,7 @@ type cardTag struct {
 	less string    // Instead of text where the tags would need a second line; "" for text.
 	of   string    // What it is about, where that is not text (tagabout.go).
 	says []tagLine // What there is to say about it, where the table does not know.
+	best []string  // The parts of the text in which it is better than every other version.
 }
 
 // measured is what a card says that was read from the file.
@@ -50,12 +51,19 @@ type measured struct {
 	count            string // All of the pictures, in words.
 	size, hdr, codec string
 	sizeSays         tagLine
-	sound            string // The first track, and how many more there are.
-	atmos, dtsX      bool   // Any of the tracks has it,
-	said             string // or only its title says so.
-	rest             string // In a line below the tags.
-	stated           string // The running time that the file states,
-	exact            bool   // and that time is that of the picture track instead.
+	sound            string    // The first track, and how many more there are.
+	soundParts       [2]string // The format and the channels of the first one.
+	atmos, dtsX      bool      // Any of the tracks has it,
+	said             string    // or only its title says so.
+	rest             string    // In a line below the tags.
+	fps, bits, disk  string    // The same apart: pictures per second, bit rate and size.
+	stated           string    // The running time that the file states,
+	exact            bool      // and that time is that of the picture track instead.
+	seconds          float64
+
+	// What tells whether it is the best one there (markBest).
+	pixels, channels int
+	ranged, lossless bool // It has HDR; its first sound track is lossless.
 }
 
 func measure(s media.Source) (m measured) {
@@ -65,15 +73,17 @@ func measure(s media.Source) (m measured) {
 	v := s.Video[0]
 	if long, ok := s.Container.Duration.Get(); ok && long > 0 {
 		m.time = clock(long, max(long, 3600)) // All of them with hours, to compare them.
-		m.stated = m.time
+		m.stated, m.seconds = m.time, long
 	}
 	m.size, m.sizeSays, m.codec = pictureSize(v), sizeLine(v), codecName(v)
 	m.hdr = kindNames[v.Color.Class.Kind]
+	m.pixels, m.ranged = v.Width.Or(0)*v.Height.Or(0), m.hdr != "" && v.Color.Class.Kind != media.KindSDR
 	if len(s.Audio) == 0 {
 		m.sound = "No sound"
 	} else {
 		f := soundFormatOf(s.Audio[0])
-		m.sound = f.card()
+		m.sound, m.lossless, m.channels = f.card(), f.lossless, s.Audio[0].Channels.Or(0)
+		m.soundParts = [2]string{f.short, f.channels}
 		if more := len(s.Audio) - 1; more > 0 && m.sound != "" {
 			m.sound += fmt.Sprintf(" +%d more", more)
 		}
@@ -84,10 +94,16 @@ func measure(s media.Source) (m measured) {
 		m.said = cmp.Or(m.said, f.said)
 	}
 	var rest []string
-	if rate := pictureRate(v); rate != "" {
-		rest = append(rest, rate)
+	if m.fps = pictureRate(v); m.fps != "" {
+		rest = append(rest, m.fps)
 	}
 	m.rest = strings.Join(append(rest, dataFacts(s)...), ", ")
+	if bits, _ := s.BitRate(); bits > 0 {
+		m.bits = fmt.Sprintf("%.1f Mb/s", float64(bits)/1e6)
+	}
+	if size, ok := s.Container.Size.Get(); ok {
+		m.disk = sizeText(math.Ceil(float64(size)/1e5) * 1e5)
+	}
 	return m
 }
 
@@ -117,8 +133,9 @@ func (r panelRow) tags() []cardTag {
 	var out []cardTag
 	for _, t := range []cardTag{
 		{kind: tagSource, text: r.said.Source}, {kind: tagEdition, text: r.said.Edition},
-		{kind: tagSize, text: r.is.size, says: []tagLine{r.is.sizeSays}}, {kind: tagRange, text: r.is.hdr}, {kind: tagCodec, text: r.is.codec},
-		{kind: tagSound, text: r.is.sound}, r.objects(dolbyAtmos, r.is.atmos), r.objects(dtsX, r.is.dtsX),
+		{kind: tagSize, text: r.is.size, says: []tagLine{r.is.sizeSays}, best: bestPart(r.best.size, r.is.size)},
+		{kind: tagRange, text: r.is.hdr, best: bestPart(r.best.hdr, r.is.hdr)}, {kind: tagCodec, text: r.is.codec},
+		{kind: tagSound, text: r.is.sound, best: append(bestPart(r.best.lossless, r.is.soundParts[0]), bestPart(r.best.channels, r.is.soundParts[1])...)}, r.objects(dolbyAtmos, r.is.atmos), r.objects(dtsX, r.is.dtsX),
 		{kind: tagGroup, text: r.said.Group},
 	} {
 		if t.text != "" {
@@ -126,6 +143,13 @@ func (r panelRow) tags() []cardTag {
 		}
 	}
 	return out
+}
+
+func bestPart(is bool, part string) []string {
+	if !is || part == "" {
+		return nil
+	}
+	return []string{part}
 }
 
 // objects is the tag for Dolby Atmos or DTS:X. Where only a name says so the tag looks
@@ -141,13 +165,6 @@ func (r panelRow) objects(what string, found bool) cardTag {
 		return objectsSaidTag(what, "The title of a sound track")
 	}
 	return cardTag{}
-}
-
-// groupTags are the ones that name a version over a list of its tracks.
-func (r panelRow) groupTags() []cardTag {
-	return slices.DeleteFunc(r.tags(), func(t cardTag) bool {
-		return t.kind == tagRange || t.kind == tagSound || t.kind == tagCodec
-	})
 }
 
 // nameRows gives the rows what goes by the names of their files.
@@ -176,7 +193,7 @@ func looksLike(a, b panelRow) bool {
 		a.is.time, b.is.time = a.is.stated, b.is.stated
 	}
 	for _, m := range []*measured{&a.is, &b.is} {
-		m.rest, m.pictures, m.count, m.stated, m.exact = "", "", "", "", false
+		m.rest, m.pictures, m.count, m.stated, m.exact, m.bits, m.disk, m.seconds = "", "", "", "", false, "", "", 0
 	}
 	return a.said == b.said && a.is == b.is
 }

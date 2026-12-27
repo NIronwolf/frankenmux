@@ -395,6 +395,15 @@ func TestSyncKeys(t *testing.T) {
 
 func TestWindowSize(t *testing.T) {
 	const strip = 76
+	// A window with a strip and controls below the film and a panel beside it, of at most a third.
+	space := func(strip, row, panel int) roomFor {
+		return func(w, h int, over bool) (int, int) {
+			if !over {
+				h -= row
+			}
+			return w - min(panel, w/3), h - strip
+		}
+	}
 	hd := [2]int{1920, 1080}
 	for _, c := range []struct {
 		name    string
@@ -408,14 +417,14 @@ func TestWindowSize(t *testing.T) {
 		{"50%", hd, .5, [2]int{3840, 2000}, 0, [2]int{960, 540 + strip}},
 		{"exactly fits", hd, 1, [2]int{1920, 1080 + strip}, 0, [2]int{1920, 1080 + strip}},
 		{"200% limited by height", hd, 2, [2]int{3840, 1156}, 0, [2]int{1920, 1080 + strip}},
-		{"4K on a full HD display", [2]int{3840, 2160}, 1, [2]int{1920, 1016}, 0, [2]int{1671, 940 + strip}},
+		{"UHD on a full HD display", [2]int{3840, 2160}, 1, [2]int{1920, 1016}, 0, [2]int{1671, 940 + strip}},
 		{"wide film limited by width", [2]int{3840, 1600}, 1, [2]int{1920, 1016}, 0, [2]int{1920, 800 + strip}},
 		{"largest that fits enlarges", [2]int{640, 360}, 0, [2]int{1920, 1156}, 0, [2]int{1920, 1080 + strip}},
 		{"the panel beside it", hd, 1, [2]int{3840, 2000}, 300, [2]int{2220, 1080 + strip}},
 		{"a small picture keeps two thirds", [2]int{427, 240}, 1, [2]int{3840, 2000}, 300, [2]int{640, 240 + strip}},
 		{"what the panel leaves", hd, 1, [2]int{1920, 2000}, 300, [2]int{1920, 911 + strip}},
 	} {
-		if got, over := windowSize(c.natural, c.scale, c.room, strip, 0, c.panel); got != c.want || over {
+		if got, over := windowSize(c.natural, c.scale, c.room, space(strip, 0, c.panel)); got != c.want || over {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -435,8 +444,26 @@ func TestWindowSize(t *testing.T) {
 		{"too large with and without it", uhd, 1, [2]int{7680, 1080}, [2]int{2220, 1080}, true},
 		{"limited by the width", hd, 0, [2]int{1920, 2000}, [2]int{1920, 911 + row}, false},
 	} {
-		if got, over := windowSize(c.natural, c.scale, c.room, 0, row, panel); got != c.want || over != c.over {
+		if got, over := windowSize(c.natural, c.scale, c.room, space(0, row, panel)); got != c.want || over != c.over {
 			t.Errorf("%s: got %v, over %t, want %v, %t", c.name, got, over, c.want, c.over)
+		}
+	}
+}
+
+func TestSharedCanvas(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		a, b, want [2]int
+	}{
+		{"the same shape", [2]int{1920, 1080}, [2]int{3840, 2160}, [2]int{3840, 2160}},
+		{"without its bars beside the one with them", [2]int{1920, 800}, [2]int{1920, 1080}, [2]int{1920, 1080}},
+		{"a larger file without the bars", [2]int{3840, 1600}, [2]int{1920, 1080}, [2]int{3840, 2160}},
+		{"4:3 beside 16:9", [2]int{1440, 1080}, [2]int{1920, 1080}, [2]int{1920, 1080}},
+		{"4:3 beside scope", [2]int{1440, 1080}, [2]int{1920, 800}, [2]int{1920, 1440}},
+		{"one unknown", [2]int{}, [2]int{1280, 720}, [2]int{1280, 720}},
+	} {
+		if got, back := sharedCanvas([2][2]int{c.a, c.b}), sharedCanvas([2][2]int{c.b, c.a}); got != c.want || back != c.want {
+			t.Errorf("%s: got %v and %v, want %v", c.name, got, back, c.want)
 		}
 	}
 }

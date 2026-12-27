@@ -134,29 +134,15 @@ func objectsSaidTag(objects, by string) cardTag {
 	return cardTag{kind: tagObjectsSaid, text: name, says: []tagLine{{name, fmt.Sprintf("%s says so, but none was found in the file.", by)}}}
 }
 
-// tags are those of a track in the sound panel.
+// tags are those of a track in the panel, in few words.
 func (f soundFormat) tags() (out []cardTag) {
-	loss := ""
-	if f.lossless {
-		loss = " lossless"
-	}
-	add := func(t cardTag) {
-		if t.text != "" {
-			out = append(out, t)
-		}
-	}
-	if f.long != "" {
-		plain, _, _ := strings.Cut(f.long, " (")
-		add(cardTag{kind: tagSound, text: f.long + loss, less: plain + loss, of: f.short})
+	if s := f.card(); s != "" {
+		out = append(out, cardTag{kind: tagSound, text: s})
 	}
 	if f.objects != "" {
-		add(objectsTag(f.objects))
+		out = append(out, objectsTag(f.objects))
 	} else if f.said != "" {
-		add(objectsSaidTag(f.said, "The title of the track"))
+		out = append(out, objectsSaidTag(f.said, "The title of the track"))
 	}
-	if f.channels != "" {
-		add(cardTag{kind: tagSound, text: f.channels, of: " " + f.channels})
-	}
-	add(cardTag{kind: tagRate, text: f.rate})
 	return out
 }

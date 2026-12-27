@@ -263,3 +263,29 @@ func controlNotice(err error) string {
 	}
 	return fitNotice("CONTROL WARNING: "+err.Error(), noticeMax)
 }
+
+// spoken is a notice of the strip as a sentence for the help line, which has all letters.
+func spoken(notice string) string {
+	if notice == "" {
+		return ""
+	}
+	if size, ok := strings.CutSuffix(notice, "%"); ok && strings.Trim(size, "0123456789") == "" { // The new size of the picture.
+		return "Picture at " + size + " %"
+	}
+	parts := strings.Split(notice, " - ")
+	for i, p := range parts {
+		words := strings.Fields(strings.ToLower(p))
+		for j, w := range words {
+			switch {
+			case w == "b" && (j == 0 || j+1 < len(words)): // The strip has A and B for the two sides.
+				words[j] = "right"
+			case w == "a" && j == 0:
+				words[j] = "left"
+			}
+		}
+		if p = strings.Join(words, " "); p != "" {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.TrimSuffix(strings.Join(parts, ". "), ".")
+}

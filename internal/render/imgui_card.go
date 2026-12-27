@@ -83,6 +83,11 @@ func drawTags(tags []tagPlace, x, y float32, red bool, strong float32) {
 		}
 		box(draw, from, to, faint(ground, strong), faint(line, strong), tagRound)
 		faceTag.write(draw, left+tagPad*look.k, middle, faint(textBright, strong), t.text)
+		for _, part := range t.best {
+			if before, _, ok := strings.Cut(t.text, part); ok {
+				underline(draw, left+tagPad*look.k+faceTag.wide(before), middle+6.5*look.k, faceTag.wide(part), faint(textBright, strong))
+			}
+		}
 	}
 }
 
@@ -112,30 +117,7 @@ func shorten(s string, fits func(string) bool) string {
 	return strings.TrimRight(string(r), " ") + "..."
 }
 
-// heading is the title that is compared, at the top of both panels: in two lines at most,
-// or in one if there is no room.
-func (o *overlay) heading(room bool) {
-	title := o.panel.title
-	if title == "" {
-		return
-	}
-	faceTitle.push()
-	defer imgui.PopFont()
-	wide, most := imgui.ContentRegionAvail().X, imgui.TextLineHeight()*1.5
-	if room {
-		most = imgui.TextLineHeight() * 2.5
-	}
-	shown := shorten(title, func(s string) bool { return imgui.CalcTextSizeV(s, false, wide).Y < most })
-	imgui.PushTextWrapPosV(0)
-	text(textBright, shown)
-	imgui.PopTextWrapPos()
-	placed("title", imgui.ItemRectMin(), imgui.ItemRectMax())
-	if shown != title {
-		tip(title)
-	}
-}
-
-// nameTip shows the whole name of a file once the mouse has rested on its card.
+// nameTip shows a text once the mouse has rested on the last item.
 func (o *overlay) nameTip(name string) {
 	if imgui.IsItemHoveredV(imgui.HoveredFlagsStationary | imgui.HoveredFlagsDelayNormal) {
 		tip(name)

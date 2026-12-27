@@ -243,3 +243,18 @@ func TestFixedNoticesAreDrawable(t *testing.T) {
 		}
 	}
 }
+
+func TestSpoken(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"63%":                    "Picture at 63 %",
+		"SYNCING 7%":             "Syncing 7%",
+		"WAIT: STILL INDEXING":   "Wait: still indexing",
+		"RIGHT: LOADING 3 - 50%": "Right: loading 3. 50%",
+		"B PLAYS AT 0.959X":      "Right plays at 0.959x",
+	} {
+		if got := spoken(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

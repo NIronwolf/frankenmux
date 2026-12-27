@@ -5,7 +5,6 @@
 package render
 
 import (
-	"strings"
 	"sync/atomic"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -171,46 +170,6 @@ const stopHelp = "Sets this one film to unmonitored in Radarr. Radarr then fetch
 func (o *overlay) stopRadarr(a radarr.Answer, key int) {
 	o.button(stopButton(a, key), 0)
 	tip(stopHelp)
-}
-
-// radarrHigh is how high radarrLines is.
-func (o *overlay) radarrHigh(wide float32) float32 {
-	a, gap := o.panel.radarr, imgui.CurrentStyle().ItemSpacing().Y
-	high := ticketHigh(ticketSmall) + gap + imgui.CalcTextSizeV(a.Text, false, wide).Y
-	if len(a.Details) > 0 {
-		high += gap + imgui.CalcTextSizeV(a.Details[0], false, wide).Y
-	}
-	if a.Failed != "" {
-		high += gap + imgui.CalcTextSizeV(a.Failed, false, wide).Y
-	}
-	if a.State == radarr.Replaces {
-		high += gap + imgui.FrameHeight()
-	}
-	return high
-}
-
-// radarrLines is what the panel says about the version in the main library.
-func (o *overlay) radarrLines(float32) {
-	a := o.panel.radarr
-	at, high := imgui.CursorScreenPos(), ticketHigh(ticketSmall)
-	right := ticket(imgui.WindowDrawList(), a.number, at.X, at.Y, ticketSmall*look.k).X
-	imgui.SetCursorScreenPos(imgui.NewVec2(right+9*look.k, at.Y+(high-imgui.TextLineHeight())/2))
-	mainWord()
-	imgui.SetCursorScreenPos(at)
-	imgui.Dummy(imgui.NewVec2(1, high))
-	wrapped(radarrColor(a.Answer), a.Text)
-	placed("Radarr", imgui.ItemRectMin(), imgui.ItemRectMax())
-	tip(strings.Join(a.Details, "\n\n"))
-	if len(a.Details) > 0 { // The others are in the tip.
-		wrapped(textDim, a.Details[0])
-		tip(strings.Join(a.Details, "\n\n"))
-	}
-	if a.Failed != "" {
-		wrapped(textBad, a.Failed)
-	}
-	if a.State == radarr.Replaces {
-		o.stopRadarr(a.Answer, keyStopRadarr)
-	}
 }
 
 // radarrOfBuild is that for a file in the list of builds, where there is room for the details.

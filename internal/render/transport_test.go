@@ -65,28 +65,6 @@ func TestBarSeek(t *testing.T) {
 	}
 }
 
-func TestRowButtons(t *testing.T) {
-	shape := func(b barState) (s string) {
-		left, right := rowButtons(b)
-		for _, x := range append(left, right...) {
-			s += x.shortcut + " "
-		}
-		return
-	}
-	for _, c := range []struct {
-		b    barState
-		want string
-	}{
-		{barState{}, ", Space . Y M F11 ? "},
-		{barState{manual: true}, ", Space . Enter M F11 ? "},
-		{barState{sound: true}, ", Space . M F11 ? "},
-	} {
-		if got := shape(c.b); got != c.want {
-			t.Errorf("%+v: %q, want %q", c.b, got, c.want)
-		}
-	}
-}
-
 // The short list has no key whose button is on screen, and has it once that is gone.
 func TestKeysWithoutButton(t *testing.T) {
 	list := func(b barState, panel bool) string {

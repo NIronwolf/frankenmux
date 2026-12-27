@@ -113,12 +113,12 @@ func TestOutlineOnPause(t *testing.T) {
 	both("I")
 	space(true)
 	both("I while it plays")
-	// Another version on the right: the canvas has the shape of the left one now.
+	// Another version on the right, 4:3: both are as wide, and the left one lies in its middle.
 	injectKey(keyNextRelease, 1, 0)
 	until("the shape of another version", func() bool {
 		l, r, n := there()
 		w := l.x1 - l.x0
-		return n == 2 && math.Abs(w/(l.y1-l.y0)-427./180) < .02 && math.Abs((r.x0-l.x0)/w-93.5/427) < .01 && math.Abs((l.x1-r.x1)/w-93.5/427) < .01 && math.Abs(r.y0-l.y0) < 2
+		return n == 2 && math.Abs(w/(l.y1-l.y0)-427./180) < .04 && math.Abs(w/(r.y1-r.y0)-240./180) < .02 && math.Abs(r.x0-l.x0) < 2 && math.Abs(r.x1-l.x1) < 2 && math.Abs((r.y0+r.y1)-(l.y0+l.y1)) < 3
 	})
 	injectKey(keyPrevRelease, 1, 0)
 	time.Sleep(time.Second)

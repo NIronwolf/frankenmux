@@ -28,6 +28,8 @@ func TestWindowSizesAllOfTheHeight(t *testing.T) {
 			rowHigh = at.y1
 		}
 	}
+	panelTo("right")
+	defer panelTo("")
 	holdInject = true
 	defer func() { placeHook, holdInject = nil, false }()
 	const high = 1440
@@ -45,13 +47,13 @@ func TestWindowSizesAllOfTheHeight(t *testing.T) {
 			}
 			if time.Now().After(end) {
 				w, h, percent, full := windowState()
-				t.Fatalf("%s: not reached: window %dx%d, %.1f%%, full=%t, panel %d, bar %+v", what, w, h, percent, full, panelBeside(), shown())
+				t.Fatalf("%s: not reached: window %dx%d, %.1f%%, full=%t, panel %t, bar %+v", what, w, h, percent, full, panelIn(), shown())
 			}
 		}
 	}
 	all := func() bool {
 		w, h, percent, full := windowState()
-		return !full && percent == 100 && h == high && panelBeside() > 0 && w == 1920+panelBeside() && rowOver()
+		return !full && percent == 100 && h == high && panelIn() && w == 1920+beside() && rowOver()
 	}
 	move := func(x, y float64) { injectMove(x, y); time.Sleep(50 * time.Millisecond) }
 	until("the first picture", func() bool { return shown().over || shown().row })
@@ -68,7 +70,7 @@ func TestWindowSizesAllOfTheHeight(t *testing.T) {
 	injectKey(48+1, 1, 4)
 	until("Alt+1 has the row below", func() bool {
 		_, h, percent, _ := windowState()
-		return percent == 50 && h == high/2+rowPixels() && !rowOver() && shown().row
+		return percent == 50 && h == high/2+under() && !rowOver() && shown().row
 	})
 	injectKey(257, 1, 4)
 	until("Alt+Enter", all)
@@ -76,7 +78,7 @@ func TestWindowSizesAllOfTheHeight(t *testing.T) {
 	move(500, 500)
 	until("the row comes with the mouse", func() bool { return shown().row })
 	mu.Lock()
-	if rowHigh > high || rowHigh < high-40 {
+	if rowHigh > high || rowHigh < high-90 {
 		t.Errorf("the row ends at %.0f of %d", rowHigh, high)
 	}
 	mu.Unlock()

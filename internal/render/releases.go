@@ -28,7 +28,11 @@ const (
 	keySwapSides   = 88   // X
 	keyPanel       = 67   // C, for choices.
 	keyPullPanel   = 1460 // The panel gets its own window,
-	keyPutPanel    = 1461 // and is beside the picture again.
+	keyPutPanel    = 1461 // and is back where it was.
+	keyPanelBelow  = 1462 // It goes to a side of the picture, in the order of place_bottom and so on in native.h.
+	keyPanelRight  = 1463
+	keyPanelLeft   = 1464
+	keyPanelTop    = 1465
 
 	// What the mouse asks for in the panel: these plus the number of a release. They
 	// are past every key.
@@ -73,6 +77,7 @@ func putRelease(sides [2]int, i, side int) [2]int {
 type panelRow struct {
 	number int // Its place in the list, from 1. Everything else goes by the index.
 	weight
+	best  best
 	name  string
 	facts string // releaseFacts; empty until the file is read.
 	title string // The film's, if the file has it.
@@ -162,6 +167,10 @@ type panelState struct {
 	noSubtitles      bool // None is selected.
 	volume           int
 	muted            bool
+	heard            string // What is heard or shown, in a sentence, on those.
+
+	film  filmFrame // What is chosen for the final file,
+	about string    // and about how large that gets.
 }
 
 const (

@@ -32,12 +32,12 @@ func TestReleasePanel(t *testing.T) {
 		sides  [2]int
 		picked int
 		read   int
-		end    float64 // Of the list.
+		list   barRect
 	}
-	rowHook = func(i int, at barRect, end float64) { // On the render owner, as ov.panel is.
+	rowHook = func(i int, at, list barRect) { // On the render owner, as ov.panel is.
 		seen.Lock()
 		defer seen.Unlock()
-		seen.end = end
+		seen.list = list
 		if seen.rows[i], seen.sides, seen.picked = at, ov.panel.sides, ov.panel.picked; ov.panel.rows[i].facts != "" {
 			seen.read |= 1 << i
 		}
@@ -46,6 +46,8 @@ func TestReleasePanel(t *testing.T) {
 	var status, picture statusLog
 	statusHook, pictureHook, holdInject = status.add, picture.add, true
 	defer func() { statusHook, pictureHook, holdInject, rowHook = nil, nil, false, nil }()
+	panelTo("right") // Where the list is a column.
+	defer panelTo("")
 	done := make(chan error, 1)
 	go func() { done <- Run(Options{Paths: [2]string{files[0], files[1]}, More: files[2:], Duration: 100}) }()
 
@@ -79,7 +81,7 @@ func TestReleasePanel(t *testing.T) {
 	}
 	rest := func() { time.Sleep(150 * time.Millisecond) }
 	mouse := func(x, y float64, down bool, mods int) { injectMouse(x, y, down, mods); rest() }
-	middle := func(i int) (x, y float64) { r := row(i); return (r.x0 + r.x1) / 2, r.y1 - 12 }
+	middle := func(i int) (x, y float64) { r := row(i); return (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2 }
 	// reach turns the wheel until a release is in sight.
 	reach := func(i int) {
 		t.Helper()
@@ -137,7 +139,7 @@ func TestReleasePanel(t *testing.T) {
 	rest()
 	top = row(first).y0
 	seen.Lock()
-	bottom = seen.end
+	bottom = seen.list.y1
 	seen.Unlock()
 	if row(last).y0 < bottom {
 		t.Fatalf("the list fits: its last release is at %v, the list ends at %.0f", row(last), bottom)
@@ -189,8 +191,9 @@ func TestReleasePanel(t *testing.T) {
 	pick := func(i int) {
 		reach(i)
 		r := row(i)
-		mouse(r.x1-20, r.y0+14, true, 0)
-		mouse(r.x1-20, r.y0+14, false, 0)
+		k := (r.y1 - r.y0) / cardColumn
+		mouse(r.x0+40*k, r.y1-25*k, true, 0)
+		mouse(r.x0+40*k, r.y1-25*k, false, 0)
 	}
 	picked := func(i int) func() bool { return func() bool { _, p := state(); return p == i } }
 	pick(1)
@@ -211,7 +214,7 @@ func TestReleasePanel(t *testing.T) {
 	same("scrolling")
 
 	injectKey(keyPanel, 1, 0)
-	until("the panel hidden", func() bool { return panelBeside() == 0 && buttonGroups() == 1 })
+	until("the panel hidden", func() bool { return !panelIn() && buttonGroups() == 1 })
 	injectKey(keyNextRelease, 1, 0)
 	until("a hidden panel's change is told on the picture", func() bool { return strings.HasPrefix(picture.last(), "RIGHT: 3 OF 10") })
 	same("hiding the panel")
@@ -219,11 +222,11 @@ func TestReleasePanel(t *testing.T) {
 	until("full screen", func() bool { _, _, _, full := windowState(); return full && buttonGroups() == 0 })
 	injectKey(keyPanel, 1, 0)
 	rest()
-	if panelBeside() != 0 {
+	if panelIn() {
 		t.Error("the panel is there in full screen")
 	}
 	injectKey(keyFullscreen, 1, 0)
-	until("the window with the panel", func() bool { _, _, _, full := windowState(); return !full && panelBeside() > 0 })
+	until("the window with the panel", func() bool { _, _, _, full := windowState(); return !full && panelIn() })
 	rest()
 	same("full screen and back")
 
@@ -235,7 +238,7 @@ func TestReleasePanel(t *testing.T) {
 	injectKey(48+2, 1, 4)
 	until("Alt+2 goes by the new left picture", func() bool {
 		w, _, percent, _ := windowState()
-		return math.Abs(percent-100) < .3 && math.Abs(float64(w-panelBeside()-640)) <= 2
+		return math.Abs(percent-100) < .3 && math.Abs(float64(w-beside()-640)) <= 2
 	})
 
 	injectKey(keyQuit, 1, 0)
