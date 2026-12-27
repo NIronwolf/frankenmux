@@ -4,7 +4,8 @@ under the zlib licence; so is this change.
 
 It adds one function, glfwDragWaylandWindow. A Wayland window can only be moved or
 resized through its xdg_toplevel, which GLFW does not give out. And glfwGetCursorPos in a
-drop callback gives the place of the drop on Wayland too.
+drop callback gives the place of the drop on Wayland too. Full screen on Wayland is on the
+display the window is on, whichever monitor the program names.
 
 --- a/include/GLFW/glfw3native.h
 +++ b/include/GLFW/glfw3native.h
@@ -31,7 +32,48 @@ drop callback gives the place of the drop on Wayland too.
  #if defined(GLFW_EXPOSE_NATIVE_EGL)
 --- a/src/wl_window.c
 +++ b/src/wl_window.c
-@@ -1699,11 +1699,9 @@
+@@ -662,17 +662,20 @@
+ 
+ // Make the specified window and its video mode active on its monitor
+ //
++// frankenmux: no request for full screen names an output, so that the compositor
++// takes the one the window is on.  Only it knows, and window->monitor may be another.
++//
+ static void acquireMonitor(_GLFWwindow* window)
+ {
+     if (window->wl.libdecor.frame)
+     {
+         libdecor_frame_set_fullscreen(window->wl.libdecor.frame,
+-                                      window->monitor->wl.output);
++                                      NULL);
+     }
+     else if (window->wl.xdg.toplevel)
+     {
+         xdg_toplevel_set_fullscreen(window->wl.xdg.toplevel,
+-                                    window->monitor->wl.output);
++                                    NULL);
+     }
+ 
+     setIdleInhibitor(window, GLFW_TRUE);
+@@ -1020,7 +1023,7 @@
+     if (window->monitor)
+     {
+         libdecor_frame_set_fullscreen(window->wl.libdecor.frame,
+-                                      window->monitor->wl.output);
++                                      NULL);
+         setIdleInhibitor(window, GLFW_TRUE);
+     }
+     else
+@@ -1112,7 +1115,7 @@
+ 
+     if (window->monitor)
+     {
+-        xdg_toplevel_set_fullscreen(window->wl.xdg.toplevel, window->monitor->wl.output);
++        xdg_toplevel_set_fullscreen(window->wl.xdg.toplevel, NULL);
+         setIdleInhibitor(window, GLFW_TRUE);
+     }
+     else
+@@ -1699,11 +1702,9 @@
      const int action = (state == WL_POINTER_BUTTON_STATE_PRESSED);
  
      _GLFWwindow* window = wl_surface_get_user_data(_glfw.wl.pointerSurface);
@@ -46,7 +88,7 @@ drop callback gives the place of the drop on Wayland too.
  
      if (wl_pointer_get_version(pointer) >= WL_POINTER_FRAME_SINCE_VERSION)
      {
-@@ -2202,6 +2200,9 @@
+@@ -2202,6 +2203,9 @@
                  _glfw.wl.dragOffer = offer;
                  _glfw.wl.dragFocus = window;
                  _glfw.wl.dragSerial = serial;
@@ -56,7 +98,7 @@ drop callback gives the place of the drop on Wayland too.
  
                  wl_data_offer_accept(offer, serial, "text/uri-list");
              }
-@@ -2235,6 +2236,12 @@
+@@ -2235,6 +2239,12 @@
                                     wl_fixed_t x,
                                     wl_fixed_t y)
  {
@@ -69,7 +111,7 @@ drop callback gives the place of the drop on Wayland too.
  }
  
  static void dataDeviceHandleDrop(void* userData,
-@@ -2250,6 +2257,10 @@
+@@ -2250,6 +2260,10 @@
          char** paths = _glfwParseUriList(string, &count);
          if (paths)
          {
@@ -80,7 +122,7 @@ drop callback gives the place of the drop on Wayland too.
              _glfwInputDrop(_glfw.wl.dragFocus, count, (const char**) paths);
  
              for (int i = 0; i < count; i++)
-@@ -3616,5 +3627,39 @@
+@@ -3616,5 +3630,39 @@
      return window->wl.surface;
  }
  

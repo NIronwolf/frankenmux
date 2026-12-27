@@ -967,7 +967,7 @@ static void ask_wayland_room(void) {
   glfwDestroyWindow(w);
 }
 // The display that shows most of the window. Wayland does not say; there it is the
-// first one.
+// first one. For full screen our GLFW then lets the desktop choose (drag.patch).
 static GLFWmonitor *window_monitor(void) {
   GLFWmonitor *best = glfwGetPrimaryMonitor();
   if (on_wayland()) return best;

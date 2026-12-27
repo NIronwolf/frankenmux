@@ -21,12 +21,12 @@ For Debian-family systems the native packages are `libmpv-dev libglfw3-dev
 libgl-dev pkg-config ffmpeg build-essential`.
 
 `make app` does not use the system's GLFW. On Wayland a program needs one more call than GLFW has to
-let the mouse move its window, and to know which half of the picture a file is dropped on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
+let the mouse move its window, to know which half of the picture a file is dropped on, and to fill the display its window is on, so `scripts/glfw.sh` fetches the official GLFW 3.5.1 source (checked by its SHA-256),
 adds `third_party/glfw/drag.patch` and builds a static library in `build/glfw/`. That happens once, and again when the patch changes. It needs
 curl, CMake, patch, wayland-scanner and the headers of Wayland, xkbcommon and X11; for Debian-family systems
 `curl cmake patch libwayland-dev libxkbcommon-dev xorg-dev`.
 
-A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only those two things on Wayland (a dropped file is just added to the list). To
+A plain `go build` or `go test` with the tags still uses the system's GLFW and lacks only those three things on Wayland (a dropped file is just added to the list, and full screen goes to the first display). To
 test with ours (`CGO_LDFLAGS` is needed: Go's build cache does not notice what pkg-config finds):
 
 ```sh
