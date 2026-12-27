@@ -64,7 +64,7 @@ func (l *Library) walked(f *folder, seen map[string]bool, whole bool) {
 	}
 	if whole {
 		for p := range f.files {
-			if !seen[p] && !f.changed[p] {
+			if !seen[p] && !f.changed[p] && !f.checked[p] {
 				delete(f.files, p)
 				l.unsaved = true
 			}

@@ -264,3 +264,34 @@ func TestCheck(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A final file can come to a folder that the walk has passed already (issue 183).
+func TestNewFileDuringWalk(t *testing.T) {
+	lib := t.TempDir()
+	old := put(t, lib, "Amber Road (1999)/Amber Road (1999) 720p.mkv", "small")
+	var r reader
+	l := Open(r.options(t.TempDir()))
+	f := &folder{Folder: Folder{Path: lib, Kind: Movies, Main: true}, files: map[string]File{}}
+	l.folders = append(l.folders, f)
+
+	seen := map[string]bool{}
+	whole := l.walk(context.Background(), lib, func(files []File) { l.found(f, files, seen) })
+	final := put(t, lib, "Amber Road (1999)/Amber Road (1999)-MERGED.mkv", "the final one")
+	l.Check([]string{final})
+	if _, err := l.Mark(f.files[old]); err != nil {
+		t.Fatal(err)
+	}
+	l.walked(f, seen, whole)
+
+	l.build()
+	marked := l.View().Marked
+	if len(marked) != 1 || len(marked[0].Stays) != 1 || marked[0].Stays[0].Path != final {
+		t.Fatalf("%+v", marked)
+	}
+	if out := l.Delete(context.Background(), marked); out[0].Err != nil {
+		t.Error(out[0].Err)
+	}
+	if _, err := os.Stat(final); err != nil {
+		t.Error(err)
+	}
+}

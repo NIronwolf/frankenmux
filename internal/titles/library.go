@@ -115,6 +115,7 @@ type folder struct {
 	Folder
 	files   map[string]File
 	changed map[string]bool // Renamed or deleted by this program: a walk may have seen them before.
+	checked map[string]bool // Looked at by Check: there, even if a walk came by before that.
 	looking bool
 	problem bool
 	stop    context.CancelFunc

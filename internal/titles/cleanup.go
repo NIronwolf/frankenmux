@@ -261,6 +261,10 @@ func (l *Library) Check(paths []string) {
 		l.mu.Lock()
 		for _, f := range l.folders {
 			if within(f.Path, p) && !f.changed[p] {
+				if f.checked == nil {
+					f.checked = map[string]bool{}
+				}
+				f.checked[p] = true
 				l.foundLocked(f, []File{{Path: p, Size: s.Size(), Time: s.ModTime().UnixNano()}}, map[string]bool{})
 			}
 		}
