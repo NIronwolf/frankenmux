@@ -92,6 +92,17 @@ comes from, with `(off)` or `(not heard)` while it is silent. The panels of the 
 screen and in manual sync mode too; the window keeps its size and the mouse goes through. Long names wrap, and a small picture gets smaller text.
 A build without the `imgui` tag prints it to stdout instead.
 
+**The loupe.** L switches it on and off. It shows the part of the picture around the mouse enlarged and follows the mouse: the right version, and the left one while
+Shift is held, on either side of the split. The same part of the film stays in its middle, whatever the size of the two files. Up and Down, with
+Shift too, change the version in it. The number of the version is in its lower corner, at the left for the left version and at the right for the right one.
+The mouse wheel changes the magnification, which is shown for a moment: at `1x` one pixel of the larger file is one pixel of the screen, at `3x`, the usual, it is three wide and three high, up to `16x`.
+Ctrl and the wheel change the size of the loupe. Both are remembered, in `panel.json` in the data directory. Pixels are shown as they are, without smoothing; a file with fewer pixels than the other
+is scaled up to the same size first, as in the picture itself, and a file larger than 3840x2160 is scaled down to that. Its colors are those of the picture.
+While it is on, the numbers of the two versions are in the upper corners of the picture. Both move to the lower corners when the loupe comes near, and back when it is away; I has the same numbers and replaces them.
+The mouse pointer is hidden while the loupe is in sight, because it would cover the middle. Over the panel and the controls there is no loupe, but the pointer. It lies over the split and the outline, and behind
+the panel, the row, what I shows and messages. The panels of the sound and the subtitles show the left picture alone, and so does the loupe there. In manual sync mode, where L steps the right picture, it is hidden, and it is
+back afterwards. It works playing or paused and in full screen; while the film plays its pictures come first, so on a slow GPU the loupe and the split follow the mouse only with each picture. It needs the `imgui` tag.
+
 **Which black is in the file.** On a pause a thin outline shows what each file's own picture covers: light blue for the left file, pink for the right
 one, each on its side of the split. Black bars inside it are part of the file; black outside is only there because the two files or the window have different shapes.
 It is gone after 1.5 seconds, and stays while I is on, playing or paused. An outline around all of the picture area means that all black in it is in the file.

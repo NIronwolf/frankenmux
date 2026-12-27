@@ -967,7 +967,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return nil
 		}
 		key, _ := decodeInput(event)
-		if key != keyQuit && isUIKey(key) {
+		if key != keyQuit && isUIKey(key) && !(hand.on && key == keyLoupe) {
 			uiControl(key) // runs now: it cannot reorder against a frame control
 			return nil
 		}
@@ -1216,8 +1216,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		subs.arrange(rows)
 	}
 	var help peek
-	infoOn := s.info
-	defer func() { s.volume, s.muted, s.info, s.noPanel = board.volume, board.muted, infoOn, !panelOn }()
+	infoOn, loupeOn := s.info, s.loupe
+	defer func() {
+		s.volume, s.muted, s.info, s.loupe, s.noPanel = board.volume, board.muted, infoOn, loupeOn, !panelOn
+	}()
 	// info is what I shows: of the one picture in the sound panel, or of both.
 	info := func() (out [2]releaseInfo) {
 		for i, r := range sides {
@@ -1252,6 +1254,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if infoOn = !infoOn; !barBuilt || o.Measure {
 				fmt.Print(infoText(info()))
 			}
+		case keyLoupe:
+			loupeOn = !loupeOn && barBuilt && !o.Measure
 		case keyFullscreen:
 			onMainTop(func() { C.fullscreen() })
 		case keyMute:
@@ -3417,6 +3421,12 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					}
 				}
 				bar.locked = mode == syncAuto && !aligning && !hand.on
+				if loupeOn && !hand.on { // The same key steps a picture there.
+					bar.loupe[0] = rows[sides[0]].number
+					if !solo && !alone {
+						bar.loupe[1] = rows[sides[1]].number
+					}
+				}
 				if infoOn {
 					bar.info = info()
 					if !hand.on { // Its buttons are down there.

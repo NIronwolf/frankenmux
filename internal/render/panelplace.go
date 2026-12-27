@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 )
 
-// panelPlace is what is remembered of the panel between runs (Options.PanelFile): whether it
+// panelPlace is what is remembered of the panel, and of the loupe, between runs (Options.PanelFile): whether the panel
 // has a window of its own, and that window's size and place. Width and Height are for 100%
 // display scaling, 0 for the usual size. X and Y are as the desktop counts them, and only
 // known where it tells (not on Wayland).
@@ -22,6 +22,8 @@ type panelPlace struct {
 	Placed bool `json:"placed,omitempty"`
 	X      int  `json:"x,omitempty"`
 	Y      int  `json:"y,omitempty"`
+
+	Loupe loupeLook `json:"loupe,omitzero"`
 }
 
 // The size of the panel's window the first time, and the smallest and largest one that is taken from the file.

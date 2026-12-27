@@ -81,6 +81,7 @@ type overlay struct {
 	shownHigh  float32 // How high its row was then.
 	below      float32 // The height of what is below the list, in the last frame.
 
+	low      bool // The versions' numbers are in the lower corners of the picture, out of the loupe's way.
 	pos      position
 	fade     float32 // How far the faces have turned into their shortcuts, 0 to 1,
 	fadeAt   time.Time
@@ -133,6 +134,9 @@ func showBar(b barState) {
 		ov.pausedAt = time.Now()
 	}
 	ov.bar, ov.settle = b, 4
+	if b.loupe == ([2]int{}) {
+		ov.hideLoupe()
+	}
 	if pop.ctx != nil {
 		pop.o.bar, pop.o.settle = b, 4
 	}
@@ -197,7 +201,11 @@ func overlayWants(e overlayEvent) bool {
 		o.inside = false
 		o.at.Store(nil)
 	case C.ov_scroll:
-		want = o.inside
+		// What is under the mouse can have changed since it moved.
+		o.inside = o.at.Load() != nil && hit(&o.groups, o.x, o.y)
+		if want = o.inside; !want {
+			turnLoupe(float64(e.y))
+		}
 	case C.ov_button:
 		switch {
 		case e.a != C.GLFW_MOUSE_BUTTON_LEFT:
@@ -235,6 +243,7 @@ func overlayWants(e overlayEvent) bool {
 	default:
 		C.overlay_grab(0)
 	}
+	loupeMoved()
 	if want {
 		o.input.Store(true)
 	}
@@ -297,7 +306,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	if !o.glReady && !o.failed && o.bar.over {
 		o.init()
 	}
-	if o.fading(); o.failed || !o.dialogOpen() && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
+	if o.fading(); o.failed || !o.dialogOpen() && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.bar.loupe == ([2]int{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
 		o.pos.letGo()
 		o.groups.Store(nil)
 		o.taken.Store(nil)
@@ -364,6 +373,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		low = tall // Clear of the row, there or not.
 	}
 	o.buildOutline(x, y, wide, high, scale/unit)
+	o.buildLoupe(filmPixels{int(px), int(py), int(pw), int(ph)}, low, unit, scale/unit)
 	o.buildInfo(x, y, wide, high, low, scale/unit)
 	if o.fade > 0 {
 		o.buildList(x, y, wide, high, scale/unit, panel > 0 || pop.ctx != nil)
@@ -401,6 +411,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.settle = max(o.settle, 1)
 	}
 	C.overlay_want(C.int(min(1, o.settle)))
+	readFrame(int(w), int(h))
 }
 
 // ask is the question before quitting, the form for the final file and the list of builds, over

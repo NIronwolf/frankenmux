@@ -228,7 +228,7 @@ func TestHelpText(t *testing.T) {
 		if !strings.Contains(text, glossaryPath) {
 			t.Fatal("help does not point to the glossary")
 		}
-		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "Enter", "  M ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
+		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "Enter", "  M ", "  L ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("help is missing %q", want)
 			}

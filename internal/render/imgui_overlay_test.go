@@ -29,8 +29,9 @@ func TestOverlayWants(t *testing.T) {
 	ov.taken.Store(&[]barRect{{10, 10, 20, 20}})
 	check("key", overlayEvent{kind: key, a: 'M', b: 1}, false)
 	check("character", overlayEvent{kind: char, a: 'M'}, false)
-	check("wheel", overlayEvent{kind: scroll, y: 1}, false)
-	check("pointer elsewhere", overlayEvent{kind: cursor, x: 5, y: 5}, false)
+	check("wheel on a button that came under the resting pointer", overlayEvent{kind: scroll, y: 1}, true)
+	check("pointer off it", overlayEvent{kind: cursor, x: 5, y: 5}, true)
+	check("wheel elsewhere", overlayEvent{kind: scroll, y: 1}, false)
 	check("press elsewhere", press, false)
 	check("the split dragged across a button", overlayEvent{kind: cursor, x: 15, y: 15}, true)
 	check("its release there", release, false)
@@ -45,6 +46,10 @@ func TestOverlayWants(t *testing.T) {
 	check("press on the open area", press, false)
 	check("its release", release, false)
 	check("other mouse button", overlayEvent{kind: button, a: 1, b: 1}, false)
+	check("wheel on a button", overlayEvent{kind: scroll, y: 1}, true)
+	ov.groups.Store(nil)
+	ov.taken.Store(nil)
+	check("wheel when the button is gone from under the pointer", overlayEvent{kind: scroll, y: 1}, false)
 }
 
 func buttonGroups() int {

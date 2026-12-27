@@ -61,6 +61,7 @@ type session struct {
 	// As the person set them.
 	volume               int
 	muted, info, noPanel bool
+	loupe                bool
 	panelOut             bool // The panel has a window of its own, if it is shown.
 }
 
@@ -75,8 +76,10 @@ func (s *session) rememberPanel(o Options) func() {
 	}
 	s.panelOut = was.Out
 	popoutRemember(was)
+	loupeNow.Store(&was.Loupe)
 	return func() {
 		now := popoutPlace(panelPlace{Out: s.panelOut})
+		now.Loupe = *loupeNow.Load()
 		if now == was {
 			return
 		}

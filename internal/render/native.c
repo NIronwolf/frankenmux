@@ -30,6 +30,8 @@
 #define glBeginQuery ((PFNGLBEGINQUERYPROC)glfwGetProcAddress("glBeginQuery"))
 #define glBindFramebuffer                                                      \
   ((PFNGLBINDFRAMEBUFFERPROC)glfwGetProcAddress("glBindFramebuffer"))
+#define glBlitFramebuffer                                                      \
+  ((PFNGLBLITFRAMEBUFFERPROC)glfwGetProcAddress("glBlitFramebuffer"))
 #define glBindTexture                                                          \
   ((PFNGLBINDTEXTUREPROC)glfwGetProcAddress("glBindTexture"))
 #define glBindVertexArray                                                      \
@@ -126,6 +128,19 @@ void force_redraw(void) { atomic_store(&redraw, 1); }
 #ifdef FRANKENMUX_IMGUI
 void overlay_dirty(void) { atomic_store(&redraw, 1); }
 #endif
+// The loupe (issue 196): whether it is on, whether it is in sight, and whether it has to be
+// drawn anew. mods_down has a bit for each Shift and Ctrl key that is down.
+static _Atomic int loupe_open, loupe_shown, loupe_moved, mods_down;
+void loupe_state(int open, int shown) { loupe_open = open; loupe_shown = shown; }
+void loupe_dirty(void) { loupe_moved = 1; }
+int shift_down(void) { return (mods_down & 0x11) != 0; }
+int ctrl_down(void) { return (mods_down & 0x22) != 0; }
+static void track_mods(int key, int action) { // GLFW has them from 340 on: Shift and Ctrl left, and right from 344.
+  if (key != 340 && key != 341 && key != 344 && key != 345) return;
+  if (action == 1) mods_down |= 1 << (key - 340);
+  if (action == 0) mods_down &= ~(1 << (key - 340));
+  if (loupe_open) loupe_moved = 1;
+}
 // The framebuffer's size and whether it fills a screen, in one value: the picture's
 // place depends on all three, so the render owner must never see half a change.
 static _Atomic unsigned long long geometry;
@@ -714,6 +729,7 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
   // Automated measurements own their inputs. Physical events still poll for
   // window/configure responsiveness but cannot alter the scripted queue.
   if (measuring && !injecting_key) return;
+  track_mods(key, action);
 #if defined(FRANKENMUX_IMGUI) && !defined(FRANKENMUX_IMGUI_SPIKE)
   // A release goes there too when the typing has ended with the press.
   if (action == GLFW_RELEASE || (typing && action == GLFW_PRESS)) {
@@ -848,6 +864,18 @@ void wake_main(void) {
 void wake_main(void) {}
 #endif
 static void size_when_restored(void);
+// The loupe stands for the pointer, which would cover its middle. At an edge that resizes
+// the window the pointer says so.
+static int cursor_hidden;
+static void loupe_cursor(void) {
+  int hide = loupe_shown;
+#ifdef __linux__
+  hide = hide && !edge_shown;
+#endif
+  if (hide == cursor_hidden) return;
+  cursor_hidden = hide;
+  glfwSetInputMode(window, GLFW_CURSOR, hide ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+}
 // pump_events dispatches window events. It is the only call that may enter
 // Windows' move/size loop, so on Windows only the idle window thread makes it.
 void pump_events(void) {
@@ -856,6 +884,7 @@ void pump_events(void) {
   overlay_main_pump();
 #endif
   glfwPollEvents();
+  loupe_cursor();
   size_when_restored();
   if (glfwWindowShouldClose(window) && forward_hold.down) forward_pause();
 }
@@ -1093,6 +1122,7 @@ int window_open(int w, int h, int visible) {
   glfwSetDropCallback(window, on_drop);
   glfwSetWindowCloseCallback(window, on_close);
   quit_asks = 0;
+  loupe_open = loupe_shown = loupe_moved = mods_down = cursor_hidden = 0;
   mouse_x = mouse_y = -1; film_pressed = 0;
   split_start();
 #ifdef __linux__
@@ -1154,6 +1184,8 @@ int window_open(int w, int h, int visible) {
 #endif
   return 0;
 }
+static unsigned loupe_tex, loupe_fbo[2], film_tex[2];
+static int loupe_size;
 void context_attach(void) { glfwMakeContextCurrent(window); }
 void context_detach(void) { glfwMakeContextCurrent(NULL); }
 void graphics_close(void) {
@@ -1162,6 +1194,9 @@ void graphics_close(void) {
 #endif
   for (int i=0; i<32; i++) glDeleteQueries(1,&queries[i].id);
   glDeleteVertexArrays(1, &vao);
+  glDeleteTextures(1, &loupe_tex);
+  glDeleteFramebuffers(2, loupe_fbo);
+  loupe_tex = loupe_fbo[0] = loupe_fbo[1] = loupe_size = 0;
   glDeleteProgram(program);
 }
 void window_close(void) {
@@ -1342,6 +1377,7 @@ int defer_probe_take(defer_probe_report *r) {
   return 0;
 #endif
 }
+static double decoded; // How long the render of one side's picture takes, on average.
 int panel_draw(panel *p) {
   if (!panel_ready(p)) return 0;
   mpv_render_frame_info info = {0};
@@ -1381,8 +1417,9 @@ int panel_draw(panel *p) {
                           {MPV_RENDER_PARAM_FLIP_Y, &flip},
                           {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block},
                           {0}};
-  double t = perf_enabled ? glfwGetTime() : 0;
+  double t = glfwGetTime();
   int e = mpv_render_context_render(p->render, a);
+  decoded += (fmin(glfwGetTime() - t, .05) - decoded) / 8;
   if (perf_enabled) {
     double elapsed=glfwGetTime()-t;
     profile_panel += elapsed;
@@ -1420,6 +1457,40 @@ void panel_commit(panel *p) {
   if (perf_enabled) { commit_count++; commit_bytes+=(unsigned long long)p->w*p->h*4; commit_submit+=glfwGetTime()-started; }
   p->front_revision = p->revision;
 }
+// The pixels are those that the split shows, in the size of the canvas and so as large as
+// the larger file has them. They are copied as they are.
+unsigned loupe_fill(int side, int size, const int *x, const int *y) {
+  if (!loupe_tex) {
+    glGenTextures(1, &loupe_tex);
+    glGenFramebuffers(2, loupe_fbo);
+  }
+  if (size != loupe_size) {
+    glBindTexture(GL_TEXTURE_2D, loupe_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    loupe_size = size;
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, loupe_fbo[0]);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, film_tex[side], 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, loupe_fbo[1]);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, loupe_tex, 0);
+  glDisable(GL_SCISSOR_TEST);
+  glClearColor(0, 0, 0, 1); // Outside of the picture.
+  glClear(GL_COLOR_BUFFER_BIT);
+  if (x[0] < x[1] && y[0] < y[1])
+    glBlitFramebuffer(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE); // Nothing shines through.
+  glClear(GL_COLOR_BUFFER_BIT);
+  // Attached, the film's texture would outlive the title.
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  return loupe_tex;
+}
+void canvas_size(int *w, int *h) { *w = canvas_w; *h = canvas_h; }
+void frame_read(unsigned char *rgba, int w, int h) { glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba); }
 int composed_identity(int i) { return composed_ids[i]; }
 void composite(panel *a, panel *b) {
   int w, h;
@@ -1432,10 +1503,21 @@ void composite(panel *a, panel *b) {
   static double last_drawn, last_picture, cost; // cost is how long a frame takes, on average.
   const double now = glfwGetTime();
   const int picture = a->front_revision != last_a || b->front_revision != last_b;
-  if (picture) last_picture = now;
+  // between is the time from picture to picture, on average, and mouse_cost what a frame for the
+  // mouse alone takes: the longest one, forgotten slowly. The wait for the display is most of it.
+  static double between, mouse_cost;
+  const int plays = now - last_picture < .1;
+  if (picture) {
+    if (plays) between += (now - last_picture - between) / 8;
+    mouse_cost *= .99;
+    last_picture = now;
+  }
   // While the film plays, what the mouse moves gets at most a third of the time: on a
   // slow GPU a frame for every move would take the time that the pictures need.
-  const double pace = now - last_picture < .1 ? 3 * cost : 0;
+  const double pace = plays ? 3 * cost : 0;
+  // And it gets none that would not be done when the next picture is due to be rendered: it
+  // would hold that up. The split and the loupe then follow the mouse with the pictures.
+  const int room = !plays || now + mouse_cost < last_picture + between - 2 * decoded;
   // The line fades at 60 steps a second at most.
   const float line = split_line();
   if (line != last_line && now - last_drawn >= fmax(1.0 / 60, pace)) redraw = 1;
@@ -1445,8 +1527,10 @@ void composite(panel *a, panel *b) {
   if ((overlay_frames || overlay_input) && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
 #endif
   // Retain the front buffer until video, split, geometry or an expose changes.
-  if (!redraw && g == last_g && !picture && (wipe == last_wipe || now - last_drawn < pace)) return;
-  redraw = 0;
+  if (!redraw && g == last_g && !picture && ((wipe == last_wipe && !loupe_moved) || now - last_drawn < pace || !room)) return;
+  const int for_mouse = !redraw && g == last_g && !picture;
+  redraw = loupe_moved = 0;
+  film_tex[0] = a->front_tex; film_tex[1] = b->front_tex;
   last_a = a->front_revision;
   last_b = b->front_revision;
   last_wipe = wipe;
@@ -1550,7 +1634,9 @@ void composite(panel *a, panel *b) {
     }
   }
   // GPU results are reported later, never synchronously returned.
-  cost += (fmin(glfwGetTime() - now, .05) - cost) / 8; // One slow frame does not count for much.
+  const double took = fmin(glfwGetTime() - now, .05);
+  cost += (took - cost) / 8; // One slow frame does not count for much.
+  if (for_mouse) mouse_cost = fmax(mouse_cost, took);
 }
 #include <time.h>
 #ifndef _WIN32

@@ -222,7 +222,7 @@ func sizeWith(natural [2]int, scale float64, room [2]int, strip, panel int) (siz
 // backlog so its order against other controls is kept.
 func isUIKey(key int) bool {
 	_, size := sizeKey(key)
-	return size || key == keyInfo || key == keyFullscreen || key == keyPanel || key == keyPullPanel || key == keyPutPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
+	return size || key == keyInfo || key == keyLoupe || key == keyFullscreen || key == keyPanel || key == keyPullPanel || key == keyPutPanel || isSoundLevelKey(key) || isHelpKey(key) || key == keyHelpUp
 }
 
 // keyHelp is the slash key, which with Shift types '?' on a US layout. It is matched by
@@ -331,6 +331,8 @@ var (
 		{keys: "Alt+Enter", edge: "largest that fits", manual: true, window: true},
 		{keys: "C", action: "show / hide the panel", edge: "show the panel", panel: true, manual: true, window: true},
 		{keys: "I", action: "show / hide which files these are and where they are, over the picture", edge: "what is playing", manual: true},
+		{keys: "L", action: "loupe on / off at the mouse (not in manual sync): the right version, the left one while Shift is held", edge: "loupe (Shift: left)"},
+		{keys: "Wheel / Ctrl+Wheel", action: "with the loupe: closer or less close / larger or smaller loupe", edge: "loupe: closer / size"},
 		{keys: "?", action: "show / hide the shortcuts on the buttons; hold it to look at them"},
 		{keys: "Escape", action: "get out of manual sync or of dragging a version"},
 		{keys: "Q", action: "quit", edge: "quit", manual: true},

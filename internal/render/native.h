@@ -22,6 +22,15 @@ void wake_main(void); // Windows only; does nothing elsewhere
 float split(void);
 int split_held(void);     // a click holds the split where it is
 void split_start(void); // window thread: held in the middle, as a title starts
+void loupe_state(int open, int shown); // render owner: whether it is on, and in sight, where it stands for the pointer
+void loupe_dirty(void);                // any thread: what it shows or where has changed
+int shift_down(void);                  // whether Shift is held; any thread
+int ctrl_down(void);
+// render owner, while the layer is drawn: the texture, size x size pixels, with a part of the picture of a side, each
+// of its pixels in a square. x and y are the first pixel and that after the last one, and where the two are in the texture.
+unsigned loupe_fill(int side, int size, const int *x, const int *y);
+void canvas_size(int *w, int *h);
+void frame_read(unsigned char *rgba, int w, int h); // for GUI tests: what is drawn of the frame so far, lowest line first
 float split_line(void);   // how much of the line at the split shows, 0 to 1
 void film_move(double x, double y); // window thread: the mouse, in window coordinates
 void film_button(int pressed);      // and its left button
