@@ -1,9 +1,10 @@
 # Settings (`settings.json`)
 
 Implemented by `internal/settings` (issue #46). Design: brief 04 and
-[ADR 0003](decisions/0003-local-persistence.md) item 5. There is no settings screen yet:
-it waits for the widget layer (ADR 0002 item 7). Until then the file is edited by hand, and
-the program reads only `comparison.vsync` from it. The rules below about writing, `set` and
+[ADR 0003](decisions/0003-local-persistence.md) item 5. The settings form
+(**Settings...** in the list of titles) has only Radarr so far, which is kept in a file of its own,
+`radarr.json` ([radarr](radarr.md)). This file is edited by hand, and the program reads
+`comparison.vsync` and `storage.staging_dir` from it. The rules below about writing, `set` and
 `reset` are those of the package.
 
 ## File

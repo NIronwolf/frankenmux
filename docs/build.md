@@ -197,6 +197,11 @@ Each file is checked against the originals before it goes to its folder; see [me
 has a **Mark** button for each of the other versions of the title, and **Play**, which opens the new file beside the version that its picture is from.
 Nothing is marked or deleted by itself. If the file went to a folder that is not in the list of titles, there are no such buttons.
 
+**Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has a form for Radarr's
+address and API key, with **Test**. It is off until that is saved with **Ask Radarr** on. Then a few lines at the bottom of the panel say whether Radarr would replace the version in the main library
+with one like any of the title's other versions, and why, and the list of final files says so for each new file. The quality and score of each version are in that list, and in the panel while the mouse is on the lines.
+**Stop Radarr replacing it** is only there if it would. It sets that one film to unmonitored, and is the only thing that this program ever changes in Radarr. How it decides: [radarr](radarr.md).
+
 **Several versions.** Give two or more files of one title:
 
 ```sh

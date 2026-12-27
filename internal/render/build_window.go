@@ -19,6 +19,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -37,7 +38,7 @@ func (w *buildWatch) look() {
 	}
 }
 
-func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *building.Queue) {
+func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *building.Queue, films *radarr.Radarr) {
 	var view *titles.View
 	var builds []building.Build
 	had := false
@@ -64,11 +65,45 @@ func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *buildi
 			w.now.Store(&l)
 		}
 		had = had && open
+		if open {
+			w.askRadarr(queue, films)
+		}
 		select {
 		case <-ctx.Done():
 		case <-w.wake:
 		case <-time.After(150 * time.Millisecond):
 		}
+	}
+}
+
+// askRadarr puts into the list what Radarr would do with each new file. It is compared with
+// the versions that were there before it, whether they still are or not.
+func (w *buildWatch) askRadarr(queue *building.Queue, films *radarr.Radarr) {
+	l := w.now.Load()
+	if l == nil || films == nil {
+		return
+	}
+	rows, changed := slices.Clone(l.rows), false
+	for i := range rows {
+		r := &rows[i]
+		if r.State != building.Done {
+			continue
+		}
+		var others []string
+		for _, f := range r.originals {
+			others = append(others, f.Path)
+		}
+		for path := range queue.Kept(r.ID) {
+			others = append(others, path)
+		}
+		if a := films.Ask(r.Path(), others); !reflect.DeepEqual(a, r.radarr) {
+			r.radarr, changed = a, true
+		}
+	}
+	if changed {
+		now := *l
+		now.rows = rows
+		w.now.Store(&now)
 	}
 }
 
@@ -82,7 +117,7 @@ func (s *session) startBuilds(o Options) (end func()) {
 	s.originals = make(chan markedOriginal, 16)
 	ctx, cancel := context.WithCancel(context.Background())
 	watching := make(chan struct{})
-	go func() { defer close(watching); s.watch.run(ctx, s.lib, s.queue) }()
+	go func() { defer close(watching); s.watch.run(ctx, s.lib, s.queue, s.radarr) }()
 	go func() { // Not waited for: a disk that is away can take its time.
 		if dir, err := o.Settings.Load().Settings.StagingDir(); err == nil {
 			s.queue.Sweep(dir)
@@ -134,7 +169,13 @@ func (s *session) buildKey(key int, mark func(path string) bool) (play []string)
 		list.open, list.note = true, ""
 	case key == keyBuildsClose:
 		list.open = false
-	case key >= keyMarkOriginal && list.open:
+	case key >= keyStopFilm && list.open:
+		for _, r := range list.rows {
+			if r.ID == key-keyStopFilm && s.radarr != nil {
+				s.radarr.Stop(r.radarr)
+			}
+		}
+	case key >= keyMarkOriginal && key < keyStopFilm && list.open:
 		list.note = ""
 		for _, r := range list.rows {
 			for _, f := range r.originals {

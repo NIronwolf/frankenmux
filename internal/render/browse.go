@@ -84,6 +84,9 @@ type browseState struct {
 	asking   bool   // The question before quitting is open,
 	builds   bool   // and a final file is being built.
 	building bool   // The list of builds is open.
+
+	settable bool // There are settings to show,
+	connect  connectForm
 }
 
 // browser is the list as the person left it. It outlives the titles that are opened.
@@ -164,7 +167,7 @@ func (b *browser) move(by int) {
 // key does what a key or click asks for. It returns the title to open. page is how many
 // titles are in sight. What needs the disk or the system's chooser is for the caller.
 func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
-	if b.asking || b.building || b.deletion.id != 0 {
+	if b.asking || b.building || b.deletion.id != 0 || b.connect.id != 0 {
 		return nil // The dialog comes first.
 	}
 	if b.cleaning {

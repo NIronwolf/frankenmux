@@ -196,10 +196,14 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	}
 
 	low := h - 8*k - line
+	settings := barButton{label: "Settings...", key: keySettings, name: "Settings"}
 	files := barButton{label: "Open files...", key: keyOpenFiles, name: "Open files"}
 	marked := barButton{label: markedLabel(len(l.marks), l.size), key: keyMarkedFiles, name: "Marked files"}
 	help, full := barButton{label: "?", shortcut: "?", key: keyHelp}, barButton{glyph: glyphFull, shortcut: "F11", key: keyFullscreen}
 	at := w - 10*k - help.space().X - gap - full.space().X
+	if l.settable {
+		at -= settings.space().X + gap
+	}
 	imgui.SetCursorPos(imgui.NewVec2(10*k, low))
 	imgui.AlignTextToFramePadding()
 	imgui.PushClipRect(imgui.NewVec2(0, 0), imgui.NewVec2(at-3*gap-files.space().X-marked.space().X, h), true)
@@ -216,6 +220,10 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 		imgui.EndDisabled()
 	}
 	imgui.SetCursorPos(imgui.NewVec2(at, low))
+	if l.settable {
+		o.button(settings, 0)
+		imgui.SameLine()
+	}
 	o.button(full, 0)
 	imgui.SameLine()
 	o.button(help, 0)
@@ -223,9 +231,10 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	o.form(w, h, k)
 	o.deleteDialog(l.deletion, w, h, k)
 	o.buildsDialog(w, h, k)
+	o.connectDialog(l.connect, w, h, k)
 	o.quitDialog(l.asking, l.moving, l.builds, w, h, k)
 	l.dropped = l.dropDown
-	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking || buildShown.list.open
+	l.covered = l.dropDown || l.browseState.form.id != 0 || l.deletion.id != 0 || l.asking || buildShown.list.open || l.connect.id != 0
 	if l.covered { // A press anywhere is for it, or closes it.
 		l.typing = true
 		o.items = append(o.items, barRect{0, 0, float64(w), float64(h)})

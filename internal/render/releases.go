@@ -131,6 +131,7 @@ type panelState struct {
 	picked int    // -1 for none.
 	alone  bool   // There is one release, and nothing to compare it with yet.
 	build  buildOffer
+	radarr radarrView // About the one in the main library.
 
 	// The panel of the sound or the subtitles is there instead of the list of releases.
 	sound, subtitles bool

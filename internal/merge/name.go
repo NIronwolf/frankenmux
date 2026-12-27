@@ -21,9 +21,9 @@ import (
 // The name of the new file is that of the picture's version, with each part of it made true for
 // the new one. The words are those that Radarr uses.
 
-// mergedGroup is what the new file has in the place of a group. The groups that its parts are
+// Group is what the new file has in the place of a group. The groups that its parts are
 // from are in the last brackets before it.
-const mergedGroup = "MERGED"
+const Group = "MERGED"
 
 // part is what a piece of a name in brackets is about. The order is the usual one in a name.
 type part int
@@ -144,7 +144,7 @@ func (p *Plan) name() string {
 	if !ok {
 		head, ts = plainName(path, said)
 	}
-	if said.Group == mergedGroup && len(ts) > 0 && isGroups(ts[len(ts)-1]) {
+	if said.Group == Group && len(ts) > 0 && isGroups(ts[len(ts)-1]) {
 		ts = ts[:len(ts)-1]
 	}
 
@@ -183,7 +183,7 @@ func (p *Plan) name() string {
 	for _, t := range ts {
 		name += t.before + t.text
 	}
-	return allowed(name+"-"+mergedGroup) + ".mkv"
+	return allowed(name+"-"+Group) + ".mkv"
 }
 
 // plainName is for names without brackets, such as Title.2001.1080p.BluRay.x264-GRP.
@@ -334,7 +334,7 @@ func groupsOf(path string) []string {
 	switch g := titles.ReadName(path).Group; {
 	case g == "":
 		return nil
-	case !strings.EqualFold(g, mergedGroup):
+	case !strings.EqualFold(g, Group):
 		return []string{g}
 	}
 	_, rest := titles.SplitName(path)

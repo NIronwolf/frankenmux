@@ -34,6 +34,8 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	gl3 "github.com/AllenDang/cimgui-go/impl/opengl3"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 )
 
 const barBuilt = true
@@ -545,6 +547,11 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		high := imgui.FrameHeight() + pad.Y
 		h -= high
 		o.lowBox("sign", left, h, w, high+pad.Y, o.signLine)
+	}
+	if o.panel.radarr.State != radarr.Off {
+		high := o.radarrHigh(w-2*pad.X) + 2*pad.Y
+		h -= high
+		o.lowBox("radarr", left, h, w, high, o.radarrLines)
 	}
 	if o.panel.build.shown {
 		high := imgui.FrameHeight() + 2*pad.Y

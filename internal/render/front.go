@@ -21,6 +21,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/chooser"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
@@ -39,6 +40,7 @@ type session struct {
 	lib  *titles.Library
 	back bool // and the last title ended with that.
 
+	radarr      *radarr.Radarr  // nil if there is no such thing.
 	queue       *building.Queue // The final files; nil if none can be built.
 	watch       *buildWatch
 	builds      buildList
@@ -278,7 +280,11 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		})
 	}
-	defer func() { b.cleaning, b.deletion, b.asking, b.building = false, deletion{}, false, false }()
+	defer func() {
+		b.cleaning, b.deletion, b.asking, b.building, b.connect = false, deletion{}, false, false, connectForm{}
+	}()
+	b.settable = s.radarr != nil
+	tests := make(chan connectTest)
 	var help peek
 	bar := barState{browse: true}
 	fresh := true
@@ -290,7 +296,7 @@ func (s *session) browse(o *Options, b *browser) error {
 			}
 		}
 		key, _ := decodeInput(event)
-		modal := b.asking || b.building || b.deletion.id != 0
+		modal := b.asking || b.building || b.deletion.id != 0 || b.connect.id != 0
 		if modal && (key == keySearched || key == keyOpenFiles || key == keyBrowseFolder || key == keyFormAdd) {
 			key = 0 // It came before the dialog.
 		}
@@ -337,7 +343,32 @@ func (s *session) browse(o *Options, b *browser) error {
 			if !b.deletion.running {
 				b.deletion = deletion{}
 			}
+		case keySettings:
+			if !modal && b.settable {
+				b.openConnect(s.radarr.Config())
+			}
+		case keySettingsTest:
+			if c, ok := b.testConnect(enteredConnect()); ok {
+				id := b.connect.id
+				jobs.Go(func() {
+					said, err := radarr.Test(ctx, c)
+					select {
+					case tests <- connectTest{id, said, err}:
+					case <-ctx.Done():
+					}
+				})
+			}
+		case keySettingsSave:
+			if b.connect.id != 0 {
+				c := enteredConnect()
+				b.savedConnect(c, s.radarr.Save(c))
+			}
+		case keySettingsCancel:
+			b.connect = connectForm{}
 		case keyAskQuit, keyCancelMove, keyGoOn, keyStopQuit:
+			if key == keyAskQuit {
+				b.connect = connectForm{}
+			}
 			s.askQuit(key, &b.asking)
 		}
 		if isBuildKey(key) && (!modal || b.building) {
@@ -360,12 +391,15 @@ func (s *session) browse(o *Options, b *browser) error {
 			if err != nil {
 				b.say(time.Now(), "The mark stays. "+sentence(err))
 			}
+		case t := <-tests:
+			key = -1
+			b.testedConnect(t)
 		case d := <-gone:
 			key = -1
 			b.deleted(d)
 		case d := <-drops:
 			key = -1
-			if b.asking || b.building || b.deletion.id != 0 {
+			if b.asking || b.building || b.deletion.id != 0 || b.connect.id != 0 {
 				break // The dialog comes first.
 			}
 			if onlyFolders(d.paths) {

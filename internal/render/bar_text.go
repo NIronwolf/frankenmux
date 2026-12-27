@@ -4,7 +4,10 @@
 
 package render
 
-import "gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+import (
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+)
 
 // Without the imgui tag there are no buttons: manual sync mode works by its keys, with
 // a line of text over the picture.
@@ -39,6 +42,8 @@ func pointedMark() string { return "" }
 func drawnMarks() []titles.Marked { return nil }
 
 func enteredForm() titles.Folder { return titles.Folder{} }
+
+func enteredConnect() radarr.Config { return radarr.Config{} }
 
 // Nor is there a form for the final file.
 func showBuildForm(buildForm) {}

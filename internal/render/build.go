@@ -17,6 +17,7 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/merge"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
@@ -45,7 +46,8 @@ const (
 	keyStopBuild    = 13000 // Build.ID
 	keyPlayBuild    = 14000 // Build.ID
 	keyMarkOriginal = 15000 // original.id
-	buildKeyEnd     = 60000
+	keyStopFilm     = 60000 // Build.ID: Radarr is to leave its file alone.
+	buildKeyEnd     = 61000
 )
 
 // isBuildKey reports whether a click is about the form or the list of builds.
@@ -585,7 +587,8 @@ type original struct {
 type buildRow struct {
 	building.Build
 	originals []original // Once it is done,
-	listed    bool       // if the new file is in one of the person's folders.
+	listed    bool       // if the new file is in one of the person's folders,
+	radarr    radarr.Answer
 }
 
 // buildList is the sign about the builds and the list that it opens.

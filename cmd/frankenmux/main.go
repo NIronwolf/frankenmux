@@ -10,6 +10,7 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/buildinfo"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cache"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/opening"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/render"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/store"
@@ -301,6 +302,11 @@ func run() error {
 				defer o.Titles.Close()
 				st := settings.NewStore(config)
 				o.Settings = &st
+				var radarrErr error
+				if o.Radarr, radarrErr = radarr.Open(config); radarrErr != nil {
+					fmt.Fprintln(os.Stderr, "frankenmux:", radarrErr)
+				}
+				defer o.Radarr.Close()
 			} else {
 				fmt.Fprintln(os.Stderr, "frankenmux: no list of titles:", err)
 			}

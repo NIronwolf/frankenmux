@@ -501,6 +501,9 @@ func run(o Options, startupOnly bool) error {
 		list = newBrowser(o.Titles)
 		s.list, s.lib = true, o.Titles
 	}
+	if s.lib != nil {
+		s.radarr = o.Radarr
+	}
 	defer s.startBuilds(o)()
 	for {
 		listed := s.next != nil
@@ -1121,6 +1124,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return b
 	}
+	verdict := radarrView{}
 	listReleases := func() {
 		tellApart(rows)
 		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo && !subbing, subtitles: solo && subbing, volume: board.volume, muted: board.muted}
@@ -1128,6 +1132,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			p.rows[i].kept = kept(i).Reason()
 		}
 		p.build = offer()
+		p.radarr = verdict
 		p.pair = sides
 		if solo {
 			p.pair = home // What is on the left and right in the other panel.
@@ -3909,6 +3914,22 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return nil
 	}
+	// pollRadarr shows what Radarr would do with the file in the main library. For the main loop.
+	verdictAt := time.Time{}
+	pollRadarr := func() {
+		if s.radarr == nil || known == nil || time.Since(verdictAt) < 100*time.Millisecond {
+			return
+		}
+		verdictAt = time.Now()
+		now := radarrView{}
+		if i := inMainLibrary(rows); i >= 0 {
+			now = radarrView{number: rows[i].number, Answer: s.radarr.Ask(releases[i], releases)}
+		}
+		if !reflect.DeepEqual(now, verdict) {
+			verdict = now
+			listReleases()
+		}
+	}
 	// pollBuilds takes over what became of the builds. For the main loop.
 	pollBuilds := func() {
 		if s.lib == nil {
@@ -4664,6 +4685,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			s.askQuit(key, &asking)
 			key = 0
 		}
+		if key == keyStopRadarr && s.radarr != nil {
+			s.radarr.Stop(verdict.Answer)
+			verdictAt, key = time.Time{}, 0
+		}
 		if isBuildKey(key) {
 			if e := buildControl(key); e != nil {
 				fmt.Printf("control warning: %v\n", e)
@@ -4693,6 +4718,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			notices.post(time.Now(), controlNotice(e))
 		}
 		pollBuilds()
+		pollRadarr()
 		takeDrops(&onPicture)
 		select {
 		case a := <-arrivals:

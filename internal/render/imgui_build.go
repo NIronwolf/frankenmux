@@ -394,6 +394,7 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 	if r.Why != "" {
 		wrap(red, r.Why)
 	}
+	o.radarrOfBuild(r, wrap)
 	switch {
 	case r.State != building.Done:
 	case !r.listed:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
@@ -130,6 +131,7 @@ type Options struct {
 	More                                            []string        // Other releases of the film. The list has Paths first, which are the ones on the left and right at the start.
 	Titles                                          *titles.Library // The list of titles that the window starts with when there are no paths, and that B goes back to; nil for none.
 	Settings                                        *settings.Store // Where the staging folder for final files is named; nil for no building.
+	Radarr                                          *radarr.Radarr  // It is asked about the files; nil for no such thing, also in the settings.
 	ContentOffsets                                  [2]float64
 	OffsetsGiven                                    bool // They are the sync that is wanted, also if both are zero.
 	IdentityOrigins                                 [2]int
