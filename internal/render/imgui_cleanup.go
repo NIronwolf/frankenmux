@@ -5,6 +5,7 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -56,7 +57,7 @@ func (o *overlay) careLine(i int, wide float32) {
 	c := r.care
 	from := imgui.CursorScreenPos()
 	style := imgui.CurrentStyle()
-	mark := barButton{label: "Mark", key: keyMarkFile + i, room: "Unmark", name: fmt.Sprint("Mark ", i)}
+	mark := barButton{label: "Mark for deletion", key: keyMarkFile + i, name: fmt.Sprint("Mark ", i)}
 	help := "Marks it for deletion. Nothing is deleted yet: that is done in the list of titles."
 	if r.marked {
 		mark.label, help = "Unmark", "Takes the mark away"
@@ -70,6 +71,13 @@ func (o *overlay) careLine(i int, wide float32) {
 	}
 	if off != "" {
 		help = off
+	}
+	move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i)}
+	if c.move && !r.marked && move.space().X+style.ItemSpacing().X+mark.space().X > wide {
+		// The two have to fit beside a scroll bar too.
+		move.label = "Move to main"
+		imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(style.FramePadding().Y, style.FramePadding().Y))
+		defer imgui.PopStyleVar()
 	}
 	size := mark.space().X
 	at := from.X + wide - size
@@ -92,15 +100,11 @@ func (o *overlay) careLine(i int, wide float32) {
 	case c.moving != "":
 		word = c.moving
 	case c.move:
-		move := barButton{label: "Move to main library", key: keyMoveFile + i, name: fmt.Sprint("Move ", i)}
-		if move.space().X+style.ItemSpacing().X+size > wide {
-			move.label = "To main library"
-		}
 		imgui.SetCursorScreenPos(from)
 		imgui.BeginDisabledV(c.off != "")
 		o.button(move, 0)
 		imgui.EndDisabled()
-		tip(c.off)
+		tip(cmp.Or(c.off, "Moves this file to the main library"))
 	}
 	if word != "" && (!c.main || from.X+imgui.CalcTextSize(word).X+4*style.FramePadding().Y < at) {
 		imgui.SetCursorScreenPos(imgui.NewVec2(from.X, from.Y+style.FramePadding().Y))
@@ -221,7 +225,7 @@ func (o *overlay) quitDialog(open bool, moving string, building bool, w, h, k fl
 	o.dialog(title, open, 520, w, h, k, func(fresh bool) {
 		imgui.PushTextWrapPosV(0)
 		if building {
-			text(textBright, buildShown.list.sign.text)
+			text(textBright, buildShown.list.sign.text+": "+buildShown.list.sign.title)
 			text(textDim, "If you stop it, nothing is left of the new file, and what you chose is still there.")
 		}
 		if moving != "" {
@@ -285,7 +289,7 @@ func (o *overlay) deleteDialog(d deletion, w, h, k float32) {
 func (o *overlay) markedPage(foot, k float32) {
 	l := &titlesShown
 	gap := imgui.CurrentStyle().ItemSpacing().X
-	o.button(barButton{label: "Back to the titles", key: keyMarkedBack, name: "Marked back"}, 0)
+	o.button(barButton{label: "Titles", key: keyMarkedBack, name: "Marked back"}, 0)
 	imgui.SameLineV(0, 2*gap)
 	text(textBright, "Files marked for deletion")
 	imgui.BeginChildStrV("marks", imgui.NewVec2(0, -foot-imgui.FrameHeight()-2*gap), 0, 0)

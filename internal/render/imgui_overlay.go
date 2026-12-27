@@ -545,7 +545,7 @@ func (o *overlay) buildPanel(w, h, fx, fy, fw, fh float32, window imgui.Vec2, k 
 		o.movingBox(left, h, w, high)
 	}
 	if buildShown.list.sign.text != "" {
-		high := imgui.FrameHeight() + pad.Y
+		high := signHigh() + pad.Y
 		h -= high
 		o.lowBox("sign", left, h, w, high+pad.Y, o.signLine)
 	}

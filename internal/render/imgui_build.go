@@ -105,10 +105,14 @@ func (o *overlay) buildButton(wide float32) {
 	tip(off)
 }
 
-// signLine says how the builds are going, wide units wide. A click opens their list.
+// signHigh is the height of signLine: always two lines, so that nothing moves.
+func signHigh() float32 { return imgui.FrameHeight() + imgui.TextLineHeight() }
+
+// signLine says how the builds are going, and below it the title, wide units wide. A click
+// opens their list.
 func (o *overlay) signLine(wide float32) {
 	s := buildShown.list.sign
-	pad, high := imgui.CurrentStyle().FramePadding(), imgui.FrameHeight()
+	pad, high := imgui.CurrentStyle().FramePadding(), signHigh()
 	at := imgui.CursorScreenPos()
 	to := imgui.NewVec2(at.X+wide, at.Y+high)
 	if imgui.InvisibleButton("builds", imgui.NewVec2(wide, high)) {
@@ -122,15 +126,17 @@ func (o *overlay) signLine(wide float32) {
 		back = rowHovered
 	}
 	draw.AddRectFilledV(at, to, imgui.ColorU32Vec4(back), 3, 0)
-	tip(s.text + "\nClick for the list of the builds")
+	tip(s.text + ": " + s.title + "\nClick for the list of the builds")
 	color := textDim
 	if s.bad {
 		color = amber
 	}
-	line := shorten(s.text, func(s string) bool { return imgui.CalcTextSize(s).X <= wide-2*pad.X })
-	draw.AddTextVec2(imgui.NewVec2(at.X+pad.X, at.Y+pad.Y), imgui.ColorU32Vec4(color), line)
+	for i, line := range []string{s.text, s.title} {
+		line = shorten(line, func(s string) bool { return imgui.CalcTextSize(s).X <= wide-2*pad.X })
+		draw.AddTextVec2(imgui.NewVec2(at.X+pad.X, at.Y+pad.Y+float32(i)*imgui.TextLineHeight()), imgui.ColorU32Vec4(color), line)
+	}
 	if s.percent >= 0 {
-		thick := max(2, high/10)
+		thick := max(2, imgui.FrameHeight()/10)
 		draw.AddRectFilled(imgui.NewVec2(at.X, to.Y-thick), imgui.NewVec2(at.X+wide*float32(s.percent)/100, to.Y), imgui.ColorU32Vec4(amber))
 	}
 }
@@ -171,6 +177,19 @@ func (o *overlay) buildDialog(w, h, k float32) {
 		o.takeScrollBar()
 		imgui.EndChild()
 
+		if f.noSound != "" {
+			wrapped(red, f.noSound)
+			if f.playing != "" {
+				button(barButton{label: "Add playing track", key: keyBuildPlaying, name: "Add playing"}, false)
+				imgui.SameLine()
+				imgui.AlignTextToFramePadding()
+				wrapped(textBright, f.playing)
+			}
+		}
+		if f.noSubtitles != "" {
+			wrapped(amber, f.noSubtitles)
+		}
+
 		labels := 90 * k
 		field := func(label, id string, value *string, side barButton, off bool, key int) {
 			imgui.AlignTextToFramePadding()
@@ -196,7 +215,7 @@ func (o *overlay) buildDialog(w, h, k float32) {
 				wrapped(color, s)
 			}
 		}
-		field("Name", fmt.Sprint("##name", b.nameField), &b.name, barButton{label: "Proposed name", key: keyBuildProposed, name: "Proposed"}, false, keyBuildName)
+		field("Name", fmt.Sprint("##name", b.nameField), &b.name, barButton{label: "Use proposed name", key: keyBuildProposed, name: "Proposed"}, false, keyBuildName)
 		below(red, f.nameNo)
 		field("Folder", fmt.Sprint("##folder", b.folderField), &b.folder, barButton{label: "Browse...", key: keyBuildBrowse, name: "Browse folder"}, f.choosing, keyBuildFolder)
 		below(red, f.folderNo)
@@ -403,12 +422,12 @@ func (o *overlay) listedBuild(r buildRow, k float32) {
 		wrap(textDim, "The other versions. Marked ones are deleted only when you say so, in the list of titles.")
 		for i := range r.originals {
 			f := r.originals[i]
-			mark := barButton{label: "Mark", key: keyMarkOriginal + f.id, name: "Mark original " + f.Path}
+			mark := barButton{label: "Mark for deletion", key: keyMarkOriginal + f.id, name: "Mark original " + f.Path}
 			y := imgui.CursorScreenPos().Y
 			imgui.PushIDInt(int32(i))
 			size := float32(0)
 			if f.marked {
-				const word = "Marked"
+				const word = "Marked for deletion"
 				size = imgui.CalcTextSize(word).X + 8*k
 				chip(word, markedRed, textBright, at.X+wide-pad-size, y, k)
 			} else {

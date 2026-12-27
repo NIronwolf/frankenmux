@@ -40,6 +40,7 @@ squash-merges. Details: [docs/workflow.md](docs/workflow.md).
 | [docs/brief/](docs/brief/README.md) | Requirements (frozen). Read only the sections your issue touches |
 | [docs/workflow.md](docs/workflow.md) | Issues, labels, PRs, review tiers, git/branch/release style, `tea` commands |
 | [docs/validation.md](docs/validation.md) | Evidence levels, Windows laptop validation, test fixtures |
+| [docs/ui-wording.md](docs/ui-wording.md) | Any text on a button or tag |
 | [docs/merge.md](docs/merge.md) | Building the final file: how it is checked, what is refused, its name |
 | [docs/roadmap.md](docs/roadmap.md) | Milestone goals and order (issue status lives in Gitea) |
 | [docs/decisions/](docs/decisions/README.md) | Accepted architecture decisions (ADRs) |

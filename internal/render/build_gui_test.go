@@ -291,6 +291,9 @@ func TestBuildForm(t *testing.T) {
 	press(keyEnter, 0) // Which must not build it.
 	click("Leave out 4")
 	until("ready without it", func() bool { f := formNow(); return f.ready && f.parts[4].out })
+	if f := formNow(); f.noSound != "" || f.noSubtitles != "" {
+		t.Errorf("nothing is missing: %+v", f)
+	}
 	enter("Name", "a:b.mkv")
 	until("a wrong name", func() bool { f := formNow(); return f.name == "a:b.mkv" && f.nameNo != "" && !f.ready })
 	click("Proposed")
@@ -379,7 +382,19 @@ func TestBuildForm(t *testing.T) {
 	press(keyNextRelease, 0)
 	until("the other title", func() bool { mu.Lock(); defer mu.Unlock(); return shown.at == 1 })
 	opened(2)
-	until("still being built", func() bool { s := listNow().sign; return strings.Contains(s.text, "Amber Road") && s.percent >= 0 })
+	until("still being built", func() bool { s := listNow().sign; return strings.Contains(s.title, "Amber Road") && s.percent >= 0 })
+	// No version of this one has sound, so it can be built without a word.
+	click("Pick 0")
+	until("the silent one is picked", func() bool { p, _ := open(); return p.picked == 0 && p.build.off == "" })
+	click("Build")
+	until("ready without sound", func() bool { return formNow().ready })
+	if f := formNow(); f.noSound != "" || f.noSubtitles != "" || len(f.warnings) != 0 {
+		t.Errorf("a silent title: %+v", f)
+	}
+	press(keyEscape, 0)
+	until("closed", func() bool { return formNow().id == 0 })
+	click("Pick 0")
+	until("not picked", func() bool { p, _ := open(); return p.picked < 0 })
 	press(keyQuit, 0)
 	until("the question here", func() bool { _, b := open(); return b.asking && b.builds })
 	time.Sleep(100 * time.Millisecond)
@@ -445,7 +460,7 @@ func TestBuildForm(t *testing.T) {
 	shown, panel, list, form, unready = browseState{}, panelState{}, buildList{}, buildForm{}, 0
 	mu.Unlock()
 	status.add("")
-	go func() { done <- Run(Options{Titles: lib, Settings: &store, Duration: 60}) }()
+	go func() { done <- Run(Options{Titles: lib, Settings: &store, Duration: 90}) }()
 	until("the titles again", func() bool { mu.Lock(); defer mu.Unlock(); return len(shown.titles) == 3 })
 	press(keyEnd, 0)
 	until("the last one", func() bool { mu.Lock(); defer mu.Unlock(); return shown.at == 2 })
@@ -459,6 +474,33 @@ func TestBuildForm(t *testing.T) {
 	}
 	mu.Unlock()
 	press(keyEscape, 0)
+	until("the form closed", func() bool { return formNow().id == 0 })
+	// Nothing kept: the track that is heard is kept from the form, paused or not.
+	press(keyTab, 0)
+	until("the sound tab", func() bool { p, _ := open(); return p.sound && len(p.tracks) == 2 && p.tracks[1].kept })
+	click("Keep 1")
+	until("let go", func() bool { p, _ := open(); return !p.tracks[1].kept })
+	press(32, 0)
+	click("Build")
+	// Planned as well: until then the form still changes its height, and the button its place.
+	until("no sound", func() bool {
+		f := formNow()
+		return f.noSound != "" && f.playing != "" && f.size != "" && f.free != "" && !f.ready
+	})
+	click("Add playing")
+	until("kept from the form", func() bool {
+		p, _ := open()
+		f := formNow()
+		return f.ready && len(f.parts) == 2 && f.parts[1].kind == "Sound" && p.tracks[0].kept && p.tracks[0].now
+	})
+	press(keyEscape, 0)
+	until("the form closed again", func() bool { return formNow().id == 0 })
+	click("Keep 0")
+	click("Keep 1")
+	until("saved as before", func() bool {
+		k := lib.Kept([]string{filepath.Join(other, "Dark Hill (2003) 1080p.mkv"), filepath.Join(other, "Dark Hill (2003) 480p.mkv")})
+		return len(k[0].Sounds) == 0 && len(k[1].Sounds) == 1
+	})
 	injectKey(keyQuit, 1, 0)
 	if e := <-done; e != nil {
 		t.Fatal(e)

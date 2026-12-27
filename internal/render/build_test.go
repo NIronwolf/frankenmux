@@ -77,6 +77,60 @@ func TestChosenParts(t *testing.T) {
 	}
 }
 
+// Sound must be in the file if a version has some, and the form offers the one that is heard.
+func TestMissingParts(t *testing.T) {
+	a0, a1, b0 := trackID{0, 0}, trackID{0, 1}, trackID{1, 0}
+	board, subs := soundBoardOf(a0, a1, b0), newSubtitleBoard()
+	board.changeCommentary(a1)
+	rows := []panelRow{{number: 1, facts: "x"}, {number: 2, facts: "x"}}
+	out := map[partID]bool{}
+	parts := func() buildChoice {
+		return chosenParts([]string{"a.mkv", "b.mkv"}, rows, 0, &board, &subs, out, func(int) (lineup, int) { return sameFile, -1 })
+	}
+	check := func(what string, noSound bool, playing trackID) {
+		t.Helper()
+		if c := parts(); (c.noSound != "") != noSound || c.playing != playing || (c.playingName != "") != (playing != noTrack) {
+			t.Errorf("%s: %+v", what, c)
+		}
+	}
+	check("nothing is heard", true, noTrack)
+	board.choose(b0)
+	check("nothing is kept", true, b0)
+	board.keep(a1)
+	if c := parts(); !strings.Contains(c.noSound, "besides the commentary") {
+		t.Errorf("%q", c.noSound)
+	}
+	board.choose(a1)
+	check("the commentary is heard", true, noTrack)
+	board.keep(a0)
+	check("kept", false, noTrack)
+	out[partID{false, a0}] = true
+	board.choose(a0)
+	check("left out", true, noTrack)
+
+	if parts().noSubtitles != "" {
+		t.Error("no version has subtitles")
+	}
+	subs.add([]soundTrack{{id: b0}})
+	if parts().noSubtitles == "" {
+		t.Error("a version has subtitles")
+	}
+	subs.keep(b0)
+	if parts().noSubtitles != "" {
+		t.Error("there are subtitles in it")
+	}
+
+	// Without any sound track there is nothing to say, once all files are read.
+	board = newSoundBoard()
+	if c := parts(); c.noSound != "" || c.wait != "" {
+		t.Errorf("silent: %+v", c)
+	}
+	rows[1].facts = ""
+	if c := parts(); c.wait == "" {
+		t.Error("the other version may have sound")
+	}
+}
+
 func TestSignOf(t *testing.T) {
 	b := func(id int, s building.State, percent int) building.Build {
 		return building.Build{ID: id, Title: "T" + string(rune('0'+id)), State: s, Percent: percent}
@@ -86,9 +140,9 @@ func TestSignOf(t *testing.T) {
 		want   buildSign
 	}{
 		{nil, buildSign{percent: -1}},
-		{[]building.Build{b(1, building.Building, 5)}, buildSign{text: "Building 5%: T1", percent: 5}},
-		{[]building.Build{b(1, building.Failed, 0), b(2, building.Placing, 7), b(3, building.Waiting, 0)}, buildSign{text: "Moving 7%: T2 (1 more waiting)", percent: 7}},
-		{[]building.Build{b(1, building.Done, 0), b(2, building.Failed, 0)}, buildSign{text: "Not built: T2", percent: -1, bad: true}},
+		{[]building.Build{b(1, building.Building, 5)}, buildSign{text: "Building 5%", title: "T1", percent: 5}},
+		{[]building.Build{b(1, building.Failed, 0), b(2, building.Placing, 7), b(3, building.Waiting, 0)}, buildSign{text: "Moving 7% (1 more waiting)", title: "T2", percent: 7}},
+		{[]building.Build{b(1, building.Done, 0), b(2, building.Failed, 0)}, buildSign{text: "Not built", title: "T2", percent: -1, bad: true}},
 	} {
 		if got := signOf(c.builds); got != c.want {
 			t.Errorf("%+v, want %+v", got, c.want)
@@ -128,6 +182,14 @@ func TestBuildDeskShows(t *testing.T) {
 		t.Errorf("another name: %+v", d.form)
 	}
 	c := parts()
+	c.noSound, c.noSubtitles = "No sound.", "No subtitles."
+	if d.show(c); d.form.ready || d.form.noSound == "" {
+		t.Errorf("without sound: %+v", d.form)
+	}
+	c.noSound = ""
+	if d.show(c); !d.form.ready || d.form.noSubtitles == "" {
+		t.Errorf("without subtitles: %+v", d.form)
+	}
 	c.wait = "It waits."
 	if d.show(c); d.form.ready || d.form.state != "It waits." {
 		t.Errorf("waiting: %+v", d.form)

@@ -158,9 +158,6 @@ func Make(ctx context.Context, job Job) (*Plan, error) {
 			p.Tracks = append(p.Tracks, planned)
 		}
 	}
-	if len(job.Sound)+len(job.Commentary) == 0 {
-		p.warn("There is no sound in it")
-	}
 	p.leads()
 	p.Name = p.name()
 	if err := CheckName(p.Name); err != nil {

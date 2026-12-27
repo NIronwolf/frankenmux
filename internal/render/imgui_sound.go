@@ -24,7 +24,7 @@ func placed(name string, from, to imgui.Vec2) {
 }
 
 // barHide takes the panel away.
-var barHide = barButton{label: "Hide", shortcut: "C", key: keyPanel}
+var barHide = barButton{label: "Hide panel", shortcut: "C", key: keyPanel}
 
 // flow puts what is wide units wide beside the last thing, or below it where the panel is
 // too narrow for that.
@@ -68,9 +68,11 @@ func (o *overlay) trackList(k float32, low bool) {
 	buttons, none := o.soundButtons, "No sound tracks found yet"
 	if p.subtitles {
 		buttons, none = o.subtitleButtons, "No subtitles found yet"
-		o.button(barButton{label: "Off", shortcut: "O", key: keyNoSubtitles, name: "Off", on: p.noSubtitles}, 0)
-		imgui.SameLine()
-		text(textDim, "The picture without subtitles")
+		off := barButton{label: "Turn subtitles off", shortcut: "O", key: keyNoSubtitles, name: "Off", on: p.noSubtitles, room: "Turn subtitles off"}
+		if p.noSubtitles {
+			off.label = "Subtitles off"
+		}
+		o.button(off, 0)
 	}
 	below := max(o.below, imgui.FrameHeight())
 	if low {
@@ -108,7 +110,7 @@ func (o *overlay) trackList(k float32, low bool) {
 }
 
 func (o *overlay) subtitleButtons(k float32) {
-	o.button(barButton{label: "Last two", shortcut: "T", key: keyFlip}, 0)
+	o.button(barButton{label: "Flip last two", shortcut: "T", key: keyFlip}, 0)
 	o.flowButton(barHide)
 	o.nudgeButtons(k)
 }
@@ -123,7 +125,7 @@ func (o *overlay) soundButtons(k float32) {
 	}
 	flow(imgui.CalcTextSize(level).X)
 	text(textDim, level)
-	o.button(barButton{label: "Last two", shortcut: "T", key: keyFlip}, 0)
+	o.button(barButton{label: "Flip last two", shortcut: "T", key: keyFlip}, 0)
 	o.flowButton(barHide)
 	o.nudgeButtons(k)
 }
@@ -144,7 +146,7 @@ func (o *overlay) nudgeButtons(k float32) {
 	text(textDim, "Nudge")
 	o.flowButton(barButton{label: "Earlier", shortcut: "F", key: step(keyEarlier, keyEarlierFine)})
 	o.flowButton(barButton{label: "Later", shortcut: "H", key: step(keyLater, keyLaterFine)})
-	o.flowButton(barButton{label: "None", shortcut: "Backspace", key: keyUndo})
+	o.flowButton(barButton{label: "Reset", shortcut: "Backspace", key: keyUndo})
 }
 
 // What a version's tracks are listed with: versionGroup has the
@@ -176,7 +178,7 @@ func (o *overlay) versionGroup(i int, k float32, content func()) {
 		add("Picked", keptGreen, textBright)
 	}
 	if r.marked {
-		add("Marked", markedRed, textBright)
+		add("Marked for deletion", markedRed, textBright)
 	}
 	// The tags go beside that, or below it where they would not all fit.
 	tags := r.groupTags()
@@ -327,7 +329,10 @@ func (o *overlay) track(i int, k float32) {
 	defer imgui.PopID()
 	// The keys act on the track in use.
 	keep := barButton{label: "Keep", key: keyMarkTrack + i, on: t.kept, kept: true, room: "Kept", name: fmt.Sprint("Keep ", i)}
-	first := barButton{label: "Default", key: keyDefaultTrack + i, on: t.isFirst, kept: true, room: "Shift+G", name: fmt.Sprint("Default ", i)}
+	first := barButton{label: "Make default", key: keyDefaultTrack + i, on: t.isFirst, kept: true, room: "Make default", name: fmt.Sprint("Default ", i)}
+	if t.isFirst {
+		first.label = "Default"
+	}
 	if t.now {
 		keep.shortcut, first.shortcut = "G", "Shift+G"
 	}
@@ -346,9 +351,9 @@ func (o *overlay) track(i int, k float32) {
 	}
 	// Only on the one that is heard: that is how to know, and the others stay short.
 	if t.now && o.panel.sound {
-		look.below = &barButton{label: "This is a commentary", key: keyCommentaryTrack + i, name: fmt.Sprint("Commentary ", i)}
+		look.below = &barButton{label: "Mark as commentary", key: keyCommentaryTrack + i, name: fmt.Sprint("Commentary ", i)}
 		if t.commentary {
-			look.below.label = "Not a commentary"
+			look.below.label = "Unmark as commentary"
 		}
 	}
 	clicked, at, to := o.trackItem(fmt.Sprintf("track %d", i), look, k)

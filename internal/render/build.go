@@ -38,6 +38,7 @@ const (
 	keyBuildFolder   = 1435 // and buildFolder.
 	keyBuildBrowse   = 1436
 	keyBuildStaging  = 1437 // Browse for the staging folder.
+	keyBuildPlaying  = 1438 // Add buildChoice.playing.
 
 	keyBuilds      = 1440 // Open the list of builds,
 	keyBuildsClose = 1441
@@ -84,12 +85,17 @@ type buildChoice struct {
 	need  int                    // The version that is to be lined up next, -1 for none.
 	wait  string                 // What has to end first.
 	kept  map[string]titles.Keep // Every version that something is kept of, and what.
+
+	noSound     string  // Why there must be a sound track in it: a version has one. "" if all is well.
+	playing     trackID // The sound track that is heard and could be it, or noTrack,
+	playingName string  // and what it is called.
+	noSubtitles string  // That there are none in it, though a version has some.
 }
 
 // chosenParts reads that from the choices. line is how a version lies to the picked one, and
 // how far the search for it is, or -1.
 func chosenParts(releases []string, rows []panelRow, picked int, board, subs *soundBoard, out map[partID]bool, line func(release int) (lineup, int)) buildChoice {
-	c := buildChoice{need: -1, kept: map[string]titles.Keep{}}
+	c := buildChoice{need: -1, kept: map[string]titles.Keep{}, playing: noTrack}
 	facts, _, _ := strings.Cut(rows[picked].facts, "\n")
 	c.job.Picture = releases[picked]
 	c.parts = []buildPart{{id: partID{trackID: noTrack}, kind: "Picture", name: facts, number: rows[picked].number}}
@@ -191,7 +197,41 @@ func chosenParts(releases []string, rows []panelRow, picked int, board, subs *so
 			c.wait = max(c.wait, s) // One of them is enough, and always the same.
 		}
 	}
+	c.missing(rows, board, subs, out)
 	return c
+}
+
+// missing says what the file would not have though a version has it.
+func (c *buildChoice) missing(rows []panelRow, board, subs *soundBoard, out map[partID]bool) {
+	in := func(kind string) bool {
+		return slices.ContainsFunc(c.parts, func(p buildPart) bool { return p.kind == kind && !p.out })
+	}
+	if !in("Subtitles") && len(subs.tracks) > 0 {
+		c.noSubtitles = "No subtitles are kept, but there are some."
+	}
+	if in("Sound") {
+		return
+	}
+	sound := func(t soundTrack) bool { return !board.isCommentary(t) }
+	if !slices.ContainsFunc(board.tracks, sound) {
+		if slices.ContainsFunc(rows, func(r panelRow) bool { return r.facts == "" }) { // One of those may have it.
+			c.wait = "The files are still being read."
+		}
+		return
+	}
+	c.noSound = "The file would have no sound track. "
+	if in("Commentary") {
+		c.noSound = "The file would have no sound track besides the commentary. "
+	}
+	c.noSound += "Keep one in the Sound tab."
+	// One that is left out cannot be used.
+	if i := board.at(board.now); i >= 0 && sound(board.tracks[i]) && !out[partID{trackID: board.now}] {
+		t := board.tracks[i]
+		c.playing, c.playingName = t.id, fmt.Sprintf("Version %d: %s", rows[t.id.release].number, t.name)
+		if f := t.format.card(); f != "" {
+			c.playingName += ", " + f
+		}
+	}
 }
 
 // buildOffer is the button in the panel.
@@ -206,6 +246,10 @@ type buildForm struct {
 	title    string
 	parts    []buildPart
 	warnings []string
+
+	noSound     string // As buildChoice has them.
+	playing     string // The name of the track that can be added, "" for none.
+	noSubtitles string
 
 	name   string
 	named  int    // The field takes over name whenever this has changed.
@@ -456,6 +500,7 @@ func (d *buildDesk) show(c buildChoice) {
 	f, was := &d.form, d.form.parts
 	f.parts, f.warnings, f.problem, f.state = c.parts, nil, "", c.wait
 	f.size, f.free, f.space = "", "", nil
+	f.noSound, f.playing, f.noSubtitles = c.noSound, c.playingName, c.noSubtitles
 	for i := range f.parts {
 		n := slices.Index(d.keys, f.parts[i].id)
 		if n < 0 {
@@ -519,7 +564,7 @@ func (d *buildDesk) show(c buildChoice) {
 	if blocked && f.state == "" && f.problem == "" {
 		f.problem = "What is red cannot be used. Leave it out to go on."
 	}
-	f.ready = known && d.plan != nil && !blocked && f.state == "" && f.problem == "" && f.nameNo == "" && f.folderNo == "" && f.stagingNo == ""
+	f.ready = known && d.plan != nil && !blocked && f.noSound == "" && f.state == "" && f.problem == "" && f.nameNo == "" && f.folderNo == "" && f.stagingNo == ""
 }
 
 // editName takes a name from the field. The form is not ready until update has looked at it:
@@ -603,9 +648,10 @@ type buildList struct {
 
 func baseName(path string) string { return filepath.Base(cleanup.Original(path)) }
 
-// buildSign is the line about the builds.
+// buildSign is the two lines about the builds.
 type buildSign struct {
-	text    string // "" for no builds.
+	text    string // How it goes, "" for no builds.
+	title   string // Of which title.
 	percent int    // -1 if nothing runs.
 	bad     bool
 }
@@ -645,13 +691,13 @@ func signOf(builds []building.Build) buildSign {
 		return buildSign{percent: -1}
 	case now == nil:
 		last := builds[len(builds)-1]
-		return buildSign{text: stateText(last) + ": " + last.Title, percent: -1, bad: last.State == building.Failed}
+		return buildSign{text: stateText(last), title: last.Title, percent: -1, bad: last.State == building.Failed}
 	}
 	word := stateText(*now)
-	if now.State == building.Placing { // The panel is narrow, and the title is to be seen.
+	if now.State == building.Placing { // The panel is narrow.
 		word = fmt.Sprintf("Moving %d%%", now.Percent)
 	}
-	s := buildSign{text: word + ": " + now.Title, percent: now.Percent}
+	s := buildSign{text: word, title: now.Title, percent: now.Percent}
 	if waiting > 0 {
 		s.text += fmt.Sprintf(" (%d more waiting)", waiting)
 	}
@@ -673,7 +719,7 @@ func whatNow(b building.Build) string {
 	if b.Changed {
 		return "What you changed about its versions meanwhile is still kept."
 	}
-	return "The originals can be marked now."
+	return "The originals can be marked for deletion now."
 }
 
 // originalsOf is the versions to mark now that a build is done.

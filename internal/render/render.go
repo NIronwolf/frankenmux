@@ -4125,6 +4125,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			browse(desk.form.id, desk.form.folder)
 		case key == keyBuildStaging:
 			browse(-desk.form.id, "")
+		case key == keyBuildPlaying:
+			if id := choice().playing; id != noTrack {
+				board.keep(id)
+				letLive(id.release)
+				saveChoices()
+				listReleases()
+				pollDesk()
+			}
 		case key >= keyLeaveOut:
 			desk.leaveOut(key)
 		}

@@ -100,7 +100,7 @@ nor has a build without the `imgui` tag.
 
 `?` or `/` fades the face of every button into its shortcut, and back. A tap switches; holding the
 key, or the `?` button, shows the shortcuts until it is let go. A list at the left edge of the picture
-names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Default` are shown only where the
+names the keys that have no button in sight. The keys on `Pick`, `Keep` and `Make default` are shown only where the
 key acts: on the versions left and right, and on the track that is heard.
 
 On Wayland a program is not told where its window is or how much of the display is free.
@@ -161,10 +161,10 @@ list needs the `imgui` tag.
 
 **Cleaning up.** In a comparison the card of the version in the main library has a golden edge, and each version has these buttons:
 
-- **Mark** marks it for deletion, and **Unmark** takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
+- **Mark for deletion**, and **Unmark** on a marked one, which takes that back. Nothing is deleted yet: the file gets `.deleteme` at the end of its name,
   so the mark is there after a restart and in any file manager. Marked versions are dimmed, say so in red, and keep their place in the list. **Del** does the same for the version on the
   right, and then the next one that is not marked comes to the right. Up and Down pass over marked ones; a click still shows them.
-- **Move to main library**, if there is a main library and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
+- **Move to main library** (**Move to main** where there is little room), if there is a main library and the version is not in it. It goes into the title's folder there, or into a new one. If its name is taken
   it gets ` (2)`, which is said. Between two disks or shares it is copied, compared with the original, and the original is then marked, not deleted.
   Moves run one after the other in the background; a line under the panel and under the list of titles shows how far the first is, with **Cancel**.
   Quitting meanwhile asks first. A file cannot be marked while it is being moved.
@@ -184,19 +184,22 @@ A log of all this is in the data directory. The rules are in [ADR 0005](decision
 
 - the parts in the order they get in the file: the picture, the sound with the default track first, commentaries, subtitles. Each has its version, format and group.
   What cannot be used has a red border and the reason, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
-- the name, which you can change. **Proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
+- the name, which you can change. **Use proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
 - the folder. The proposed one is the title's folder in the main library, as with **Move to main library**. Without a main library it is that of the version with the picture;
+- in red that the file would have no sound track, if a version has one and none is kept. A commentary alone does not count. **Build** stays off until one is kept.
+  **Add playing track** keeps the one in use in the Sound tab, playing or paused, and is there unless that is a commentary. If no version has a sound track the file is built without one, and nothing is said;
+- in amber that no subtitles are kept, though a version has some. The file can be built all the same;
 - about how large the file gets, how much room there is, and what the program warns of.
 
 The file is first built in the staging folder (`storage.staging_dir` in the settings, see [settings](settings.md)). If that cannot be used the form asks for another one and saves it.
 A version that is not lined up with the picked one yet is lined up while the form is open, and **Build** stays off until then.
 
-**Build** works in the background, one file after another, also those of a second window. You can go on with other titles. A line under the panel and under the list of titles shows how far it is. Click it for all
+**Build** works in the background, one file after another, also those of a second window. You can go on with other titles. Two lines under the panel and under the list of titles show how far it is, how many wait, and the title. Click them for all
 builds since the program was started, each with **Cancel** or what became of it. Until it has ended the versions it needs cannot be marked or moved. Quitting asks first. A build that fails or is cancelled
 leaves nothing behind, and what you kept is still kept.
 
 Each file is checked against the originals before it goes to its folder; see [merge](merge.md). Then nothing of the versions is kept any more, except of those where you changed what is kept since you pressed Build, and the list of builds
-has a **Mark** button for each of the other versions of the title, and **Play**, which opens the new file beside the version that its picture is from.
+has a **Mark for deletion** button for each of the other versions of the title, and **Play**, which opens the new file beside the version that its picture is from.
 Nothing is marked or deleted by itself. If the file went to a folder that is not in the list of titles, there are no such buttons.
 
 **Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has a form for Radarr's
@@ -256,15 +259,15 @@ Dolby Atmos and DTS:X have a tag of their own. Rest the mouse on a tag for what 
 what is kept is dark green.
 
 - Down, Up or a click selects a track, which is heard at once at the same moment of the video.
-  T flips between the last two.
-- G keeps the track or lets it go, Shift+G makes it the default. The first one kept is the
+  T or **Flip last two** flips between the last two.
+- G keeps the track or lets it go, Shift+G or **Make default** makes it the default. The first one kept is the
   default until then. What is kept is saved: see *Cleaning up*.
 - F and H move the track 10 ms earlier or later, with Shift 100 ms, with Alt 1 ms. Each track has
-  its own nudge, and Backspace removes it. It is hardly ever needed.
+  its own nudge, and Backspace or **Reset** removes it. It is hardly ever needed.
 - M or the loudspeaker in the row turns the sound off and on, - and = change the volume, in all panels.
 
 Commentaries are in a group of their own below all other tracks, again on a card per version, and have the tag *Commentary*. A track is one if the file marks it so or its
-title says so. Where that is wrong, select the track and use its button **This is a commentary** or **Not a commentary**; that is saved like what is kept.
+title says so. Where that is wrong, select the track and use its button **Mark as commentary** or **Unmark as commentary**; that is saved like what is kept.
 A commentary can be kept, but it cannot be the default.
 
 A track of another version is placed by the sync of the two pictures and nothing else, changes
@@ -287,7 +290,7 @@ up to 0.1 s at 1080p and 0.4 s at 2160p. A slower machine takes longer. A track 
 whether it is text or pictures, and the tags *Forced* and *SDH* (for the hard of hearing). *Separate file* is one that lies next to the video and whose name begins with
 the video's name, such as `Film.en.forced.srt`; language, forced and SDH are as that name says. Files ending in .srt, .ass, .ssa, .vtt, .sup, and .sub with or without .idx are listed.
 
-- None are shown until you choose some. Down, Up or a click shows a track over the picture at once. **Off** or O shows the picture without; Up from the first track gets there too.
+- None are shown until you choose some. Down, Up or a click shows a track over the picture at once. **Turn subtitles off** or O shows the picture without; Up from the first track gets there too.
 - T flips between the last two, Off included.
 - G keeps a track or lets it go. None is the default by itself: Shift+G makes it so, and the same again takes that back.
 - F, H and Backspace nudge as for sound.

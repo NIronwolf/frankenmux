@@ -133,7 +133,7 @@ func (s *session) startBuilds(o Options) (end func()) {
 // folderChannel is for what comes of session.choose.
 func folderChannel() chan picked { return make(chan picked, 1) }
 
-// markedOriginal is what became of a click on Mark in the list of builds.
+// markedOriginal is what became of a click on Mark for deletion in the list of builds.
 type markedOriginal struct {
 	path string
 	err  error

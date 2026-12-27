@@ -434,12 +434,12 @@ func TestRefused(t *testing.T) {
 			t.Errorf("planned %+v", j)
 		}
 	}
-	// Late, short and nothing at all is only said.
+	// Late and short is only said, and nothing at all is the business of who asks.
 	p := b.plan(Job{Picture: a, Sound: []Track{{File: ac3, Sync: offset(-6)}, {File: ac3, Sync: offset(6)}}})
 	if all := strings.Join(p.Warnings, "\n"); !strings.Contains(all, "begins 6 seconds after") || !strings.Contains(all, "ends 6 seconds before") {
 		t.Errorf("%q", p.Warnings)
 	}
-	if p := b.plan(Job{Picture: a}); len(p.Warnings) != 1 || p.Warnings[0] != "There is no sound in it" {
+	if p := b.plan(Job{Picture: a}); len(p.Warnings) != 0 {
 		t.Errorf("%q", p.Warnings)
 	}
 }

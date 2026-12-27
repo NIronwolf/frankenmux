@@ -165,8 +165,8 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	}
 	if buildShown.list.sign.text != "" {
 		here := imgui.CursorPos()
-		imgui.SetCursorPos(imgui.NewVec2(10*k, h-8*k-line-foot))
-		foot += line + gap
+		imgui.SetCursorPos(imgui.NewVec2(10*k, h-8*k-foot-signHigh()))
+		foot += signHigh() + gap
 		o.signLine(w - 20*k)
 		imgui.SetCursorPos(here)
 	}
@@ -580,7 +580,10 @@ func (o *overlay) title1(i int, k float32) bool {
 		draw.AddRectFilled(at, imgui.NewVec2(at.X+3*k, to.Y), imgui.ColorU32Vec4(amber))
 	}
 
-	done := barButton{label: "Done", key: keyDoneTitle, on: f.Done, name: "Done " + f.Key}
+	done := barButton{label: "Mark as done", key: keyDoneTitle, on: f.Done, room: "Mark as done", name: "Done " + f.Key}
+	if f.Done {
+		done.label = "Done"
+	}
 	if i == l.at {
 		done.shortcut = "D"
 	}
