@@ -88,6 +88,23 @@ func TestWholeFilmPictures(t *testing.T) {
 	}
 }
 
+// In a scene that B lacks, B holds its last picture before the cut, not the first after it.
+func TestWholeFilmHoldsBeforeCut(t *testing.T) {
+	a := FrameAlignment{Kind: WholeFilm, Map: &TimeMap{Scale: 1, Segments: []Segment{{0, 0}, {24, -4}}}}
+	var frames Timeline
+	for n := range 960 {
+		frames = append(frames, Frame{float64(n) / 24, float64(n+1) / 24})
+	}
+	for _, f := range []Timeline{nil, frames} {
+		s := Source{Frames: f, End: 40, FPS: 24}
+		for _, at := range []float64{20, 22, 23.95} {
+			if b, ok := a.Target([2]Source{s, s}, at); ok || math.Abs(b-479./24) > 1e-6 {
+				t.Errorf("A %g: B at %g, %t; want picture 479 and no match", at, b*24, ok)
+			}
+		}
+	}
+}
+
 // The inverse names, for every moment both files have, the moment it came from.
 func TestTimeMapInverse(t *testing.T) {
 	for _, m := range []TimeMap{

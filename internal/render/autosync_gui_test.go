@@ -273,6 +273,78 @@ func TestAutoSyncHoldsWhereBHasNothing(t *testing.T) {
 	})
 }
 
+// B stays on the picture at the edge while A is where B has none, also when the film goes
+// on there after a pause or a jump, and plays on once A is where B has pictures again: with a B that
+// starts 20 s later, and with one that lacks a scene. Hidden window, about ten seconds.
+//
+//	FRANKENMUX_GUI_SYNC=smoke go test -tags mpvgl ./internal/render -run TestAutoSyncHeldSideStays -v -count=1
+func TestAutoSyncHeldSideStays(t *testing.T) {
+	guiSampledEnabled(t)
+	path := syncGenerate(t, "drag-lands", testmedia.Spec{Width: 640, Height: 360, FPSNum: 24, FPSDen: 1, Frames: 24 * 40, VisualSync: true})
+	for _, c := range []struct {
+		name        string
+		segments    []timeline.Segment
+		at, jump    float64 // Two places where B has nothing,
+		end         float64 // where that ends,
+		edge, apart int     // B's picture meanwhile, and A's lead afterwards.
+	}{
+		{"starts later", []timeline.Segment{{From: 0, Shift: -20}}, 5, 12, 20, 0, 480},
+		{"lacks a scene", []timeline.Segment{{From: 0, Shift: 0}, {From: 24, Shift: -4}}, 20.5, 22, 24, 479, 96},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := timeline.TimeMap{Scale: 1, Segments: c.segments}
+			o := Options{Paths: [2]string{path, path}, IdentityCorrespondence: true, FrameAlignment: &timeline.FrameAlignment{Kind: timeline.WholeFilm, Map: &m}}
+			runAnchorExercise(t, o, func(r anchorRig) error {
+				to := func(at float64) error {
+					barSeek.Store(&barPlace{at, false})
+					return r.dispatch(keySeekTo, 0)
+				}
+				// still plays for half a second and expects A to move and B not to.
+				still := func(what string) error {
+					from := r.ids()
+					for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); {
+						if ids := r.ids(); ids[1] != c.edge || r.cs[1].get("pause") != "yes" {
+							return fmt.Errorf("%s: A at %.3f s, pictures %v, B pause=%s; want B held on %d", what, r.cs[0].framePTS(), ids, r.cs[1].get("pause"), c.edge)
+						}
+						if e := r.drive(5 * time.Millisecond); e != nil {
+							return e
+						}
+					}
+					if ids := r.ids(); ids[0] <= from[0] {
+						return fmt.Errorf("%s: A does not play, pictures %v", what, ids)
+					}
+					return nil
+				}
+				if e := to(c.at); e != nil {
+					return e
+				}
+				if ids := r.ids(); ids[1] != c.edge {
+					return fmt.Errorf("a jump to %.1f s shows pictures %v, want B on %d", c.at, ids, c.edge)
+				}
+				if e := errFirst(r.dispatch(32, 0), still("playing")); e != nil {
+					return e
+				}
+				if e := errFirst(r.dispatch(32, 0), r.assertPaused("while B is held"), r.dispatch(32, 0), still("resumed")); e != nil {
+					return e
+				}
+				if e := errFirst(to(c.jump), still("after a jump in playback")); e != nil {
+					return e
+				}
+				if e := errFirst(to(c.end-.5), r.waitFor(3*time.Second, "B to play again", func() bool { return r.cs[1].get("pause") == "no" })); e != nil {
+					return e
+				}
+				if e := errFirst(r.drive(500*time.Millisecond), r.dispatch(32, 0), r.drive(100*time.Millisecond)); e != nil {
+					return e
+				}
+				if ids := r.ids(); ids[0]-ids[1] != c.apart || ids[0] <= int(c.end*24) {
+					return fmt.Errorf("afterwards: pictures %v, want them %d apart", ids, c.apart)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 // statusLog collects the status strip's text through the statusHook seam.
 type statusLog struct {
 	mu   sync.Mutex

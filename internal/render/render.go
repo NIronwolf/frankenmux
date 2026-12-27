@@ -1626,6 +1626,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		return nil
 	}
+	// briefGap reports whether only A has the few pictures around a. B plays on over them:
+	// stopping it would cost more than the repair that follows them.
+	briefGap := func(a float64) bool {
+		return o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.WholeFilm && o.FrameAlignment.Map.Brief(a)
+	}
 	pause = func(v bool) error {
 		wasControlling := controlling
 		controlling = true
@@ -1657,6 +1662,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if e := settle(); e != nil {
 				return e
 			}
+			// follow has put B on its picture for this moment. If it has none it stays
+			// paused on the one at the edge, and service lets it go once it has one.
+			followerHeld = !solo && cs[1].noMatch && !briefGap(cs[0].framePTS())
 		}
 		s := "no"
 		if v {
@@ -1665,8 +1673,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		wasPlaying := stopped
 		for i := range cs {
 			wasPlaying = wasPlaying || cs[i].playing
-			if solo && i == 1 && !v {
-				continue
+			if (solo || followerHeld) && i == 1 && !v {
+				continue // It is paused already.
 			}
 			if e := cs[i].set("pause", s, false); e != nil {
 				return e
@@ -3105,10 +3113,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			cs[1].noMatch = !valid
 			// The hold is not taken while a repair runs: it already holds both clocks
 			// and seeks B to this same target, and its release keeps the hold.
-			// Over a few pictures only A has, B plays on: stopping it would cost more
-			// than the repair that follows them.
-			brief := !valid && o.FrameAlignment != nil && o.FrameAlignment.Kind == timeline.WholeFilm && o.FrameAlignment.Map.Brief(a)
-			if !valid && !brief && timeline.Finite(a) && !followerHeld && !repair.Active() {
+			if !valid && !briefGap(a) && timeline.Finite(a) && !followerHeld && !repair.Active() {
 				target, _ := pairTarget(a)
 				if e := cs[1].set("pause", "yes", false); e != nil {
 					return e

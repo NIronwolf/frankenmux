@@ -125,6 +125,9 @@ func (a FrameAlignment) Target(s [2]Source, reference float64) (float64, bool) {
 		// Judged at the middle of A's picture, so that rounded timestamps cannot tip
 		// the answer to a neighbour. B's own Offset plays no part.
 		at, ok := a.Map.At(reference + s[0].pictureLength(reference)/2)
+		if !ok {
+			at -= 2 * muxRounding // Or rounding makes it the first picture after the cut.
+		}
 		b := s[1]
 		b.Offset = 0
 		p, covered := b.Target(at)

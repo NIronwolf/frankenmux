@@ -78,6 +78,7 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   change of offset are checked by the picture numbers on both sides. And
   `TestAutoSyncHoldsWhereBHasNothing` (hidden, about ten seconds): B holds its picture
   over a scene only A has, and goes on with the right one afterwards.
+  `TestAutoSyncHeldSideStays` (hidden, about ten seconds): the same after a resume and a jump in playback there, also with a B that starts later.
   `TestAutoSyncAgain` (hidden, about five seconds): Shift+Y over a sync set by hand, and Backspace.
   And `TestWindowSizes` (visible, about ten seconds): the size at opening, Alt+1 to Alt+4,
   F11, Escape and Q, the percentage, and the automatic sync's progress and refusal over the
@@ -127,7 +128,7 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestRadarr` (visible, about 10 seconds, only with the `imgui` tag): the settings form, and what the panel and the list of final files say of
   a version and a built file, with the button that sets the film to unmonitored, against a Radarr made up for the test on this computer.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
-  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the three
+  `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the four
   `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm` and `TestRadarr`. The two unanchored diagnostics
   (`cadence-unanchored`, `retimed-unanchored`) must fail; in a tier their subtests
   pass only when `Run` reports `measurement failed`.
@@ -171,7 +172,7 @@ those stay visible.
 | `TestWindowSizes`, `TestManualSyncFullScreen`, `TestReleasePanel`, `TestSoundPanel`, `TestSubtitlesPanel`, `TestTransportRow`, `TestTransportDrag`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm`, `TestRadarr` | visible | the desktop decides real window sizes and full screen |
 | `TestComposedSync` `bframes`, `missing`, `cadence`, `cadence-trim`, `retimed`, `retimed-reverse`, `retimed-immediate` and the two unanchored diagnostics | hidden | control landings and composed-backbuffer identities; no timing, resize or fullscreen. `retimed`'s repair injection is an mpv seek |
 | `TestAnchorsInApp` (every case) | hidden | key injection and composed identities after each landing |
-| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync`, `TestDragLandsExactly` | hidden | composed picture identities after the sync, jumps, keys and through playback |
+| `TestAutoSyncInApp`, `TestAutoSyncHoldsWhereBHasNothing`, `TestAutoSyncHeldSideStays`, `TestManualSyncInApp`, `TestManualSyncTwoRates`, `TestReleasesInApp`, `TestReleasesDeclaredSync`, `TestDragLandsExactly` | hidden | composed picture identities after the sync, jumps, keys and through playback |
 | `TestAutoSyncAgain`, `TestSoundPlacing` | hidden | composed picture identities; the samples written by the audio output |
 | `TestSubtitlesPlacing` | hidden | the text the player shows, and its screenshot for picture subtitles; not the composed window |
 | `TestInitialLanding`, `TestPauseAtEOF` | hidden | startup ordering and the paused picture pair at EOF |
