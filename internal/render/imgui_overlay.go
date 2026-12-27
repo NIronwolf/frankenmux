@@ -287,6 +287,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 		o.init()
 	}
 	if o.fading(); o.failed || !o.dialogOpen() && o.bar.message == "" && !o.bar.manual && !o.bar.row && !o.bar.empty && !o.bar.browse && o.bar.info == ([2]releaseInfo{}) && o.outlined() == 0 && o.fade == 0 && panel == 0 {
+		o.pos.letGo()
 		o.groups.Store(nil)
 		o.taken.Store(nil)
 		o.steps.Store(nil)
@@ -365,7 +366,7 @@ func frankenmuxOverlayFrame(w, h, px, py, pw, ph, panel, strip, row C.int) {
 	case o.bar.row:
 		o.buildRow(0, float32(h-strip-row)/unit, float32(w-panel)/unit, tall, scale/unit)
 	default:
-		o.pos.held = false
+		o.pos.letGo()
 	}
 	if o.bar.message != "" && !o.bar.browse {
 		o.say(x, y, wide, scale/unit)

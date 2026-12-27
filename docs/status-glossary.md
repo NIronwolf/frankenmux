@@ -38,6 +38,7 @@ The third reads like
 | PACKET SERIAL EST | INDEX was counted from the file's own list of picture timestamps. It is still an estimate (EST): it is not read from the picture itself. |
 | CFR EST | INDEX was calculated as time times frame rate, assuming a steady frame rate (CFR, constant frame rate). Used until the file's picture list is ready, so it can be off if the file's timing is irregular. |
 | ALIGNING (UNVALIDATED) | You stepped or sought one side on its own. The pair is deliberately out of step and the program is not checking that A and B show the same content. Space resumes comparison using the pair you chose; Enter adopts it as the anchor and stays paused. |
+| MOVING (NOT MATCHED) | The position bar is being dragged. Each side shows a picture near that place that is quick to reach, and the two can be different moments. Let the bar go and both sides match again. |
 | PAIR WAIT | The window is holding the last good picture pair while a seek, step or correction settles. |
 | NO MATCH | B has no picture matching A's position, for example when B is shorter or lacks a scene. B holds its last picture until it has one again. |
 | PACKET INDEX FAILED: DECLARED CADENCE UNVERIFIED | The picture list could not be read and A and B have different frame rates, so the program keeps playing from the frame rates you declared on the command line without being able to check them. |

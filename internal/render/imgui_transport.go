@@ -29,6 +29,7 @@ const (
 type position struct {
 	at, long float64
 	aim      float64 // Where it was moved to, until the film is there; below 0 for none.
+	asked    float64 // The place the drag asked for last; below 0 before it moved.
 	held     bool
 	drawn    string  // The time in the last frame,
 	step     float64 // and how much of the film one pixel of the bar was.
@@ -45,6 +46,16 @@ func showPosition(at, long float64) {
 	p.at, p.long = at, long
 	if p.aim < 0 && ov.bar.row && (math.Abs(at-p.drawnAt) >= p.step || clock(at, long) != p.drawn) {
 		C.overlay_dirty()
+	}
+}
+
+// letGo ends the hold on the position bar: the film goes to exactly where it is.
+func (p *position) letGo() {
+	if p.held {
+		p.held = false
+		if p.aim >= 0 {
+			barSeek.Store(&barPlace{at: p.aim})
+		}
 	}
 }
 
@@ -319,12 +330,14 @@ func (o *overlay) positionBar(x0, y, x1, h, k float32) {
 	p := &o.pos
 	long := p.long
 	if !(long > 0) || math.IsInf(long, 0) {
+		p.letGo()
 		return // Not known yet.
 	}
 	full := clock(long, long)
 	time := imgui.CalcTextSize(full + " / " + full).X
 	x1 -= time + 10*k
 	if x1 <= x0 {
+		p.letGo()
 		return
 	}
 	imgui.SetCursorScreenPos(imgui.NewVec2(x0, y))
@@ -333,12 +346,20 @@ func (o *overlay) positionBar(x0, y, x1, h, k float32) {
 	placed("position", imgui.NewVec2(x0, y), imgui.NewVec2(x1, y+h))
 	unit := imgui.CurrentIO().DisplayFramebufferScale().X
 	p.step = long / float64((x1-x0)*unit)
-	p.held = imgui.IsItemActive()
-	if p.held || imgui.IsItemDeactivated() { // The last move can come with the release.
-		to := long * float64(max(0, min(1, (imgui.MousePos().X-x0)/(x1-x0))))
-		if p.aim < 0 || math.Abs(to-p.aim) >= p.step/2 {
-			p.aim = to
-			barSeek.Store(&to)
+	active := imgui.IsItemActive()
+	if active && !p.held {
+		p.held, p.asked = true, -1
+	}
+	if p.held { // The last move can come with the release.
+		if imgui.IsMousePosValid() { // Not when the pointer has left the window: the last place holds then.
+			p.aim = long * float64(max(0, min(1, (imgui.MousePos().X-x0)/(x1-x0))))
+		}
+		switch {
+		case !active:
+			p.letGo()
+		case imgui.IsMouseDragging(imgui.MouseButtonLeft) && (p.asked < 0 || math.Abs(p.aim-p.asked) >= p.step/2):
+			p.asked = p.aim
+			barSeek.Store(&barPlace{at: p.aim, rough: true})
 		}
 	}
 	at := p.at

@@ -75,8 +75,10 @@ the desktop's own way remains: Meta + drag to move, and Meta + drag with the mid
 **The row of controls.** Under the video: one picture back (held down it goes on back), play or pause, one picture forward
 (held down it plays, as the period key does), the position bar with the time, sync, mute, full screen and `?`.
 A button does what its key does, with Shift too. The bar and the time are those of the left video.
-A click on the bar jumps; a drag takes the video along as fast as both players can follow, always
-to the newest place. The padlock on the sync button is closed while a sync of the whole video is in force,
+A click on the bar jumps when the button is let go. While the bar is dragged both sides show the last keyframe
+(a picture stored whole, which needs no other one decoded before it) at or before the newest place, so the picture follows quickly; the two can be
+different moments, and the status says `MOVING (NOT MATCHED)`. Letting go makes one exact jump to that place, and both sides match again.
+A drag in playback stops it, and it goes on after the release. Any other control during a drag makes the exact jump first. The padlock on the sync button is closed while a sync of the whole video is in force,
 found automatically or locked by hand, and open otherwise. The button starts manual sync mode (Y), and in
 the mode it locks the pair (Enter); the three buttons at the left do nothing there, like their keys.
 In full screen, and in a window that the picture needs all of (see *Window size*), the row shows over the lower edge of the picture when the mouse moves and goes

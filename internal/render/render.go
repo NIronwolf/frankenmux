@@ -794,6 +794,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// With the automatic sync the plain keys move both files, so holding the
 	// forward key plays the pair until it is released.
 	pairHold := false
+	// loose is set while the position bar is dragged: each side then shows a keyframe near
+	// looseAt, and the two need not match. The pair is paused; looseResume is whether it plays
+	// again afterwards. Only landDrag ends it, with an exact seek.
+	loose, looseAt, looseResume := false, 0., false
 	var hand manualSync // Manual sync mode.
 	var pause func(bool) error
 	var backlog inputBacklog
@@ -1686,7 +1690,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				// (Windows) or a core that reached EOF first (mixed rates) can
 				// leave a paused pair one picture apart. A is the reference, so
 				// restore B the same way paused controls do.
-				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && !solo && valid && !matched {
+				if matched, valid := pairMatches(cs[0].framePTS(), cs[1].framePTS()); !aligning && !loose && !solo && valid && !matched {
 					if e := follow(); e != nil {
 						return e
 					}
@@ -1727,6 +1731,52 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return pause(false)
 		}
 		return nil
+	}
+	// dragTo shows a picture of each side near p of the left film, for a bar that is still
+	// being dragged. A keyframe needs no other picture decoded before it, and neither side
+	// waits for where the other one landed.
+	dragTo := func(p float64) error {
+		controlling = true
+		defer func() { controlling = false }()
+		if aligning {
+			if e := adoptPair(); e != nil {
+				return e
+			}
+		}
+		if !loose {
+			looseResume = !paused && !pairHold
+			loose, pairHold, paused = true, false, true
+			looseAt = p
+			if e := pause(true); e != nil {
+				return e
+			}
+		}
+		looseAt = p
+		if e := cs[0].cmd("seek", fmt.Sprint(p), "absolute+keyframes"); e != nil {
+			return e
+		}
+		if !solo {
+			at, _ := cs[0].mapping().Target(p + cs[0].offset)
+			target, covered := pairTarget(at)
+			cs[1].noMatch = !covered
+			if e := cs[1].cmd("seek", strconv.FormatFloat(target, 'f', 9, 64), "absolute+keyframes"); e != nil {
+				return e
+			}
+		}
+		if e := settle(); e != nil {
+			return e
+		}
+		for i := range cs {
+			cs[i].rebase(cs[i].pts())
+		}
+		return nil
+	}
+	// landDrag ends a drag, if there is one, with the one exact seek to p.
+	landDrag := func(p float64) error {
+		if loose {
+			loose, paused = false, !looseResume
+		}
+		return seek(p)
 	}
 	step := func(back bool) error {
 		controlling = true
@@ -2225,6 +2275,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// from service, never inside a control (setSync is not re-entered).
 	var pollSound func() error // Set below.
 	pollTiming := func() error {
+		if loose {
+			return nil // Some of it goes by the pair on screen. It waits for the end of the drag.
+		}
 		for drained := false; !drained; {
 			select {
 			case m := <-sampledCh:
@@ -3219,6 +3272,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				lines = append(lines, fmt.Sprintf("Shown at %d%%", int(math.Round(float64(C.picture_percent())))))
 			case aligning:
 				lines = append(lines, "Moved apart from the left one")
+			case loose:
+				lines = append(lines, "Not matched while the bar is dragged")
 			case !valid:
 				lines = append(lines, "It has no picture for this moment")
 			default:
@@ -3256,13 +3311,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			busy := controlling || cs[0].completionPending || cs[1].completionPending || cs[0].seeking || cs[1].seeking || cs[0].commandPending || cs[1].commandPending
 			// Missing coverage must progress with its explicit no-match status. A
 			// covered but mismatched pair stays private while pumps/repair continue.
-			pairOff = !busy && !aligning && valid && !matched
+			apart := aligning || loose // Shown though they do not match.
+			pairOff = !busy && !apart && valid && !matched
 			pairWaiting = busy || pairOff
-			if aligning {
+			if apart {
 				useFrontB, useFrontA = false, false
 			}
 			shown = !pairWaiting
-			if !busy && (aligning || matched || !valid) {
+			if !busy && (apart || matched || !valid) {
 				if !useFrontA {
 					if cs[0].serial != frontSerial[0] {
 						pairPresented[0]++
@@ -3292,6 +3348,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			status := displayStatus("A", cs[0].mapping(), frontPTS[0], af, am, as, ak) + "\n" + second
 			if aligning {
 				status += " ALIGNING (UNVALIDATED)"
+			} else if loose {
+				status += " MOVING (NOT MATCHED)"
 			} else if pairWaiting {
 				status += " PAIR WAIT"
 			} else if !valid {
@@ -3305,7 +3363,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if tag := timing.verified(); mode != syncTimestamp && mode != syncAuto && tag != "" && !o.Measure {
 				readout += " (" + tag + ")"
 			}
-			if solo || alone {
+			if solo || alone || loose {
 				readout = ""
 			}
 			status += statusNote + "\n" + readout
@@ -3317,7 +3375,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				bar.full, bar.help = full, help.on
 				bar.over = C.row_over() != 0
 				bar.row = !bar.over || help.on || pointerActive()
-				bar.playing, bar.muted = !paused || pairHold || tapResume, board.muted
+				bar.playing, bar.muted = !paused || pairHold || tapResume || loose && looseResume, board.muted
 				if !solo { // The sound panel is not about the picture.
 					if bar.areas[0] = cs[0].area; !alone {
 						bar.areas[1] = cs[1].area
@@ -3333,7 +3391,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if hand.on {
 				fps, _ := nativeFPS(1)
-				bar.moved = movedText(movedNow(frontPTS), fps)
+				pair := frontPTS
+				if loose { // As far as they will be apart again when the bar is let go.
+					pair[1], _ = pairTarget(cs[0].mapping().ObservedStart(pair[0]))
+				}
+				bar.moved = movedText(movedNow(pair), fps)
 				if rates, ok := paceRates(); ok {
 					bar.rates, bar.pace = rates, paceOf(syncSpeed(o.FrameAlignment), rateOfB, rates)
 				}
@@ -4288,6 +4350,12 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if key != 0 {
 			onPicture.dismiss()
 		}
+		if loose && key != 0 && key != keySeekTo && !isUIKey(key) {
+			// Every other control starts from a pair that matches.
+			if e := landDrag(looseAt); e != nil {
+				return e
+			}
+		}
 		if key != 0 && key != 46 && key != keyEscape {
 			tapResume = false
 		}
@@ -4343,7 +4411,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 		case keySeekTo:
 			if to := barSeek.Swap(nil); to != nil {
-				e = seek(*to)
+				if to.rough {
+					e = dragTo(to.at)
+				} else {
+					e = landDrag(to.at)
+				}
 			}
 		case 262, 263:
 			seconds := []float64{5, 60}[side] // Shift: a minute.
@@ -4780,7 +4852,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if time.Now().After(nextTitle) || key != 0 {
 			nextTitle = time.Now().Add(250 * time.Millisecond)
 			state := "playing"
-			if paused {
+			if loose {
+				state = "moving"
+			} else if paused {
 				state = "paused"
 			}
 			s := fmt.Sprintf("%s | A PTS %.3f | B PTS %.3f | decoder requested %s A %s/%s B %s/%s", state, cs[0].framePTS(), cs[1].framePTS(), o.HWDec, cs[0].decoder[0], cs[0].decoder[2], cs[1].decoder[0], cs[1].decoder[2])

@@ -48,7 +48,7 @@ func TestClock(t *testing.T) {
 // The newest place wins, and a clicked button comes before it.
 func TestBarSeek(t *testing.T) {
 	for _, v := range []float64{1, 2, 3} {
-		barSeek.Store(&v)
+		barSeek.Store(&barPlace{at: v})
 	}
 	buttonKeys <- 32
 	if k := clickedKey(); k != 32 {
@@ -57,7 +57,7 @@ func TestBarSeek(t *testing.T) {
 	if k := clickedKey(); k != keySeekTo {
 		t.Errorf("then %d, want the bar", k)
 	}
-	if to := barSeek.Swap(nil); to == nil || *to != 3 {
+	if to := barSeek.Swap(nil); to == nil || to.at != 3 {
 		t.Errorf("the bar asks for %v, want 3", to)
 	}
 	if k := clickedKey(); k != 0 {

@@ -42,10 +42,16 @@ func (p *peek) release(now time.Time) {
 	}
 }
 
-// barSeek is the place in the left film that the position bar was last moved to. Only
+// barPlace is a place in the left film that the position bar asks for.
+type barPlace struct {
+	at    float64
+	rough bool // The bar is still being dragged: a picture near it will do.
+}
+
+// barSeek is the place that the position bar was last moved to. Only
 // the newest one counts, and the playback loop takes the next when it is done with the
 // one before, so a drag never piles up seeks.
-var barSeek atomic.Pointer[float64]
+var barSeek atomic.Pointer[barPlace]
 
 // clock is a time as people write it, with hours if long has them.
 func clock(seconds, long float64) string {
