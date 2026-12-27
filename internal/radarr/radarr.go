@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package radarr asks Radarr whether it would replace a file with one like the other versions
-// of its film, and sets a film to unmonitored when the person asks for that (issue 154). It is
+// of its film, and sets a film to unmonitored when the person asks for that (issue 154). It has
+// Radarr rescan a film whose files this program changed (issue 182). It is
 // off until its address and API key are entered. Everything is asked in the background.
 package radarr
 
@@ -64,6 +65,13 @@ type Radarr struct {
 	config  Config
 	answers map[string]*entry
 	*connection
+	waiting []change // For the rescan, until timer.
+	timer   *time.Timer
+	failure string
+	closed  bool
+
+	quiet   time.Duration
+	sending sync.Mutex // Held during a rescan.
 }
 
 // connection is what goes with one address and key.
@@ -85,7 +93,7 @@ type connection struct {
 // Open reads the settings in a directory. An error is only for the person to know.
 func Open(dir string) (*Radarr, error) {
 	c, err := readConfig(dir)
-	r := &Radarr{dir: dir}
+	r := &Radarr{dir: dir, quiet: usualQuiet}
 	r.use(c)
 	if err != nil {
 		err = fmt.Errorf("%s cannot be read, so Radarr is off", filepath.Join(dir, FileName))
@@ -101,12 +109,6 @@ func (r *Radarr) use(c Config) {
 	r.config, r.answers = c, map[string]*entry{}
 	r.connection = &connection{client: newClient(c), stopped: map[int]bool{}}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
-}
-
-func (r *Radarr) Close() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cancel()
 }
 
 func (r *Radarr) Config() Config {
@@ -153,12 +155,7 @@ func (r *Radarr) Ask(file string, others []string) Answer {
 	if !r.config.On {
 		return Answer{}
 	}
-	var names []string
-	for _, p := range others {
-		if n := nameOf(p); n != nameOf(file) && !slices.Contains(names, n) {
-			names = append(names, n)
-		}
-	}
+	names := otherNames(file, others)
 	if len(names) == 0 {
 		return Answer{}
 	}
@@ -241,6 +238,16 @@ func nameOf(path string) string {
 	return head + rest
 }
 
+// otherNames is the names of the others that are not that of the file, each once.
+func otherNames(file string, others []string) (names []string) {
+	for _, p := range others {
+		if n := nameOf(p); n != nameOf(file) && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 func (k *connection) ask(file string, others []string) (Answer, error) {
 	k.one.Lock()
 	defer k.one.Unlock()
@@ -314,6 +321,9 @@ var (
 	tmdbID = regexp.MustCompile(`(?i)\btmdb(?:id)?[-=]([0-9]+)`)
 )
 
+// unknownFilm is that Radarr does not have the film.
+type unknownFilm struct{ error }
+
 // find finds the film: by an ID in the name of the file or its folder or those of the others,
 // else by title and year.
 func (k *connection) find(file string, others []string) (film, error) {
@@ -330,7 +340,7 @@ func (k *connection) find(file string, others []string) (film, error) {
 	if year > 0 {
 		title += fmt.Sprintf(" (%d)", year)
 	}
-	unknown := fmt.Errorf("Radarr does not know this film: %s.", cmp.Or(title, nameOf(file)))
+	unknown := unknownFilm{fmt.Errorf("Radarr does not know this film: %s.", cmp.Or(title, nameOf(file)))}
 	switch {
 	case tmdb > 0:
 		var found []film

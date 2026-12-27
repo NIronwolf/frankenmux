@@ -48,6 +48,13 @@ func (l *Library) Folder(path string, create bool) (dir string, made bool, err e
 	return cleanup.Folder(t, path, create)
 }
 
+// Placed takes a final file into the list that was just put into its folder.
+func (l *Library) Placed(path string) {
+	l.Check([]string{path})
+	t, _, _ := l.title(path)
+	l.tell(t, path)
+}
+
 // Beside is the other files of the title that a file belongs to: the versions, and those
 // that are marked. listed is false if the file is in none of the person's folders.
 func (l *Library) Beside(path string) (versions, marked []File, listed bool) {

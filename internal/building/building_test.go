@@ -23,13 +23,14 @@ type bench struct {
 	lib                    *titles.Library
 	queue                  *Queue
 	library, staging, a, b string
+	placed                 chan string   // What the library told of.
 	gate                   chan struct{} // A finished file leaves the staging folder when this has something.
 }
 
 func newBench(t *testing.T) *bench {
-	b := &bench{T: t, library: t.TempDir(), staging: t.TempDir(), gate: make(chan struct{}, 9)}
+	b := &bench{T: t, library: t.TempDir(), staging: t.TempDir(), gate: make(chan struct{}, 9), placed: make(chan string, 9)}
 	other, state := t.TempDir(), t.TempDir()
-	b.lib = titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: filepath.Join(state, "data"), Cache: state, Rename: func(from, to string) error {
+	b.lib = titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: filepath.Join(state, "data"), Cache: state, Changed: func(path string, _ []string) { b.placed <- path }, Rename: func(from, to string) error {
 		if strings.HasPrefix(from, b.staging) {
 			<-b.gate
 		}
@@ -190,6 +191,10 @@ func TestQueue(t *testing.T) {
 		t.Error("nothing was changed")
 	}
 	b.until("in the list", func() bool { p, _ := b.lib.Places([]string{done.Path()}); return p[0].Main })
+	// The cancelled ones and the one that failed are not among them.
+	if len(b.placed) != 2 || <-b.placed != b.queue.Builds()[3].Path() || <-b.placed != done.Path() {
+		t.Error("told of other files than the two in their places")
+	}
 	b.empty(b.staging)
 	if now := b.lib.Kept([]string{b.a, b.b}); !reflect.DeepEqual(now, make([]titles.Keep, 2)) {
 		t.Errorf("still kept: %+v", now)

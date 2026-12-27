@@ -25,6 +25,7 @@ type Fake struct {
 	Reads     map[string]FakeRead // By a part of the name.
 	Upgrades  bool
 	Propers   string
+	Refuse    bool // Commands, with an error of its own.
 }
 
 // FakeRead is what it reads in a name.
@@ -44,7 +45,7 @@ func NewFake(key string) *Fake {
 // Do changes something while it runs.
 func (f *Fake) Do(change func()) { f.mu.Lock(); defer f.mu.Unlock(); change() }
 
-// Requests is what it was asked, without the body but for a PUT.
+// Requests is what it was asked, with the body of a PUT or POST.
 func (f *Fake) Requests() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.requests) }
 
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +62,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		return m{"id": 7, "title": "Amber Road", "year": 1999, "imdbId": "tt9900001", "tmdbId": 990001, "monitored": f.Monitored, "qualityProfileId": 4}
 	}
 	var out any
+	status := http.StatusOK
 	switch path := strings.TrimPrefix(r.URL.Path, "/api/v3/"); {
 	case r.Method == http.MethodPut && path == "movie/editor":
 		var body json.RawMessage
@@ -68,6 +70,16 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		line += " " + string(body)
 		f.Monitored = false
 		out = []m{movie()}
+	case r.Method == http.MethodPost && path == "command":
+		var body json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		line += " " + string(body)
+		if f.Refuse {
+			w.WriteHeader(http.StatusInternalServerError)
+			break
+		}
+		status = http.StatusCreated
+		out = m{"id": 31, "name": "RescanMovie", "status": "queued"}
 	case r.Method != http.MethodGet:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	case path == "system/status":
@@ -111,6 +123,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.requests = append(f.requests, line)
 	if out != nil {
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
 		if err := json.NewEncoder(w).Encode(out); err != nil {
 			fmt.Println("fake Radarr:", err)
 		}

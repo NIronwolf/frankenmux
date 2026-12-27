@@ -177,8 +177,9 @@ func (c *client) status(ctx context.Context) (string, error) {
 	return out + ".", nil
 }
 
-// unmonitor is the only call that changes something in Radarr: this one film is no longer
-// monitored. Nothing else about it is sent, so nothing else can change.
+// unmonitor and rescan are the only calls that are more than a question.
+
+// unmonitor has this one film no longer monitored. Nothing else about it is sent, so nothing else can change.
 func (c *client) unmonitor(ctx context.Context, id int) error {
 	var now []film
 	body := struct {
@@ -190,6 +191,25 @@ func (c *client) unmonitor(ctx context.Context, id int) error {
 	}
 	if len(now) != 1 || now[0].ID != id || now[0].Monitored {
 		return errors.New("Radarr does not say that the film is unmonitored now. Look there.")
+	}
+	return nil
+}
+
+// rescan has Radarr look at the files of this one film again. It answers once that is in its
+// queue. Without the film's number it would rescan all of them.
+func (c *client) rescan(ctx context.Context, id int) error {
+	var queued struct {
+		ID int `json:"id"`
+	}
+	body := struct {
+		Name string `json:"name"`
+		Film int    `json:"movieId"`
+	}{"RescanMovie", id}
+	if err := c.do(ctx, usualWait, http.MethodPost, "command", nil, body, &queued); err != nil {
+		return err
+	}
+	if queued.ID == 0 {
+		return errNotRadarr
 	}
 	return nil
 }

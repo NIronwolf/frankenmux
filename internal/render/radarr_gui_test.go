@@ -56,7 +56,7 @@ func TestRadarr(t *testing.T) {
 	if _, err := store.Modify(t.Context(), func(s *settings.Settings) error { return s.SetValue("storage.staging_dir", staging) }); err != nil {
 		t.Fatal(err)
 	}
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state},
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state, Changed: films.Changed},
 		titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
 	defer lib.Close()
 
@@ -66,12 +66,12 @@ func TestRadarr(t *testing.T) {
 	var form buildForm
 	var list buildList
 	places := map[string]barRect{}
-	lists := 0
+	lists, message := 0, ""
 	browseHook = func(s browseState) { mu.Lock(); defer mu.Unlock(); shown = s; lists++ }
 	placeHook = func(n string, r barRect) {
 		mu.Lock()
 		defer mu.Unlock()
-		places[n], panel, form, list = r, ov.panel, buildShown.form, buildShown.list
+		places[n], panel, form, list, message = r, ov.panel, buildShown.form, buildShown.list, ov.bar.message
 	}
 	var status statusLog
 	statusHook, holdInject = status.add, true
@@ -224,8 +224,18 @@ func TestRadarr(t *testing.T) {
 		return a.State == radarr.Replaces && len(a.Details) == 3 && strings.Contains(a.Details[0], "score 1050 (MERGED +1000)")
 	})
 	time.Sleep(300 * time.Millisecond)
-	if slices.ContainsFunc(fake.Requests(), func(r string) bool { return !strings.HasPrefix(r, "GET ") }) {
-		t.Fatalf("changed by itself: %q", fake.Requests())
+	const put, post = `PUT /api/v3/movie/editor {"movieIds":[7],"monitored":false}`, `POST /api/v3/command {"name":"RescanMovie","movieId":7}`
+	changes := func() (out []string) {
+		for _, r := range fake.Requests() {
+			if !strings.HasPrefix(r, "GET ") {
+				out = append(out, r)
+			}
+		}
+		return
+	}
+	until("a rescan for the new file", func() bool { return slices.Contains(changes(), post) })
+	if got := changes(); !slices.Equal(got, []string{post}) {
+		t.Fatalf("changed by itself: %q", got)
 	}
 	click("Stop Radarr")
 	until("unmonitored", func() bool { return list.rows[0].radarr.State == radarr.Unmonitored })
@@ -241,16 +251,18 @@ func TestRadarr(t *testing.T) {
 	until("the verdict again", func() bool { return panel.radarr.State == radarr.Replaces })
 	click("Stop Radarr")
 	until("unmonitored from here", func() bool { return panel.radarr.State == radarr.Unmonitored })
-	var changes []string
-	for _, r := range fake.Requests() {
-		if !strings.HasPrefix(r, "GET ") {
-			changes = append(changes, r)
-		}
+	if got := changes(); !slices.Equal(got, []string{post, put, put}) {
+		t.Errorf("changes: %q", got)
 	}
-	const put = `PUT /api/v3/movie/editor {"movieIds":[7],"monitored":false}`
-	if !slices.Equal(changes, []string{put, put}) {
-		t.Errorf("changes: %q", changes)
-	}
+
+	// A rescan that fails is said over the picture, and in the list of titles.
+	fake.Do(func() { fake.Refuse = true })
+	const failed = "Radarr will find the changed files at its daily rescan."
+	films.Changed(filepath.Join(library, one), nil)
+	until("the failure over the picture", func() bool { return strings.HasSuffix(message, failed) })
+	back()
+	films.Changed(filepath.Join(library, one), nil)
+	until("the failure in the list", func() bool { return strings.HasSuffix(shown.line, failed) })
 	injectKey(keyQuit, 1, 0)
 	if e := <-done; e != nil {
 		t.Fatal(e)

@@ -209,7 +209,7 @@ func (q *Queue) build(b *build) (folder string, err error) {
 		}
 		return "", err
 	}
-	q.lib.Check([]string{file.Path})
+	q.lib.Placed(file.Path)
 	changed := q.lib.LetGo(b.job.Kept)
 	q.mu.Lock()
 	b.Changed = changed

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +264,63 @@ func TestCheck(t *testing.T) {
 	if _, err := l.Mark(at[0].File); err != nil {
 		t.Error(err)
 	}
+}
+
+// What is told of changed files: only of those in the main library, under their names now.
+func TestChanged(t *testing.T) {
+	state, lib, recycle := t.TempDir(), t.TempDir(), t.TempDir()
+	a := put(t, lib, "Amber Road (1999)/Amber Road (1999) 1.mkv", "one")
+	b := put(t, recycle, "Amber Road (1999) 2.mkv", "two")
+	c := put(t, recycle, "Amber Road (1999) 3.mkv", "three")
+	var r reader
+	o := r.options(state)
+	var told []string
+	var beside int
+	o.Changed = func(path string, others []string) { told, beside = append(told, path), len(others) }
+	l := Open(o)
+	defer l.Close()
+	l.Start()
+	for _, f := range []Folder{{lib, Movies, true}, {recycle, Movies, false}} {
+		if err := l.Put("", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settled(t, l)
+	file := func(path string) File { at, _ := l.Places([]string{path}); return at[0].File }
+	check := func(what string, want ...string) {
+		t.Helper()
+		if !slices.Equal(told, want) || len(want) > 0 && beside < 2 {
+			t.Errorf("%s: told %q beside %d, want %q", what, told, beside, want)
+		}
+		told = nil
+	}
+	must := func(f File, err error) File {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	must(l.Unmark(must(l.Mark(file(c)))))
+	check("outside")
+	l.Move(file(b))
+	in := filepath.Join(lib, "Amber Road (1999)", filepath.Base(b))
+	if m := ended(t, l, 1); m.Err != nil {
+		t.Fatal(m.Err)
+	}
+	check("moved there", in)
+	m := must(l.Mark(file(a)))
+	check("marked", m.Path)
+	must(l.Unmark(m))
+	check("unmarked", a)
+	m = must(l.Mark(file(a)))
+	told = nil
+	if d := l.Delete(t.Context(), []Marked{l.View().Marked[0]}); d[0].Err != nil {
+		t.Fatal(d[0].Err)
+	}
+	check("deleted", m.Path)
+	l.Placed(put(t, lib, "Amber Road (1999)/Amber Road (1999) final.mkv", "final"))
+	check("placed", filepath.Join(lib, "Amber Road (1999)", "Amber Road (1999) final.mkv"))
 }
 
 // A final file can come to a folder that the walk has passed already (issue 183).

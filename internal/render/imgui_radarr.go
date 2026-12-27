@@ -58,7 +58,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 			imgui.EndDisabled()
 		}
 		text(textBright, "Radarr")
-		wrapped(textDim, "Says whether Radarr would replace the file that you chose with another version. It changes nothing in Radarr until you press the button for that, which sets this one film to unmonitored.")
+		wrapped(textDim, "Says whether Radarr would replace the file that you chose with another version. It changes nothing in Radarr until you press the button for that, which sets this one film to unmonitored. When this program has changed a file in the main library, it asks Radarr to rescan that film.")
 		labels := 90 * k
 		from := imgui.CursorScreenPos()
 		pushField(k)

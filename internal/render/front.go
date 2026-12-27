@@ -459,6 +459,11 @@ func (s *session) browse(o *Options, b *browser) error {
 		for _, e := range s.endedBuilds() {
 			b.message, b.until = buildEnded(e), time.Now().Add(3*noticeDuration)
 		}
+		if s.radarr != nil && time.Now().After(b.until) {
+			if text := s.radarr.Failure(); text != "" {
+				b.message, b.until = text, time.Now().Add(3*noticeDuration)
+			}
+		}
 		changed := b.refresh()
 		changed = b.words(time.Now()) || changed || key != 0 || fresh
 		if bar.help != help.on || fresh {

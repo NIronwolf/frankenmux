@@ -89,6 +89,9 @@ type Options struct {
 	Probe func(ctx context.Context, path string) (media.Source, error)
 	Look  func(ctx context.Context, path string) (string, error)
 	Warn  func(string)
+	// Changed is told of each file in the main library that this program has placed, renamed
+	// or deleted, under its name now, with the other files of its title. It must not wait.
+	Changed func(path string, others []string)
 	// Rename is in place of the system's, for tests.
 	Rename func(from, to string) error
 }

@@ -311,3 +311,86 @@ func TestReplaces(t *testing.T) {
 		}
 	}
 }
+
+const rescanOne = `POST /api/v3/command {"name":"RescanMovie","movieId":7}`
+
+func soon(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !cond(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+func TestRescan(t *testing.T) {
+	f, r := start(t)
+	r.quiet = 100 * time.Millisecond
+	// Several changes of one film, and one of a film that Radarr does not have.
+	r.Changed("/films/Cold River (2001)/Cold River (2001).mkv", nil)
+	r.Changed(web+".deleteme", []string{bluray, merged})
+	r.Changed("/films/Weg/Der Weg (1999).mkv", []string{"/new/Der Weg (1999) {tmdb-990001}.mkv"})
+	r.Changed(merged, []string{web + ".deleteme"})
+	if got := f.Requests(); len(got) != 0 {
+		t.Errorf("at once: %q", got)
+	}
+	soon(t, "no rescan", func() bool { return puts(f) != nil })
+	time.Sleep(3 * r.quiet)
+	if got := puts(f); !slices.Equal(got, []string{rescanOne}) || r.Failure() != "" {
+		t.Errorf("sent %q", got)
+	}
+	// A later change is another request. A failure is said once.
+	f.Do(func() { f.Refuse = true })
+	r.Changed(merged, nil)
+	said := ""
+	soon(t, "no failure", func() bool { said = r.Failure(); return said != "" })
+	if !strings.HasPrefix(said, "Radarr has a problem of its own") || !strings.HasSuffix(said, "daily rescan.") || r.Failure() != "" {
+		t.Error(said)
+	}
+	if got := puts(f); len(got) != 2 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+func TestRescanAtTheEnd(t *testing.T) {
+	f, r := start(t)
+	r.Changed(merged, nil)
+	r.Close()
+	if got := puts(f); !slices.Equal(got, []string{rescanOne}) {
+		t.Errorf("sent %q", got)
+	}
+	r.Changed(web, nil)
+	if r.waiting != nil {
+		t.Error("taken after the end")
+	}
+
+	// One that does not answer does not hold the program up.
+	hang := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-hang }))
+	defer slow.Close()
+	defer close(hang)
+	_, r = start(t)
+	if err := r.Save(Config{On: true, Address: slow.URL, Key: key}); err != nil {
+		t.Fatal(err)
+	}
+	r.Changed(web, nil)
+	began := time.Now()
+	r.Close()
+	if d := time.Since(began); d > quitWait+time.Second {
+		t.Errorf("closing took %v", d)
+	}
+}
+
+func TestNoRescanWhileOff(t *testing.T) {
+	f, r := start(t)
+	c := r.Config()
+	c.On = false
+	if err := r.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	r.Changed(web, nil)
+	r.Close()
+	if got := f.Requests(); len(got) != 0 {
+		t.Errorf("asked: %q", got)
+	}
+}

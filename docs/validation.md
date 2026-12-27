@@ -125,8 +125,8 @@ Each tier is one process. Its modes run as subtests and share the generated medi
   And `TestBuildForm` (visible, about 20 seconds, only with the `imgui` tag): a final file built through the form from two generated versions with an offset, with
   the staging folder asked for, a refused track, wrong and taken names, a cancelled build, another title and the question before quitting meanwhile, and
   the originals markable only afterwards; and that the form waits for the sync. The system's folder chooser is replaced.
-  And `TestRadarr` (visible, about 10 seconds, only with the `imgui` tag): the settings form, and what the panel and the list of final files say of
-  a version and a built file, with the button that sets the film to unmonitored, against a Radarr made up for the test on this computer.
+  And `TestRadarr` (visible, about 30 seconds, only with the `imgui` tag): the settings form, and what the panel and the list of final files say of
+  a version and a built file, with the button that sets the film to unmonitored, the rescan after the build and the line when one fails, against a Radarr made up for the test on this computer.
 - **all**: every `TestComposedSync` mode, every `TestAnchorsInApp` case,
   `TestInitialLanding`, `TestPauseAtEOF`, the three sampled-timing tests, the four
   `TestAutoSync...` tests, `TestWindowSizes`, the three `TestManualSync...` tests, the three `TestRelease...` tests, the two `TestSound...` tests, `TestTransportRow`, `TestTransportDrag`, `TestDragLandsExactly`, `TestHeldSteps`, `TestSplitFollows`, `TestInfoOverFilm`, `TestDropFiles`, `TestBrowseTitles`, `TestCleanUp`, `TestBuildForm` and `TestRadarr`. The two unanchored diagnostics

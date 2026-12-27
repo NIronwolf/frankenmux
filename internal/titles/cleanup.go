@@ -49,7 +49,9 @@ func (l *Library) Mark(f File) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	return l.replace(f, now), nil
+	first := l.replace(f, now)
+	l.tell(t, now.Path)
+	return first, nil
 }
 
 // Unmark takes the mark off again.
@@ -58,7 +60,22 @@ func (l *Library) Unmark(f File) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	return l.replace(f, now), nil
+	first := l.replace(f, now)
+	t, _, _ := l.title(now.Path)
+	l.tell(t, now.Path)
+	return first, nil
+}
+
+// tell has Options.Changed know of a changed file, if that is in the main library.
+func (l *Library) tell(t cleanup.Title, path string) {
+	if l.o.Changed == nil || t.Main == "" || !within(t.Main, path) {
+		return
+	}
+	others := slices.Clone(t.Marked)
+	for _, f := range t.Versions {
+		others = append(others, f.Path)
+	}
+	l.o.Changed(path, others)
 }
 
 var (
@@ -85,6 +102,7 @@ func (l *Library) move(ctx context.Context, f File, progress func(cleanup.Progre
 	}
 	if m.File.Path != "" {
 		l.follow(shown(f), m.File)
+		l.tell(t, m.File.Path)
 	}
 	return m, err
 }
@@ -108,6 +126,7 @@ func (l *Library) Delete(ctx context.Context, files []Marked) []Deleted {
 		}
 		if err == nil {
 			l.replace(f.File)
+			l.tell(t, f.Path)
 		}
 		out[i].Err = err
 	}

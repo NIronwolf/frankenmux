@@ -298,15 +298,16 @@ func run() error {
 			config, configErr := settings.ResolveDir(configDir)
 			data, dataErr := store.ResolveDir("")
 			if err := errors.Join(err, configErr, dataErr); err == nil {
-				o.Titles = titles.Open(titles.WithCache(c, titles.Options{Config: config, Data: data, Cache: dir, Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux: titles:", m) }}))
-				defer o.Titles.Close()
-				st := settings.NewStore(config)
-				o.Settings = &st
+				// Before the titles, so that it is closed after them and hears of their last change.
 				var radarrErr error
 				if o.Radarr, radarrErr = radarr.Open(config); radarrErr != nil {
 					fmt.Fprintln(os.Stderr, "frankenmux:", radarrErr)
 				}
 				defer o.Radarr.Close()
+				o.Titles = titles.Open(titles.WithCache(c, titles.Options{Config: config, Data: data, Cache: dir, Changed: o.Radarr.Changed, Warn: func(m string) { fmt.Fprintln(os.Stderr, "frankenmux: titles:", m) }}))
+				defer o.Titles.Close()
+				st := settings.NewStore(config)
+				o.Settings = &st
 			} else {
 				fmt.Fprintln(os.Stderr, "frankenmux: no list of titles:", err)
 			}

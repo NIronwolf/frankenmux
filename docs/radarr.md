@@ -1,7 +1,7 @@
 # Radarr
 
 What the program asks Radarr, and how it decides whether a file would be replaced
-(`internal/radarr`, issue #154). What the person sees is in [build](build.md).
+(`internal/radarr`, issue #154), and what it tells Radarr about changed files (issue #182). What the person sees is in [build](build.md).
 
 ## What is compared
 
@@ -38,13 +38,33 @@ film's own profile:
 With upgrades off only a proper or repack counts. Left out: Radarr does not take a proper by
 itself for a file of more than a week, though a search still does.
 
+## After a change
+
+When this program has placed, moved, marked, unmarked or deleted a file in the main library, it asks
+Radarr to rescan that film: `POST /api/v3/command` with `{"name":"RescanMovie","movieId":N}`.
+Otherwise Radarr would judge the film by the old file until its own rescan, once a day by default.
+
+- It is sent 5 seconds after the last change, once for each film. Quitting sends what is waiting,
+  but waits no longer than 2 seconds for it.
+- The film is found as above. For one that Radarr does not know nothing is sent or said.
+- A failure is said in one line and not tried again. The daily rescan finds the change. The same goes for a
+  change during a rescan that is still running, as Radarr does not queue the same one twice.
+- Radarr looks only in the film's folder as it has it. What it does there are its own rules: with *Unmonitor
+  Deleted Movies* on it unmonitors a film whose file is gone, as at its daily rescan.
+- The program asks for no search. Radarr's rescan starts one only for a film that was just added there
+  with a search and not scanned yet.
+- Media servers are not told. They find changes by their own scans.
+
+This was read in the source of Radarr 7.1.2 (`RescanMovieCommand`, `CommandController`,
+`DiskScanService`). It has been tried only with the made-up Radarr of the tests.
+
 ## Requests
 
 - All in the background, with a timeout of 8 seconds (30 for the list of films). Answers are
   kept for the session; one that could not be had is asked for again after 30 seconds.
   Saving the form forgets all of them, which is the way to ask again after a change in Radarr.
-- The only write is `PUT /api/v3/movie/editor` with one film's number and `monitored: false`,
-  after a click. Radarr's answer must say that the film is unmonitored.
+- There are two writes. One is the rescan above. The other is `PUT /api/v3/movie/editor` with one film's number
+  and `monitored: false`, after a click. Radarr's answer must say that the film is unmonitored.
 - The key goes in the `X-Api-Key` header to the address that was entered and nowhere else: no
   redirect is followed and no proxy is used. It is in no message.
 - Address and key are in `radarr.json` in the config directory, readable by this user only

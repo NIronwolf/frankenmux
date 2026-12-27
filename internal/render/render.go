@@ -3988,6 +3988,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if s.radarr == nil || known == nil || time.Since(verdictAt) < 100*time.Millisecond {
 			return
 		}
+		if word.active(time.Now()) == "" {
+			if text := s.radarr.Failure(); text != "" {
+				word.post(time.Now(), text)
+			}
+		}
 		verdictAt = time.Now()
 		now := radarrView{}
 		if i := inMainLibrary(rows); i >= 0 {
