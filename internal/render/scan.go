@@ -4,11 +4,12 @@ package render
 import (
 	"context"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	gosync "sync"
 	"time"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // The full scan (probe in probe.go) reads every packet. It is optional once the
@@ -203,7 +204,7 @@ func probeBackground(ctx context.Context, path string, playing func() bool, stat
 	if e != nil {
 		return source{}, e
 	}
-	cmd := exec.CommandContext(ctx, "ffprobe", fullScanArgs(path)...)
+	cmd := tool.Command(ctx, "ffprobe", fullScanArgs(path)...)
 	out, e := cmd.StdoutPipe()
 	if e != nil {
 		return source{}, e

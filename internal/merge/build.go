@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Where a track came from is in these tags of it in the new file.
@@ -164,7 +164,7 @@ func (p *Plan) write(ctx context.Context, path string, progress func(Progress)) 
 	for i, c := range covers {
 		name := fmt.Sprintf("%s.cover%d", path, i)
 		coverFiles = append(coverFiles, name)
-		if err := run(exec.CommandContext(ctx, ffmpegCommand, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", "file:"+c.file.Path,
+		if err := run(tool.Command(ctx, ffmpegCommand, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", "file:"+c.file.Path,
 			"-map", "0:"+strconv.Itoa(c.Index), "-c", "copy", "-f", "image2pipe", "file:"+name)); err != nil {
 			return fmt.Errorf("The cover could not be copied: %w", err)
 		}

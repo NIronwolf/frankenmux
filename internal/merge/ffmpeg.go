@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Tests replace this.
@@ -87,7 +88,7 @@ func (r rawProbe) nth(kind string, n int) (stream, bool) {
 
 func ffprobe(ctx context.Context, path string, into any, args ...string) error {
 	args = append([]string{"-v", "error", "-of", "json"}, args...)
-	out, err := output(exec.CommandContext(ctx, "ffprobe", append(args, "-i", "file:"+path)...))
+	out, err := output(tool.Command(ctx, "ffprobe", append(args, "-i", "file:"+path)...))
 	if err != nil {
 		return err
 	}
@@ -225,7 +226,7 @@ func piped(ctx context.Context, args []string, in io.Reader, heard io.Writer, re
 	if heard != nil {
 		level, to = "level+warning", io.MultiWriter(&said, heard)
 	}
-	cmd := exec.CommandContext(ctx, ffmpegCommand, append([]string{"-hide_banner", "-nostdin", "-v", level}, args...)...)
+	cmd := tool.Command(ctx, ffmpegCommand, append([]string{"-hide_banner", "-nostdin", "-v", level}, args...)...)
 	cmd.Stdin, cmd.Stderr = in, to
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -248,7 +249,7 @@ func piped(ctx context.Context, args []string, in io.Reader, heard io.Writer, re
 // decoding runs ffmpeg to decode something, and returns how many pictures there were and what it
 // complained about.
 func decoding(ctx context.Context, args []string) (pictures int, said string, err error) {
-	cmd := exec.CommandContext(ctx, ffmpegCommand, append([]string{"-hide_banner", "-nostdin", "-v", "error"}, args...)...)
+	cmd := tool.Command(ctx, ffmpegCommand, append([]string{"-hide_banner", "-nostdin", "-v", "error"}, args...)...)
 	var out bytes.Buffer
 	var complaints tail
 	cmd.Stdout, cmd.Stderr = &out, &complaints

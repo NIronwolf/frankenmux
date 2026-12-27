@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // PopRates are the picture rates sync pops are made at, as fractions.
@@ -35,7 +36,7 @@ func SyncPop(ctx context.Context, rate [2]int, seconds int, dir string) (string,
 	if err := writePops(sound, num, den, every, seconds); err != nil {
 		return "", fmt.Errorf("sync pop: %w", err)
 	}
-	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y",
+	out, err := tool.Command(ctx, "ffmpeg", "-v", "error", "-y",
 		"-f", "lavfi", "-i", fmt.Sprintf("color=black:s=1920x1080:r=%d/%d", num, den),
 		"-f", "s16le", "-ar", fmt.Sprint(popSampleRate), "-ac", "2", "-i", sound,
 		"-vf", fmt.Sprintf(`drawbox=c=white:t=fill:enable='gt(n\,0)*not(mod(n\,%d))',format=yuv420p`, every),

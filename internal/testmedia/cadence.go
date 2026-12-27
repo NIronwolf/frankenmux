@@ -5,9 +5,10 @@ package testmedia
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // CadenceVariant preserves the input's burned-in picture codes. Retimed changes
@@ -26,7 +27,7 @@ func CadenceVariant(ctx context.Context, input, dir string, retimed bool) (strin
 	if retimed {
 		args = append(args[:len(args)-1], "-af", "atempo=1.0427083333333333", "-c:a", "pcm_s16le", output)
 	}
-	if out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
+	if out, err := tool.Command(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("cadence fixture: %w: %s", err, out)
 	}
 	return output, nil

@@ -10,12 +10,13 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Transition is how a shot begins.
@@ -347,11 +348,11 @@ func GenerateShots(ctx context.Context, l ShotList, v Variant, dir string) (stri
 		return "", ShotTruth{}, err
 	}
 	truth, _ := l.Truth(v)
-	version, err := exec.CommandContext(ctx, "ffmpeg", "-version").Output()
+	version, err := tool.Command(ctx, "ffmpeg", "-version").Output()
 	if err != nil {
 		return "", truth, err
 	}
-	enc, _ := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+	enc, _ := tool.Command(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
 	if !strings.Contains(string(enc), "libx264") {
 		return "", truth, fmt.Errorf("%w: libx264 required for shot fixtures", ErrUnsupported)
 	}
@@ -388,7 +389,7 @@ func GenerateShots(ctx context.Context, l ShotList, v Variant, dir string) (stri
 			defer func() { <-sem }()
 			args := []string{"-hide_banner", "-loglevel", "error", "-y", "-filter_complex", s.graph + "[v]", "-map", "[v]", "-frames:v", strconv.Itoa(s.frames),
 				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-bf", "0", "-pix_fmt", "yuv420p", "-threads", "1", "-f", "h264", filepath.Join(tmp, fmt.Sprintf("%05d.h264", i))}
-			if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
+			if out, e := tool.Command(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
 				errs[i] = fmt.Errorf("shot segment %d: %w: %s", i, e, out)
 			}
 		}()
@@ -412,7 +413,7 @@ func GenerateShots(ctx context.Context, l ShotList, v Variant, dir string) (stri
 	}
 	output := filepath.Join(tmp, "output.mkv")
 	args = append(args, "-c:v", "copy", output)
-	if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
+	if out, e := tool.Command(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
 		return "", truth, fmt.Errorf("ffmpeg mux: %w: %s", e, out)
 	}
 	if j, e := json.MarshalIndent(truth, "", "  "); e == nil {

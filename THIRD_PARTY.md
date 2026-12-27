@@ -112,7 +112,7 @@ freely, subject to the following restrictions:
 
 ## Bundled binaries
 
-Windows releases will bundle libmpv and FFmpeg. Record each binary's version, build source, license text, and source offer or link here as required by [ADR 0001](docs/decisions/0001-license.md).
+`scripts/windows-app.ps1` puts libmpv, FFmpeg and their DLLs from MSYS2 beside the program, with `licenses/packages.txt` for the versions, sources and licenses. Nothing of it is in this repository apart from license texts in `packaging/licenses`. Windows releases will bundle libmpv and FFmpeg. Record each binary's version, build source, license text, and source offer or link here as required by [ADR 0001](docs/decisions/0001-license.md).
 
 ## Test media
 

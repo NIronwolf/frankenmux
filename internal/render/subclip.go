@@ -9,11 +9,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	gosync "sync"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Getting the subtitles out of a video (issue 158). mpv could open the video a second time
@@ -210,7 +211,7 @@ func hasPackets(path string) (bool, error) {
 
 // copySubtitles copies all tracks of a separate file.
 func copySubtitles(ctx context.Context, file, out string) (ended, some bool, err error) {
-	b, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", "file:"+file,
+	b, err := tool.Command(ctx, "ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", "file:"+file,
 		"-map", "0:s", "-c", "copy", "-f", "matroska", "-y", "file:"+out).CombinedOutput()
 	if err != nil {
 		os.Remove(out)
@@ -221,7 +222,7 @@ func copySubtitles(ctx context.Context, file, out string) (ended, some bool, err
 }
 
 func runClip(ctx context.Context, args []string, to float64) (ended bool, err error) {
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd := tool.Command(ctx, "ffmpeg", args...)
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	in, err := cmd.StdinPipe()

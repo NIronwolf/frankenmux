@@ -522,9 +522,11 @@ func (d *buildDesk) show(c buildChoice) {
 	f.ready = known && d.plan != nil && !blocked && f.state == "" && f.problem == "" && f.nameNo == "" && f.folderNo == "" && f.stagingNo == ""
 }
 
+// editName takes a name from the field. The form is not ready until update has looked at it:
+// it would take an Enter that build then drops.
 func (d *buildDesk) editName(s string) {
 	if s != d.form.name {
-		d.form.name, d.nameEdited = s, true
+		d.form.name, d.nameEdited, d.form.ready = s, true, false
 	}
 }
 
@@ -538,7 +540,7 @@ func (d *buildDesk) proposed() {
 
 func (d *buildDesk) editFolder(s string) {
 	if s = strings.Trim(strings.TrimSpace(s), `"'`); s != d.form.folder {
-		d.form.folder, d.folderEdited = s, true
+		d.form.folder, d.folderEdited, d.form.ready = s, true, false
 	}
 }
 

@@ -511,6 +511,28 @@ know. Keep the UCRT64 DLLs discoverable through PATH; `imgui` adds `libstdc++-6.
 resolved through GLFW. See [Windows runtime evidence](runtime-windows.md) for
 native build results and remaining owner checks.
 
+### A folder to start by a double click
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-app.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-app.ps1 -Install
+```
+
+Run either with the PATH of the build above (Go and the UCRT64 `bin`). The first makes `dist\frankenmux`: the program,
+`ffmpeg`, `ffprobe`, the DLLs they need by their import tables, and the license texts. The folder works anywhere, without MSYS2.
+The program looks for `ffmpeg` and `ffprobe` beside itself first and then in the PATH.
+
+The second makes the same folder and puts it at `%LOCALAPPDATA%\Programs\frankenmux`, the one place for the latest build on this
+computer, instead of the build there. It adds `frankenmux` to the Start menu and registers that program under "Open with". It needs no administrator.
+While the program there is running it stops with a message and changes nothing. Settings, decisions and the cache are in other folders and stay.
+
+The script builds with `-H windowsgui`, so no console window opens. Started from a terminal the program still prints there,
+but the prompt comes back at once, because Windows shells do not wait for such a program. Redirected output works as usual, and PowerShell waits when it is piped:
+`frankenmux.exe --version | Out-String`.
+
+Some MSYS2 packages come without their license text. The script warns about each that has none in `packaging/licenses/<name>.txt` either.
+Such a folder is for your own use only until the text is there.
+
 ### Open with on Windows
 
 ```sh
@@ -520,8 +542,8 @@ bin/frankenmux.exe --unregister-open-with
 
 The first offers the program, where it is now, under "Open with" for video files; the second takes that back. Both write
 only to the user's own part of the registry and leave the default player alone. Registering also removes the entry that the
-program made under its old name, `frankenmux-wipe.exe`. Started from there, the program needs
-its DLLs, `ffmpeg` and `ffprobe` in the PATH of the user, not only in that of the MSYS2 shell. Windows starts it once for each
+program made under its old name, `frankenmux-wipe.exe`. Started from there, a program that is not in a
+[folder with everything it needs](#a-folder-to-start-by-a-double-click) needs its DLLs, `ffmpeg` and `ffprobe` in the PATH of the user, not only in that of the MSYS2 shell. Windows starts it once for each
 selected file, with `--open-with`: the first waits until no other has come for a second and opens
 all of them in one window, in the order of their names. They find each other through small files in `opening` in the cache directory.
 

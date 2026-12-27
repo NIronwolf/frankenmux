@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 const (
@@ -111,7 +111,7 @@ func (f *finder) read(ctx context.Context, src *file, from, length float64) (*cl
 }
 
 func (f *finder) decode(ctx context.Context, src *file, from, length float64, hwaccel string) (*clip, error) {
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-copyts",
+	cmd := tool.Command(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-copyts",
 		"-hwaccel", hwaccel, "-threads", strconv.Itoa(threads), "-ss", strconv.FormatFloat(from, 'f', 3, 64), "-t", strconv.FormatFloat(length, 'f', 3, 64), "-i", src.path,
 		"-map", "0:v:0", "-vf", fmt.Sprintf("sidedata=mode=delete,showinfo=checksum=0,scale=%d:%d:flags=area,format=gray", wide, high),
 		"-fps_mode", "passthrough", "-f", "rawvideo", "-")

@@ -6,10 +6,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // AudioTrack describes one synthetic audio stream. Codec is an ffmpeg encoder
@@ -89,7 +90,7 @@ func GenerateTracks(ctx context.Context, name string, s TracksSpec, dir string) 
 	if s.Width < 16 || s.Height < 16 || s.Width%2 != 0 || s.Height%2 != 0 || s.Seconds < 1 || len(s.Audio) > 8 || len(s.Subtitles) > 8 {
 		return "", fmt.Errorf("invalid tracks spec")
 	}
-	enc, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+	enc, err := tool.Command(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
 	if err != nil {
 		return "", err
 	}
@@ -193,7 +194,7 @@ func GenerateTracks(ctx context.Context, name string, s TracksSpec, dir string) 
 	args = append(args, "-map_metadata:g", "-1", "-t", secs)
 	output := filepath.Join(tmp, "output.mkv")
 	args = append(args, output)
-	if out, e := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
+	if out, e := tool.Command(ctx, "ffmpeg", args...).CombinedOutput(); e != nil {
 		return "", fmt.Errorf("ffmpeg: %w: %s", e, out)
 	}
 	path := filepath.Join(dir, name+".mkv")

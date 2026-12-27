@@ -121,6 +121,9 @@ func TestBuildDeskShows(t *testing.T) {
 		t.Errorf("taken: %+v", d.form)
 	}
 	d.editName("U.mkv")
+	if d.form.ready {
+		t.Error("ready with a name that was not looked at yet")
+	}
 	if d.show(parts()); d.form.nameNo != "" || !d.form.ready {
 		t.Errorf("another name: %+v", d.form)
 	}

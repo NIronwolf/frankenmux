@@ -11,10 +11,11 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Frame code layout: one band at the top of the picture holding CodeCells
@@ -133,7 +134,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	if count == 0 {
 		return "", fmt.Errorf("empty selection")
 	}
-	version, err := exec.CommandContext(ctx, "ffmpeg", "-version").Output()
+	version, err := tool.Command(ctx, "ffmpeg", "-version").Output()
 	if err != nil {
 		return "", err
 	}
@@ -147,8 +148,8 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	if st, e := os.Stat(path); e == nil && st.Size() > 0 {
 		return path, nil
 	}
-	enc, _ := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
-	filters, _ := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-filters").Output()
+	enc, _ := tool.Command(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+	filters, _ := tool.Command(ctx, "ffmpeg", "-hide_banner", "-filters").Output()
 	codec := "ffv1"
 	if strings.Contains(string(enc), "libx264") {
 		codec = "libx264"
@@ -248,7 +249,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	}
 	output := filepath.Join(tmp, "output.mkv")
 	args = append(args, "-t", fmt.Sprintf("%.9f", float64(count*s.FPSDen)/float64(s.FPSNum)), output)
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd := tool.Command(ctx, "ffmpeg", args...)
 	cmd.Dir = tmp
 	if out, e := cmd.CombinedOutput(); e != nil {
 		if s.HDR10Plus {
@@ -258,7 +259,7 @@ func Generate(ctx context.Context, s Spec, dir string) (string, error) {
 	}
 	if s.HDR10Plus {
 		// An x265 built without HDR10+ ignores dhdr10-info and still succeeds.
-		probe, e := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v", "-read_intervals", "%+#3", "-show_frames", "-show_entries", "frame=stream_index:frame_side_data_list", "-of", "json", "file:"+output).Output()
+		probe, e := tool.Command(ctx, "ffprobe", "-v", "error", "-select_streams", "v", "-read_intervals", "%+#3", "-show_frames", "-show_entries", "frame=stream_index:frame_side_data_list", "-of", "json", "file:"+output).Output()
 		if e != nil || !strings.Contains(string(probe), "HDR10+") {
 			return "", fmt.Errorf("%w: libx265 did not embed HDR10+ metadata", ErrUnsupported)
 		}

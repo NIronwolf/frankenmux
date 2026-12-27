@@ -21,6 +21,7 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/subfiles"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 	"maps"
 	"math"
 	"os"
@@ -436,11 +437,11 @@ func run(o Options, startupOnly bool) error {
 	if o.Diag {
 		v := uint64(C.mpv_client_api_version())
 		fmt.Printf("libmpv API %d.%d path=%s\n", v>>16, v&65535, C.GoString(C.library_path()))
-		p, e := exec.LookPath("ffmpeg")
+		p, e := exec.LookPath(tool.Find("ffmpeg"))
 		if e != nil {
 			return e
 		}
-		b, e := exec.Command(p, "-version").Output()
+		b, e := tool.Command(context.Background(), p, "-version").Output()
 		if e != nil {
 			return e
 		}

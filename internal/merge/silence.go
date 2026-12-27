@@ -13,9 +13,10 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os/exec"
 	"slices"
 	"strconv"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // Where a version has nothing for the picture, its sound gets silent packets that ffmpeg makes in the
@@ -77,12 +78,12 @@ func silent(ctx context.Context, s stream, long float64) (out silence, ok bool, 
 		out.codec = append(out.codec, "-frame_size", strconv.Itoa(sizes[i]))
 	}
 	// Encoders quietly take the nearest thing that they can do, so look at what came out.
-	made, err := output(exec.CommandContext(ctx, ffmpegCommand, slices.Concat([]string{"-hide_banner", "-nostdin", "-v", "error"},
+	made, err := output(tool.Command(ctx, ffmpegCommand, slices.Concat([]string{"-hide_banner", "-nostdin", "-v", "error"},
 		out.input(), []string{"-map", "0"}, out.output(0), []string{"-strict", "-2", "-f", "matroska", "-"})...))
 	if err != nil {
 		return out, false, ctx.Err()
 	}
-	probe := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-of", "json", "-show_streams", "-i", "pipe:0")
+	probe := tool.Command(ctx, "ffprobe", "-v", "error", "-of", "json", "-show_streams", "-i", "pipe:0")
 	probe.Stdin = bytes.NewReader(made)
 	text, err := output(probe)
 	if err != nil {

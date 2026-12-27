@@ -9,8 +9,8 @@ import (
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 	"math"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -62,7 +62,7 @@ func probe(ctx context.Context, path string) (source, error) {
 	if e != nil {
 		return source{}, e
 	}
-	b, e := exec.CommandContext(ctx, "ffprobe", fullScanArgs(path)...).Output()
+	b, e := tool.Command(ctx, "ffprobe", fullScanArgs(path)...).Output()
 	if e != nil {
 		return source{}, e
 	}
@@ -163,7 +163,7 @@ var soundInTest bool
 // displaySize is the size a file is shown at, with square pixels, and its title if it has one. It reads only
 // stream headers; it does not wait for the packet index.
 func displaySize(ctx context.Context, path string) (int, int, string) {
-	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio:format_tags=title", "-of", "json", path).Output()
+	b, err := tool.Command(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio:format_tags=title", "-of", "json", path).Output()
 	if err != nil {
 		return 0, 0, ""
 	}

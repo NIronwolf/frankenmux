@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // ffprobeCommand is the executable Probe runs. Tests replace it.
@@ -45,7 +47,7 @@ func Probe(ctx context.Context, path string) (Source, error) {
 	if err != nil {
 		return Source{}, err
 	}
-	cmd := exec.CommandContext(ctx, ffprobeCommand,
+	cmd := tool.Command(ctx, ffprobeCommand,
 		"-v", "error", "-hide_banner",
 		"-print_format", "json",
 		"-show_program_version", "-show_format", "-show_streams", "-show_chapters",
@@ -121,7 +123,7 @@ func frameArgs(abs string) []string {
 }
 
 func probeFrames(ctx context.Context, abs string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, ffprobeCommand, frameArgs(abs)...)
+	cmd := tool.Command(ctx, ffprobeCommand, frameArgs(abs)...)
 	var stdout cappedBuffer
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -153,7 +155,7 @@ func warnings(stderr string) []string {
 // FFprobeVersion returns the version string of the ffprobe that Probe would
 // run, in the same form as Source.FFprobeVersion. It reads no media.
 func FFprobeVersion(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, ffprobeCommand,
+	cmd := tool.Command(ctx, ffprobeCommand,
 		"-v", "error", "-hide_banner", "-print_format", "json", "-show_program_version")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout

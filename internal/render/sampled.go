@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/tool"
 )
 
 // The sampled check reads packet timestamps in a few short windows instead of
@@ -240,7 +240,7 @@ type ffprobeRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 func runFFprobe(ctx context.Context, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "ffprobe", args...)
+	cmd := tool.Command(ctx, "ffprobe", args...)
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
 	if err != nil {
