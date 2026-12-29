@@ -39,6 +39,9 @@ const (
 	keyMarkRelease = 4000
 )
 
+// noStaging is said where no final file can be built.
+const noStaging = "There is no folder for final files yet: it is in the settings, in the list of titles"
+
 // dropAnother is said while there is only one release.
 const dropAnother = "DROP ANOTHER FILE TO COMPARE WITH"
 

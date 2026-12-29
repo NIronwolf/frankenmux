@@ -97,7 +97,7 @@ a pause. How far they fade is a setting, from 0 (gone) to 100 (no fade), and rem
 **What is playing.** I, or **Info**, shows a card over the picture for each of the two files, the left one at the upper left and the right one at the
 upper right, and hides them again: the version's number, the file's name and folder, and a table with source, edition, picture size, HDR, codec, bit rate, picture rate, file size and sound,
 where each side is (time and picture number), its speed if that is not its own, the size on screen, how the right side is
-synced to the left one, and warnings about a file's picture timing. What is clearly better than on the other side is underlined. The left card also names the sound track that is heard and the version it
+synced to the left one, and warnings about a file's picture timing. What is clearly better than in every other version is underlined, by the rules of *Pick the best*. The left card also names the sound track that is heard and the version it
 comes from, with `(off)` or `(not heard)` while it is silent. The panels of the sound and the subtitles show one picture, so it is that one alone; the latter also names the subtitles that are shown. It works in full
 screen and in manual sync mode too. The cards lie over the picture where there is no room beside it: neither the window nor the picture changes its size, and the mouse goes through. In a small window they have smaller text.
 While they are there, the empty part of the window is gray, and black bars that are part of a file are hatched (see *Which black is in the file*).
@@ -227,6 +227,18 @@ This works for files in your folders. For others the buttons are off until their
 paused if it was, with the same versions on the left and right if they are still there.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
 
+**Pick the best.** The button in the card *Final file so far*, or P on each of the three pages, picks what is clearly the best, so that only the rest is left to decide by eye. It does nothing until you press it.
+
+- Picture: the higher resolution, and HDR rather than none. Only where both are level and the codec is the same does the picture's own bit rate count. Pictures with their black bars cut off have
+  the same resolution as those with them.
+- Sound, for each language: lossless rather than not, and more channels. The bit rate does not count. The first one kept is the default, if there is no default yet.
+- A difference of 5 % or less is none.
+- Where the facts disagree (one has the higher resolution, another has HDR), are alike or are not known, that part stays open, and the line below the picture says why: *Left open: picture (1 has the higher resolution, 2 has HDR).*
+- What you picked or kept is never replaced: a picked picture stays, and a language with a kept track is left alone. Commentaries, subtitles and tracks without a language are left alone too.
+- A version marked for deletion does not count, and no mark is set or taken away. One Ctrl+Z takes all of it back.
+
+The same rules (`internal/render/best.go`) decide what is underlined on the cards. There the first sound track is compared with those of the other versions in its language, and the bit rate only between the two versions on screen.
+
 **Undo and redo.** The buttons **Undo** and **Redo** are in the row under the picture, over the list of titles, in *View files* and on the page with the marked files; Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) do the same.
 They take back, and do again, what you chose: the picked picture, kept tracks with the default and what you said about commentaries, marks for deletion, which version is on which side, and a title marked as done.
 A line says what was undone, and pointing at a button says what it would do.
@@ -243,7 +255,7 @@ A line says what was undone, and pointing at a button says what it would do.
 - Leaving a comparison waits until a mark on its way, and an undo asked for, are done.
 - The last 100 steps are kept, until the program is closed.
 
-**Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked. It opens a page in the place of the comparison. A film that plays is paused, and goes on when you come back.
+**Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked; Ctrl+B does the same. It opens a page in the place of the comparison. A film that plays is paused, and goes on when you come back.
 At the left is the form, at the right a long strip of film with what goes into the file: stills of the picked picture, the sound tracks beside it and the subtitles below, each in the color of its version and with its number.
 Point at a part in the form and it lights up on the film, and the other way round. The form has
 

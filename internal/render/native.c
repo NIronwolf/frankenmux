@@ -796,8 +796,8 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
     on_close(w);
     return;
   }
-  int undo = undo_key(letter_key(key, scancode), mods);
-  enqueue_key(undo ? undo : key, undo ? 0 : mods);
+  int with_ctrl = ctrl_key(letter_key(key, scancode), mods);
+  enqueue_key(with_ctrl ? with_ctrl : key, with_ctrl ? 0 : mods);
 }
 #ifdef FRANKENMUX_IMGUI
 // A step button is its key, held down for as long as it is pressed.

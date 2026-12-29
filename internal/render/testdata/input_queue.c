@@ -40,10 +40,11 @@ int main(void) {
   enqueue_key(HELP_UP, 0); assert(dequeue_key() == HELP_UP && HELP_UP > ALT_DIGIT + 348);
   enqueue_key(71, 4); assert(dequeue_key() == 71);
   for (int i=0; i<1000; i++) { enqueue_key(46, i%2); assert(dequeue_key() == (46 | ((i%2)<<16))); }
-  // Undo and redo, by the letter: 90 is Z and 89 is Y; 1 is Shift, 2 Ctrl, 4 Alt.
-  assert(undo_key(90, 2) == UNDO && undo_key(90, 3) == REDO && undo_key(89, 2) == REDO);
-  assert(!undo_key(90, 0) && !undo_key(90, 1) && !undo_key(89, 0) && !undo_key(89, 1) && !undo_key(89, 3));
-  assert(!undo_key(90, 6) && !undo_key(89, 6) && !undo_key(88, 2));
+  // Undo, redo and the form, by the letter: 90 is Z, 89 is Y and 66 is B; 1 is Shift, 2 Ctrl, 4 Alt.
+  assert(ctrl_key(90, 2) == UNDO && ctrl_key(90, 3) == REDO && ctrl_key(89, 2) == REDO);
+  assert(!ctrl_key(90, 0) && !ctrl_key(90, 1) && !ctrl_key(89, 0) && !ctrl_key(89, 1) && !ctrl_key(89, 3));
+  assert(!ctrl_key(90, 6) && !ctrl_key(89, 6) && !ctrl_key(88, 2));
+  assert(ctrl_key(66, 2) == BUILD && !ctrl_key(66, 0) && !ctrl_key(66, 3) && !ctrl_key(66, 6));
   // Bursts queue all press modifiers before any control is dispatched. Repeat
   // across ring wrap; unlike the single-event loop this exercises backlog.
   for (int burst=0; burst<12; burst++) {

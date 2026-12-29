@@ -27,7 +27,7 @@ func boardKeys(b barState, alone bool) (rows [][]boardKey, others []boardKey) {
 	arrows, sideways, shift, del := "", "5 seconds. Shift: 1 minute", "", ""
 	page := "Picture panel"
 	if !b.manual {
-		set(map[string]string{"Space": "Play, pause", ",": "One picture back", ".": "One picture forward", "Tab": "Next panel. Shift: back", "L": "Loupe. Shift: left one"})
+		set(map[string]string{"Space": "Play, pause", ",": "One picture back", ".": "One picture forward", "Tab": "Next panel. Shift: back", "L": "Loupe. Shift: left one", "P": "Pick the best"})
 		if b.titles {
 			set(map[string]string{"B": "List of titles"})
 		}
@@ -93,6 +93,7 @@ func boardKeys(b barState, alone bool) (rows [][]boardKey, others []boardKey) {
 	if !b.manual {
 		add("Ctrl+Z", "Undo")
 		add("Ctrl+Y", "Redo")
+		add("Ctrl+B", "Build final file")
 	}
 	add("Del", del)
 	add("F11", "Full screen")

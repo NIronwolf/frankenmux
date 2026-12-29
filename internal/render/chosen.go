@@ -69,36 +69,6 @@ func languageLetters(tag string) string {
 	return strings.ToUpper(code)
 }
 
-// best is what a version has that is better than in every other one. Only clear wins count: more
-// is not always better, but these are.
-type best struct{ size, hdr, lossless, channels, rate bool }
-
-// markBest sets that for the cards. The bit rate says something only between the two files that are
-// compared, and only if they are compressed the same way.
-func markBest(rows []panelRow, sides [2]int) {
-	for i := range rows {
-		a := rows[i].is
-		b := best{size: a.pixels > 0, hdr: a.ranged, lossless: a.lossless, channels: a.channels > 0}
-		others := 0
-		for j, r := range rows {
-			if j == i || r.is == (measured{}) {
-				continue
-			}
-			others++
-			// A little cut off at the edges makes no picture smaller.
-			b.size = b.size && float64(a.pixels) > 1.1*float64(r.is.pixels)
-			b.hdr, b.lossless, b.channels = b.hdr && !r.is.ranged, b.lossless && !r.is.lossless, b.channels && a.channels > r.is.channels
-		}
-		if other := sides[0] + sides[1] - i; sides[0] != sides[1] && (i == sides[0] || i == sides[1]) {
-			b.rate = a.codec != "" && a.codec == rows[other].is.codec && rows[i].rate > rows[other].rate && rows[other].rate > 0
-		}
-		if others == 0 {
-			b = best{}
-		}
-		rows[i].best = b
-	}
-}
-
 // trackSaid says in the help line which track is heard or shown, and over which picture.
 func trackSaid(rows []panelRow, shown, picked int, sound, subtitles *soundBoard, subbing bool) string {
 	b, verb := sound, "You hear"

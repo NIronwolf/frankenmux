@@ -106,6 +106,7 @@ From top to bottom, or from side to side: the film, the controls, the panel. The
 
 - The controls are 121 high: the ruler 40, the buttons 45, the help line 26, and a gap. They are always below the film, and as wide as it has room.
 - The panel is 256 high below the film, 264 above it, and 460 wide at a side. It has the pages and places, then the cards, then *Final file so far*, which stays while the cards scroll.
+  That has *Builds* in its heading, and *Pick the best* and *Build final file...* below the film frame.
 - The film has a margin of 11. Its size goes by the two versions shown (`sharedCanvas`) and by nothing else.
 - While the film plays, the controls and the panel fade, each on its own (`fade.go`). What is drawn in them needs nothing for that: `dimmed` darkens all of it at the end. Dialogs, tooltips and the shortcuts do not fade.
 - Tooltips and dialogs are opaque.

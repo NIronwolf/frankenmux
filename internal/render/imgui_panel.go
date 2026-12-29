@@ -46,6 +46,7 @@ const (
 	chosenWide  = 380
 	chosenHigh  = 262
 	chosenLow   = 80 // Without the film.
+	buildsWide  = 104
 	cardPad     = 12
 	cardHead    = 56 // The ticket and the name.
 	buttonHigh  = 29
@@ -238,9 +239,11 @@ func (o *overlay) chosen(p place) {
 	box(draw, p.from(), p.to(), cardBack, faint(black, 0), cardRound)
 	placed("chosen", p.from(), p.to())
 	in := p.in(cardPad*k, 0, cardPad*k, 11*k)
+	o.builds(draw, in.x+in.w-buildsWide*k, p.y+9*k, buildsWide*k)
+	right := in.x + in.w - (buildsWide+8)*k
 	size := faceButton.wide(o.panel.about)
-	faceButton.write(draw, in.x+in.w-size, p.y+21*k, textDim, o.panel.about)
-	faceHeadingSmall.write(draw, in.x, p.y+21*k, textBright, shorten("Final file so far", func(s string) bool { return faceHeadingSmall.wide(s) <= in.w-size-8*k }))
+	faceButton.write(draw, right-size, p.y+21*k, textDim, o.panel.about)
+	faceHeadingSmall.write(draw, in.x, p.y+21*k, textBright, shorten("Final file so far", func(s string) bool { return faceHeadingSmall.wide(s) <= right-size-8*k-in.x }))
 	if p.h > 180*k {
 		wide := min(in.w, (p.h-(40+buttonHigh+2*11)*k)*filmWide/filmRoom)
 		o.panel.film.draw(draw, in.x, p.y+40*k, wide, &o.still)
@@ -252,27 +255,40 @@ func (o *overlay) chosen(p place) {
 		}
 	}
 	defer buttonsHigh(buttonHigh, 10)()
-	y, left := p.y+p.h-(11+buttonHigh)*k, float32(math.Round(float64(in.w*.37)))
-	sign := buildShown.list.sign
-	builds := barButton{label: cmp.Or(sign.text, "Builds"), key: keyBuilds, name: "Builds", dead: sign.text == "", bad: sign.bad}
-	builds.label = shorten(builds.label, func(s string) bool { return faceButton.wide(s) <= left-12*k })
+	pick := barButton{label: "Pick the best", shortcut: "P", key: keyPickBest, cap: true, name: "Pick the best"}
+	build := barButton{label: "Build final file...", shortcut: "Ctrl+B", key: keyBuild, cap: true, name: "Build", main: true}
+	y, gap := p.y+p.h-(11+buttonHigh)*k, 8*k
+	if pick.space().X+gap+build.space().X > in.w { // No room for the keys, in any state.
+		pick.shortcut, build.shortcut = "", ""
+	}
+	left := min(pick.space().X, in.w*.45)
+	pick.label = shorten(pick.label, func(s string) bool { return faceButton.wide(s) <= left-8*k })
+	o.put(pick, in.x, y, left, "Picks what is clearly ahead: resolution and HDR, lossless sound and channels. What you chose stays, and nothing is marked.")
+	off := o.panel.build.off
+	if !o.panel.build.shown {
+		off = noStaging
+	}
+	help := "Opens the form for the final file: the picked picture and the kept tracks. Changes no file."
+	if off != "" {
+		build.dead, build.shortcut, help = true, "", off+"."
+	}
+	o.put(build, in.x+left+gap, y, in.w-left-gap, help)
+}
+
+// builds is the button that says how the builds are going and opens their page.
+func (o *overlay) builds(draw *imgui.DrawList, x, y, wide float32) {
+	k, sign := look.k, buildShown.list.sign
+	defer buttonsHigh(buttonSmall, 6)()
+	b := barButton{label: cmp.Or(sign.text, "Builds"), key: keyBuilds, name: "Builds", dead: sign.text == "", bad: sign.bad}
+	b.label = shorten(b.label, func(s string) bool { return faceButton.wide(s) <= wide-10*k })
 	help := "No final file is being built."
 	if sign.text != "" {
 		help = sign.text + ": " + sign.title + ". A click opens the list of the builds."
 	}
-	o.put(builds, in.x, y, left, help)
+	o.put(b, x, y, wide, help)
 	if sign.percent >= 0 && sign.text != "" {
-		percentBar(draw, imgui.NewVec2(in.x+4*k, y+(buttonHigh-5)*k), left-8*k, 3*k, float32(sign.percent)/100)
+		percentBar(draw, imgui.NewVec2(x+4*k, y+(buttonSmall-5)*k), wide-8*k, 3*k, float32(sign.percent)/100)
 	}
-	off := o.panel.build.off
-	if !o.panel.build.shown {
-		off = "There is no folder for final files yet: it is in the settings, in the list of titles"
-	}
-	help = "Opens the form for the final file: the picked picture and the kept tracks. Changes no file."
-	if off != "" {
-		help = off + "."
-	}
-	o.put(barButton{label: "Build final file...", key: keyBuild, name: "Build", main: true, dead: off != ""}, in.x+left+8*k, y, in.w-left-8*k, help)
 }
 
 // cards is the list: the versions, or their tracks. In a row all of them are high high.

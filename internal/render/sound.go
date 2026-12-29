@@ -80,6 +80,7 @@ var noTrack = trackID{-1, 0}
 type soundTrack struct {
 	id       trackID
 	name     string // Language and title.
+	language string // trackLanguage.
 	format   soundFormat
 	code     string // Its language in two letters.
 	flagged  bool   // The default track of its file.
@@ -472,7 +473,7 @@ func soundTracks(release int, s media.Source) []soundTrack {
 	out := make([]soundTrack, len(s.Audio))
 	for i, a := range s.Audio {
 		t := soundTrack{id: trackID{release, i}, name: trackName(a.Language.Or(""), a.Title.Or("")), flagged: a.Default.Value, commentary: a.Commentary.Value,
-			code: languageLetters(a.Language.Or("")), bits: float64(a.BitRate.Value), channels: a.Channels.Or(0)}
+			language: trackLanguage(a.Language.Or("")), code: languageLetters(a.Language.Or("")), bits: float64(a.BitRate.Value), channels: a.Channels.Or(0)}
 		if !knownCodec(a) {
 			t.broken = "Cannot be played: its format is not known."
 		}

@@ -61,9 +61,10 @@ type measured struct {
 	exact            bool      // and that time is that of the picture track instead.
 	seconds          float64
 
-	// What tells whether it is the best one there (markBest).
-	pixels, channels int
-	ranged, lossless bool // It has HDR; its first sound track is lossless.
+	// What tells whether it is the best one there (best.go).
+	wide   float64 // pictureWidth.
+	ranged bool    // It has HDR.
+	rate   int64   // The bit rate of the picture alone, 0 if only that of the whole file is known.
 }
 
 func measure(s media.Source) (m measured) {
@@ -77,12 +78,12 @@ func measure(s media.Source) (m measured) {
 	}
 	m.size, m.sizeSays, m.codec = pictureSize(v), sizeLine(v), codecName(v)
 	m.hdr = kindNames[v.Color.Class.Kind]
-	m.pixels, m.ranged = v.Width.Or(0)*v.Height.Or(0), m.hdr != "" && v.Color.Class.Kind != media.KindSDR
+	m.wide, m.rate, m.ranged = pictureWidth(v), v.BitRate.Value, m.hdr != "" && v.Color.Class.Kind != media.KindSDR
 	if len(s.Audio) == 0 {
 		m.sound = "No sound"
 	} else {
 		f := soundFormatOf(s.Audio[0])
-		m.sound, m.lossless, m.channels = f.card(), f.lossless, s.Audio[0].Channels.Or(0)
+		m.sound = f.card()
 		m.soundParts = [2]string{f.short, f.channels}
 		if more := len(s.Audio) - 1; more > 0 && m.sound != "" {
 			m.sound += fmt.Sprintf(" +%d more", more)
@@ -193,7 +194,7 @@ func looksLike(a, b panelRow) bool {
 		a.is.time, b.is.time = a.is.stated, b.is.stated
 	}
 	for _, m := range []*measured{&a.is, &b.is} {
-		m.rest, m.pictures, m.count, m.stated, m.exact, m.bits, m.disk, m.seconds = "", "", "", "", false, "", "", 0
+		m.rest, m.pictures, m.count, m.stated, m.exact, m.bits, m.disk, m.seconds, m.rate = "", "", "", "", false, "", "", 0, 0
 	}
 	return a.said == b.said && a.is == b.is
 }

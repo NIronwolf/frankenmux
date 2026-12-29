@@ -1202,7 +1202,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	barsOf := func(i int) blackBars { return bars[i] }
 	listReleases := func() {
 		tellApart(rows)
-		markBest(rows, sides)
+		markBest(rows, sides, &board)
 		wantStill()
 		p := panelState{title: heading(releases, known), rows: slices.Clone(rows), sides: sides, picked: picked, alone: alone, sound: solo && !subbing, subtitles: solo && subbing, volume: board.volume, muted: board.muted}
 		for i := range p.rows {
@@ -4443,6 +4443,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			case desk.isOpen() || s.builds.open || known == nil:
 			case hand.on:
 				word.post(time.Now(), "Finish the manual sync first.")
+			case !offer().shown:
+				word.post(time.Now(), noStaging+".")
 			case off != "":
 				word.post(time.Now(), off+".")
 			default:
@@ -4595,6 +4597,34 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			noteSides(was, sideText("Went to", target, at), true)
 			return e
 		}
+	}
+	// takeBest picks and keeps what is clearly the best (best.go), all as one step. It waits for a file that
+	// is getting another name: the steps would be in the wrong order, and Ctrl+Z would take back the other one.
+	takeBest := func() {
+		if unread > 0 || slices.ContainsFunc(rows, func(r panelRow) bool { return r.facts == "" }) || s.lib != nil && keptKnown < len(releases) {
+			word.post(time.Now(), "Not all versions have been read yet. Nothing was picked.")
+			return
+		}
+		if i := slices.IndexFunc(rows, func(r panelRow) bool { return r.facts == unreadable && !r.marked }); i >= 0 {
+			word.post(time.Now(), fmt.Sprintf("Version %d could not be read. Nothing was picked.", rows[i].number))
+			return
+		}
+		if unfinished() {
+			word.post(time.Now(), "A file is just getting its new name. Nothing was picked: try again in a moment.")
+			return
+		}
+		p := pickBest(rows, picked >= 0 || len(unsettled) > 0, &board)
+		chosen(func() {
+			if p.picture >= 0 {
+				picked = p.picture
+			}
+			for _, id := range p.sounds {
+				board.keep(id) // The first one is the default, if there is none yet.
+			}
+		}, func() string { return "Picked the best" })
+		saveChoices()
+		listReleases()
+		word.post(time.Now(), p.line)
 	}
 	// findAgain finds the automatic sync anew. What is in force stays until there is an
 	// answer, and Backspace then goes back to it.
@@ -4799,6 +4829,16 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				word.post(time.Now(), "Finish the manual sync first.")
 			} else {
 				s.wish(key == keyTakeBack)
+			}
+			return nil
+		}
+		if key == keyPickBest {
+			switch {
+			case desk.isOpen() || s.builds.open:
+			case hand.on:
+				word.post(time.Now(), "Finish the manual sync first.")
+			default:
+				takeBest()
 			}
 			return nil
 		}

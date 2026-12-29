@@ -64,8 +64,11 @@ type readRelease struct {
 	separate []subfiles.Track // Next to it.
 }
 
+// unreadable is said of a file that could not be read.
+const unreadable = "Could not be read"
+
 func readFile(ctx context.Context, path string) (readRelease, error) {
-	r := readRelease{path: path, facts: "Could not be read"}
+	r := readRelease{path: path, facts: unreadable}
 	s, err := media.Probe(ctx, path)
 	if err == nil {
 		r.facts, r.media, r.separate = releaseFacts(s), s, subfiles.Beside(path)

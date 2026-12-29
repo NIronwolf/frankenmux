@@ -33,7 +33,7 @@ import (
 // What the mouse asks for. To those of the second group the number of what was
 // clicked is added. It is never used for something else, as a place in a list would be.
 const (
-	keyBuild         = 1430 // Open the form. Its buttons:
+	keyBuild         = 1430 // Open the form, also Ctrl+B: BUILD in input_queue.h. Its buttons:
 	keyBuildGo       = 1431
 	keyBuildCancel   = 1432
 	keyBuildName     = 1433 // buildName has changed,

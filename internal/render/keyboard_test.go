@@ -17,11 +17,11 @@ func TestBoardKeys(t *testing.T) {
 		title       string
 		has, hasNot string
 	}{
-		{"picture", barState{titles: true}, false, "Picture panel", "X G Y L B C I M Q 0 9 Space Tab Enter Backspace Shift", "T F H O A D Esc"},
+		{"picture", barState{titles: true}, false, "Picture panel", "X G P Y L B C I M Q 0 9 Space Tab Enter Backspace Shift", "T F H O A D Esc"},
 		{"one file", barState{}, true, "Picture panel", "G L C I", "X Y B Enter Backspace T"},
 		{"sound", barState{sound: true}, false, "Sound panel", "T G F H Backspace Tab", "X Y O Enter"},
 		{"subtitles", barState{sound: true, subtitles: true}, false, "Subtitles panel", "T G F H O Backspace", "X Y Enter"},
-		{"by hand", barState{manual: true, titles: true}, false, "Sync by hand", "A D J L Enter Esc Y 0 C I M", "S K X G B T Space Tab , ."},
+		{"by hand", barState{manual: true, titles: true}, false, "Sync by hand", "A D J L Enter Esc Y 0 C I M", "S K X G P B T Space Tab , ."},
 		{"by hand, two rates", barState{manual: true, rates: [2]float64{24, 25}}, false, "Sync by hand", "S K", "X"},
 	} {
 		rows, others := boardKeys(c.b, c.alone)
@@ -54,8 +54,8 @@ func TestBoardKeys(t *testing.T) {
 				t.Errorf("%s: %s says %q", c.name, k, does[k])
 			}
 		}
-		if n := strings.Count(fmt.Sprint(others), "Ctrl+"); n != map[bool]int{true: 0, false: 2}[c.b.manual] {
-			t.Errorf("%s: %d keys for undo and redo", c.name, n)
+		if n := strings.Count(fmt.Sprint(others), "Ctrl+"); n != map[bool]int{true: 0, false: 3}[c.b.manual] {
+			t.Errorf("%s: %d keys with Ctrl", c.name, n)
 		}
 		for _, k := range others {
 			if k.name == "Del" && c.title != "Picture panel" {

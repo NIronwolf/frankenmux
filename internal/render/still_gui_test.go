@@ -126,7 +126,7 @@ func TestNothingMoves(t *testing.T) {
 			if kept == nil {
 				kept = map[string]barRect{}
 				for n, at := range base {
-					if n == "chosen" || n == "film" || n == "time" || n == "panel" || strings.HasPrefix(n, "the picture's") || n == "Builds" || n == "Build" || n == "Space" || n == "I" || n == "F11" {
+					if n == "chosen" || n == "film" || n == "time" || n == "panel" || strings.HasPrefix(n, "the picture's") || n == "Builds" || n == "Build" || n == "Pick the best" || n == "Space" || n == "I" || n == "F11" {
 						kept[n] = at
 					}
 				}
@@ -165,6 +165,8 @@ func TestNothingMoves(t *testing.T) {
 					{"right one picked", mark(keyKeep, 0), ""},
 					{"left one picked", mark(keyKeep, 1), ""},
 					{"none picked", mark(keyKeep, 1), ""},
+					{"the best picked", mark(keyPickBest, 0), ""},
+					{"that undone", mark(90, 2), ""},
 					{"marked", marks(1), ""},
 					{"not marked", marks(0), ""},
 					{"the loupe", mark(keyLoupe, 0), ""},

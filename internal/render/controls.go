@@ -350,6 +350,8 @@ var (
 	commonKeys = keySection{"Everywhere", []hotkey{
 		{keys: "B", action: "back to the list of titles (not in manual sync)"},
 		{keys: "Tab", action: "next panel: picture, sound, subtitles (Shift: back)", edge: "next panel", panel: true},
+		{keys: "P", action: "pick the best: the picture and the sound of each language where one version is clearly ahead; never replaces a choice", edge: "pick the best", panel: true},
+		{keys: "Ctrl+B", action: "open the form for the final file", edge: "build the final file", panel: true},
 		{keys: "Space", action: "pause / resume"},
 		{keys: "Left / Right", action: "back / forward 5 seconds (left video alone with --no-auto-sync)", edge: "back / forward 5 seconds"},
 		{keys: "Shift+Left / Shift+Right", action: "the same by 1 minute"},
