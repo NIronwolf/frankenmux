@@ -88,7 +88,7 @@ func (b *bench) job(name string) Job {
 
 func (b *bench) add(j Job) {
 	b.Helper()
-	if err := b.queue.Add(j); err != nil {
+	if _, err := b.queue.Add(j); err != nil {
 		b.Fatal(err)
 	}
 }
@@ -114,7 +114,7 @@ func TestQueue(t *testing.T) {
 	b := newBench(t)
 	kept := b.lib.Kept([]string{b.a, b.b})
 	b.add(b.job("one.mkv"))
-	if err := b.queue.Add(b.job("ONE.mkv")); err == nil {
+	if _, err := b.queue.Add(b.job("ONE.mkv")); err == nil {
 		t.Error("two files of one name")
 	}
 	b.add(b.job("two.mkv"))
@@ -226,7 +226,7 @@ func TestClose(t *testing.T) {
 	}
 	b.empty(b.staging)
 	b.empty(b.library)
-	if err := b.queue.Add(b.job("two.mkv")); err == nil {
+	if _, err := b.queue.Add(b.job("two.mkv")); err == nil {
 		t.Error("it takes another one")
 	}
 }

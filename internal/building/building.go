@@ -9,6 +9,7 @@ package building
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,8 @@ type Job struct {
 	// Kept is what was kept of each version when this was asked for. Those of which it is
 	// still the same once the file is in its place are let go.
 	Kept map[string]titles.Keep
+	// About is what the one who asks wants to have with the build. It is passed on in Build.
+	About any
 }
 
 // State is what is being done.
@@ -60,9 +63,14 @@ type Build struct {
 	Folder  string
 	Picture string // The version whose picture it has.
 	State   State
-	Percent int    // Of this state.
-	Why     string // It failed.
-	Changed bool   // Of some version something else is kept by now, so that stays.
+	Percent int           // Of all of it, 99 until it has ended.
+	Done    float64       // The same in thousandths, up to 1.
+	Written float64       // How much of the new file is written, up to 1.
+	Left    time.Duration // About how long it still takes, 0 while that is not known.
+	Size    int64         // About how large it gets.
+	About   any           // Job.About.
+	Why     string        // It failed.
+	Changed bool          // Of some version something else is kept by now, so that stays.
 }
 
 // Path is where the file is once it is done.
@@ -92,19 +100,19 @@ type Queue struct {
 // New needs the library whose titles the files belong to.
 func New(lib *titles.Library) *Queue { return &Queue{lib: lib} }
 
-// Add has a file built after those asked for before.
-func (q *Queue) Add(j Job) error {
+// Add has a file built after those asked for before. id is Build.ID.
+func (q *Queue) Add(j Job) (id int, err error) {
 	if err := errors.Join(j.Plan.Err(), merge.CheckName(j.Name)); err != nil {
-		return err
+		return 0, err
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
-		return errors.New("The program is ending")
+		return 0, errors.New("The program is ending")
 	}
 	for _, b := range q.builds {
 		if !b.State.Ended() && strings.EqualFold(b.Path(), filepath.Join(j.Folder, j.Name)) {
-			return errors.New("A file with this name is being built already")
+			return 0, errors.New("A file with this name is being built already")
 		}
 	}
 	var held []string
@@ -113,17 +121,17 @@ func (q *Queue) Add(j Job) error {
 	}
 	release, err := q.lib.Hold(held)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	b := &build{job: j, release: release}
-	b.Build = Build{ID: len(q.builds) + 1, Title: j.Title, Name: j.Name, Folder: j.Folder, Picture: j.Plan.Tracks[0].File}
+	b.Build = Build{ID: len(q.builds) + 1, Title: j.Title, Name: j.Name, Folder: j.Folder, Picture: j.Plan.Tracks[0].File, Size: j.Plan.Size, About: j.About}
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	q.builds = append(q.builds, b)
 	if !q.running {
 		q.running = true
 		q.jobs.Go(q.run)
 	}
-	return nil
+	return b.ID, nil
 }
 
 // run does what is waiting, and ends when nothing is.
@@ -142,10 +150,10 @@ func (q *Queue) run() {
 		folder, err := q.build(b)
 		b.release()
 		q.mu.Lock()
-		b.Percent = 0
+		b.Percent, b.Left = 0, 0
 		switch {
 		case err == nil:
-			b.State, b.Folder = Done, folder
+			b.State, b.Folder, b.Done, b.Written = Done, folder, 1, 1
 		case b.ctx.Err() != nil:
 			b.State = Cancelled
 		default:
@@ -158,14 +166,31 @@ func (q *Queue) run() {
 	}
 }
 
+// existing is dir, or what of its path is there already.
+func existing(dir string) string {
+	for {
+		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
+			return dir
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
 func (q *Queue) lockPath() string { return filepath.Join(q.lib.Cleaner().Dir, "building.lock") }
 
 // build builds one and puts it into its folder. If that fails nothing is left of it.
 func (q *Queue) build(b *build) (folder string, err error) {
-	now := func(s State, done float64) {
+	pace := newPace(onOtherDisks(b.job.Staging, existing(b.job.Folder)))
+	now := func(s State, part float64) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		b.State, b.Percent = s, int(100*min(1, max(0, done)))
+		done, left := pace.step(s, part, time.Now())
+		b.State, b.Percent = s, min(99, int(100*done))
+		b.Done, b.Left = math.Floor(done*1000)/1000, left
+		b.Written = 1
+		if s == Building {
+			b.Written = math.Floor(min(1, max(0, part))*1000) / 1000
+		}
 	}
 	if err := os.MkdirAll(q.lib.Cleaner().Dir, 0o700); err != nil {
 		return "", err

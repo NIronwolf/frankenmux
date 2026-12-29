@@ -41,6 +41,21 @@ More than two channels look like the data on a print, mono and stereo like a wav
 - What is not chosen yet is an empty outline.
 - `readStill` gets the picture out of the file. It waits for the disk, so never call it on the window's thread or the render owner.
 
+## The build page
+
+It covers the window (`imgui_build.go`): at the left one block of at most 1000 wide, at the right the long film, 820 wide or 41% of the window.
+All of it gets smaller in a window less than 1700 wide.
+
+- The block is a heading, the parts (42 each, more where there are many), the message (58), the fields or the progress (120), and the buttons. Free height is above and below it, never between its rows.
+  With more parts than fit the list scrolls inside the block.
+- The block has the same height for the form, the build and the file that is done, so nothing jumps when one turns into the next. What the page of a built file has to say scrolls inside it if it is more.
+- The message has one line for all there is to say, and the help line is at the bottom of the window. Neither pushes anything away.
+- A click or Enter does nothing in the first half second after the page has turned into another state, as it was meant for the one before. Escape works at once.
+- The long film (`reel.go`, `imgui_reel.go`) has the measures of 65/70 mm film: five round-edged (Bell & Howell) perforations a picture, the sound beside the image and outside the perforations. It is drawn with the pen of the small frame.
+  Several pictures are stills from different moments of the film. The sound looks digital with more than two channels, else like a wave. There is nothing where pictures meet.
+- While a file is built the film moves up through a line at 62% of the height: what is done is in full light, what comes is dark. It moves by the real progress and by nothing else, at 24 pictures a second, so that it takes little from the build.
+- The stills are read by ffmpeg at the lowest priority, one at a time, only for the page that is open, and kept in memory only. The page of a build that has not ended reads one at most, and shows what the form has read.
+
 ## Fonts
 
 | Font | For |
@@ -111,7 +126,7 @@ heights: the title with its film frame, the folders by group, and the marked fil
 
 ## What never moves
 
-`TestNothingMoves` measures this on all pages and in all places of the panel.
+`TestNothingMoves` measures this on all pages and in all places of the panel, `TestBuildPage` on the build page.
 
 1. A control keeps its place and size in every state. What does not apply is off, not gone.
 2. Picking, marking, keeping, playing, Info, the shortcuts and pointing at something change no size of a card, the panel or the film.

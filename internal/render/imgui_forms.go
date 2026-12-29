@@ -83,7 +83,7 @@ func (p formParts) button(b barButton, off bool, help string) {
 	p.store()
 	p.o.button(b, 0)
 	tip(help)
-	titlesShown.forms.onButton = titlesShown.forms.onButton || imgui.IsItemFocused()
+	titlesShown.forms.onButton = titlesShown.forms.onButton || hasKeys()
 }
 
 // input is the text field, wide pixels wide.

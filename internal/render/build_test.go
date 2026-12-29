@@ -134,6 +134,104 @@ func TestMissingParts(t *testing.T) {
 	}
 }
 
+// Sound without subtitles in its language is said, if a version has them.
+func TestLanguageGap(t *testing.T) {
+	board, subs := newSoundBoard(), newSubtitleBoard()
+	board.add([]soundTrack{{id: trackID{0, 0}, code: "EN"}, {id: trackID{0, 1}, code: "DE", commentary: true}, {id: trackID{1, 0}, code: "FR"}})
+	subs.add([]soundTrack{{id: trackID{0, 0}, code: "EN"}, {id: trackID{0, 1}, code: "DE"}, {id: trackID{0, 2}, code: "FR"}, {id: trackID{1, 0}, code: "FR"}, {id: trackID{2, 0}, code: "FR"}})
+	rows := []panelRow{{number: 3, facts: "x"}, {number: 1, facts: "x"}, {number: 2, facts: "x"}}
+	out := map[partID]bool{}
+	check := func(what, want string) {
+		t.Helper()
+		if c := chosenParts([]string{"a", "b", "c"}, rows, 0, &board, &subs, out, func(int) (lineup, int) { return sameFile, -1 }); c.noSubtitles != want {
+			t.Errorf("%s: %q, want %q", what, c.noSubtitles, want)
+		}
+	}
+	for _, id := range []trackID{{0, 0}, {0, 1}, {1, 0}} {
+		board.keep(id)
+	}
+	check("none", "No subtitles are kept, but there are some.")
+	subs.keep(trackID{0, 0})
+	check("no French ones", "French sound, but no French subtitles. Versions 1, 2 and 3 have them.")
+	subs.keep(trackID{2, 0})
+	check("a commentary needs none", "")
+	out[partID{true, trackID{0, 0}}] = true
+	check("left out", "English sound, but no English subtitles. Version 3 has them.")
+	out[partID{false, trackID{0, 0}}] = true
+	check("the sound too", "")
+}
+
+// The name does not wait for the sync.
+func TestNaming(t *testing.T) {
+	a0, b0, c0 := trackID{0, 0}, trackID{1, 0}, trackID{2, 0}
+	board, subs := soundBoardOf(a0, b0, c0), newSubtitleBoard()
+	for _, id := range []trackID{a0, b0, c0} {
+		board.keep(id)
+	}
+	rows := []panelRow{{number: 1, facts: "x"}, {number: 2, facts: "x"}, {number: 3, facts: "x"}}
+	c := chosenParts([]string{"a", "b", "c"}, rows, 0, &board, &subs, nil, func(r int) (lineup, int) {
+		if r == 2 {
+			return lineup{failed: "No match."}, -1
+		}
+		return lineup{}, 10
+	})
+	if c.wait == "" || len(c.job.Sound) != 1 || len(c.naming.Sound) != 2 || c.naming.Sound[1].File != "b" {
+		t.Errorf("%q, %+v, %+v", c.wait, c.job, c.naming)
+	}
+}
+
+// The most important thing is said, with what helps against it, and the others are counted.
+func TestSays(t *testing.T) {
+	f := buildForm{}
+	check := func(what string, kind sayKind, text string, key, more int) {
+		t.Helper()
+		if s := f.says(); s.kind != kind || s.text != text || s.button.key != key || len(s.more) != more {
+			t.Errorf("%s: %+v", what, s)
+		}
+	}
+	check("all is well", sayFine, nothingMissing, 0, 0)
+	f.warnings, f.space = []string{"A warning."}, []string{"Little room."}
+	check("warnings", sayNote, "Little room.", 0, 1)
+	f.noSubtitles = "No subtitles."
+	check("no subtitles", sayNote, "No subtitles.", keyBuildSubs, 2)
+	f.state = "It waits."
+	check("waiting", sayWait, "It waits.", 0, 3)
+	f.nameNo = "No name."
+	check("no name", sayStop, "No name.", 0, 3)
+	f.noSound = "No sound."
+	check("no sound", sayStop, "No sound.", 0, 4)
+	f.playing = "English"
+	check("no sound, but one is heard", sayStop, "No sound.", keyBuildPlaying, 4)
+	f.stagingNo = "No folder."
+	check("no staging folder", sayStop, "No folder.", keyBuildStaging, 5)
+}
+
+func TestLeftText(t *testing.T) {
+	for _, c := range []struct {
+		done float64
+		left time.Duration
+		want string
+	}{{.1, 0, "Working out the time left"}, {.5, 25 * time.Second, "About 25 s left"}, {.5, 3 * time.Minute, "About 3 min left"}, {.1, 125 * time.Minute, "About 2 h 5 min left"}, {.99, 0, "Almost done"}} {
+		if got := leftText(c.done, c.left); got != c.want {
+			t.Errorf("%v at %v: %q, want %q", c.left, c.done, got, c.want)
+		}
+	}
+}
+
+func TestShownFirst(t *testing.T) {
+	b := func(states ...building.State) (out []building.Build) {
+		for i, s := range states {
+			out = append(out, building.Build{ID: i + 1, State: s})
+		}
+		return out
+	}
+	for want, builds := range [][]building.Build{nil, b(building.Building, building.Waiting), b(building.Done, building.Failed), b(building.Done, building.Failed, building.Checking, building.Waiting)} {
+		if got := shownFirst(builds); got != want {
+			t.Errorf("%+v: %d", builds, got)
+		}
+	}
+}
+
 func TestSignOf(t *testing.T) {
 	b := func(id int, s building.State, percent int) building.Build {
 		return building.Build{ID: id, Title: "T" + string(rune('0'+id)), State: s, Percent: percent}

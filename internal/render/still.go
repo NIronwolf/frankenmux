@@ -26,9 +26,15 @@ const stillWide, stillHigh = 2 * filmPictureWide, 2 * filmPictureHigh
 // stillTime is how long reading one may take. A share that is asleep needs a while.
 const stillTime = 30 * time.Second
 
-// readStill reads one from about a third into the film. It fills its place: what is above and below
-// a wide one, or beside it, is cut off.
+// readStill reads one from about a third into the film.
 func readStill(ctx context.Context, path string, s media.Source) (*still, error) {
+	return readStillAt(ctx, path, s, .3, stillWide, stillHigh)
+}
+
+// readStillAt reads one from the picture with a keyframe before the part at of the film. It fills its
+// place, wide x high: what is above and below a wide one, or beside it, is cut off. ffmpeg has the
+// lowest priority, so that it takes nothing from playback or a build.
+func readStillAt(ctx context.Context, path string, s media.Source, at float64, wide, high int) (*still, error) {
 	if len(s.Video) == 0 {
 		return nil, fmt.Errorf("no picture")
 	}
@@ -42,8 +48,8 @@ func readStill(ctx context.Context, path string, s media.Source) (*still, error)
 	if linear != nil {
 		format, bytes = "rgb48le", 6
 	}
-	fit := fmt.Sprintf(`scale=w='max(%[1]d,%[2]d*dar)':h='max(%[2]d,%[1]d/dar)':flags=area,setsar=1,crop=%[1]d:%[2]d,format=%[3]s`, stillWide, stillHigh, format)
-	cmd := tool.Command(ctx, "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-ss", strconv.FormatFloat(s.Container.Duration.Or(0)*.3, 'f', 3, 64),
+	fit := fmt.Sprintf(`scale=w='max(%[1]d,%[2]d*dar)':h='max(%[2]d,%[1]d/dar)':flags=area,setsar=1,crop=%[1]d:%[2]d,format=%[3]s`, wide, high, format)
+	cmd := tool.Command(ctx, "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-noaccurate_seek", "-ss", strconv.FormatFloat(s.Container.Duration.Or(0)*at, 'f', 3, 64),
 		"-i", "file:"+path, "-map", "0:v:0", "-vf", fit, "-frames:v", "1", "-f", "rawvideo", "-")
 	from, err := cmd.StdoutPipe()
 	if err != nil {
@@ -52,15 +58,18 @@ func readStill(ctx context.Context, path string, s media.Source) (*still, error)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	raw := make([]byte, stillWide*stillHigh*bytes)
+	job := newBackgroundJob(cmd.Process)
+	_ = job.lowerPriority() // It works without.
+	defer job.close()
+	raw := make([]byte, wide*high*bytes)
 	_, err = io.ReadFull(from, raw)
 	cancel()
 	cmd.Wait()
 	if err != nil {
 		return nil, err
 	}
-	out := &still{wide: stillWide, high: stillHigh, rgba: make([]byte, stillWide*stillHigh*4)}
-	for i := range stillWide * stillHigh {
+	out := &still{wide: wide, high: high, rgba: make([]byte, wide*high*4)}
+	for i := range wide * high {
 		to := out.rgba[i*4 : i*4+4]
 		to[3] = 255
 		if linear == nil {

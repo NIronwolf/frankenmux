@@ -33,14 +33,15 @@ type position struct {
 }
 
 // showPosition sets where the left film is. Pictures are drawn anyway, and the bar with
-// them, so it asks for a frame only where the last one shows another place.
+// them, so it asks for a frame only where the last one shows another place. The page of a build
+// that runs hides the bar.
 func showPosition(at, long float64) {
 	p := &ov.pos
 	if !p.held && barSeek.Load() == nil {
 		p.aim = -1
 	}
 	p.at, p.long = at, long
-	if p.aim < 0 && ov.bar.row && (math.Abs(at-p.drawnAt) >= p.step || clock(at, long) != p.drawn) {
+	if p.aim < 0 && ov.bar.row && !ov.running && (math.Abs(at-p.drawnAt) >= p.step || clock(at, long) != p.drawn) {
 		C.overlay_dirty()
 	}
 }
@@ -197,9 +198,13 @@ func (o *overlay) button(b barButton, wide float32) (pressed bool) {
 	if again && imgui.IsItemActive() {
 		o.settle = max(o.settle, 2)
 	}
-	b.draw(from, to, o.fade, imgui.IsItemHovered(), imgui.IsItemFocused() && imgui.CurrentIO().NavVisible())
+	b.draw(from, to, o.fade, imgui.IsItemHovered(), hasKeys())
 	return pressed
 }
+
+// hasKeys is whether the last item has the keyboard and shows it: then Enter and Space are for it. ImGui
+// also gives the first item of a new window the keyboard without showing it, and does not press that.
+func hasKeys() bool { return imgui.IsItemFocused() && imgui.CurrentIO().NavVisible() }
 
 // draw draws the button. fade is how much of its key it shows instead of its face; one with a cap
 // has the key on it anyway.

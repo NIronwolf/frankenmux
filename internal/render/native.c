@@ -1664,7 +1664,8 @@ void composite(panel *a, panel *b) {
 #ifdef FRANKENMUX_IMGUI
   // The overlay asks for frames while it is active or has input, capped near 60 Hz so
   // neither a busy UI nor a moving mouse can spin the owner.
-  if ((overlay_frames || overlay_input) && glfwGetTime() - overlay_last >= 1.0 / 60) redraw = 1;
+  // The film of a build that runs has 24 a second, so that it takes little from the build.
+  if ((overlay_frames || overlay_input) && glfwGetTime() - overlay_last >= (overlay_frames == 2 && !overlay_input ? 1.0 / 24 : 1.0 / 60)) redraw = 1;
 #endif
   // Retain the front buffer until video, split, geometry or an expose changes.
   if (!redraw && g == last_g && !picture && ((wipe == last_wipe && !loupe_moved) || now - last_drawn < pace || !room)) return;

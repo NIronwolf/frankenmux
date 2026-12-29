@@ -77,6 +77,16 @@ func (b bench) plan(j Job) *Plan {
 	if err != nil {
 		b.Fatal(err)
 	}
+	// The name is the same before anything is lined up.
+	for _, tracks := range []*[]Track{&j.Sound, &j.Commentary, &j.Subtitles} {
+		*tracks = slices.Clone(*tracks)
+		for i := range *tracks {
+			(*tracks)[i].Sync = timeline.TimeMap{}
+		}
+	}
+	if name, err := Name(context.Background(), j); err != nil || name != p.Name {
+		b.Errorf("before the sync the name is %q, %v, want %q", name, err, p.Name)
+	}
 	return p
 }
 

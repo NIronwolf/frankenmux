@@ -226,29 +226,35 @@ This works for files in your folders. For others the buttons are off until their
 paused if it was, with the same versions on the left and right if they are still there.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
 
-**Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked. It opens a form with
+**Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked. It opens a page in the place of the comparison. A film that plays is paused, and goes on when you come back.
+At the left is the form, at the right a long strip of film with what goes into the file: stills of the picked picture, the sound tracks beside it and the subtitles below, each in the color of its version and with its number.
+Point at a part in the form and it lights up on the film, and the other way round. The form has
 
 - the parts in the order they get in the file: the picture, the sound with the default track first, commentaries, subtitles. Each has its version, format and group.
-  What cannot be used has a red border and the reason, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
-- the name, which you can change. **Use proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
+  What cannot be used is red and says why, and **Leave out** builds the file without it. That is only for this file; what you kept stays kept;
+- one line that says whether something is missing. The most important comes first; if there is more, **and 1 more** says so and the line at the bottom of the window has it while the mouse is there:
+  - in red that the file would have no sound track, if a version has one and none is kept. A commentary alone does not count. **Build final file** stays off until one is kept.
+    **Add playing track** keeps the one in use in the Sound tab, and is there unless that is a commentary. If no version has a sound track the file is built without one, and nothing is said;
+  - that no subtitles are kept, though a version has some, or that there is sound in a language without subtitles in it, though a version has those: *French sound, but no French subtitles. Version 2 has them.*
+    **Go to subtitles** opens that tab. The file can be built all the same;
+- the name, which you can change. It is proposed as soon as the files are read, also while a version is still being lined up; until then the field says what it waits for. **Use proposed name** brings the proposed one back. A name that cannot be used, or that is taken, says so;
 - the folder. The proposed one is the title's folder in the main folder, as with **Move to main folder**. Without a main folder it is that of the version with the picture;
-- in red that the file would have no sound track, if a version has one and none is kept. A commentary alone does not count. **Build** stays off until one is kept.
-  **Add playing track** keeps the one in use in the Sound tab, playing or paused, and is there unless that is a commentary. If no version has a sound track the file is built without one, and nothing is said;
-- in gray that no subtitles are kept, though a version has some. The file can be built all the same;
-- about how large the file gets, how much room there is, and what the program warns of.
+- about how large the file gets, and how much room there is.
 
 The file is first built in the staging folder (`storage.staging_dir` in the settings, see [settings](settings.md)). If that cannot be used the form asks for another one and saves it.
-A version that is not lined up with the picked one yet is lined up while the form is open, and **Build** stays off until then.
+A version that is not lined up with the picked one yet is lined up while the form is open, and **Build final file** stays off until then.
 
-**Build** works in the background, one file after another, also those of a second window. You can go on with other titles. Two lines under the panel and under the list of titles show how far it is, how many wait, and the title. Click them for all
-builds since the program was started, each with **Cancel** or what became of it. Until it has ended the versions it needs cannot be marked or moved. Quitting asks first. A build that fails or is cancelled
+**Build final file** works in the background, one file after another, also those of a second window. The page then shows how far it is: a bar, how much is written, and about how long it still takes, once the speed so far says something about that.
+The film runs through at the speed of the work, with what is done in full light. **Stop building...** asks first. **Titles** (B) goes on to the next title, and **Back to the comparison** (Esc) to this one; the build goes on either way.
+Two lines under the panel and under the list of titles show how far it is, how many wait, and the title. Click them for the page of the build; with **Earlier** and **Later** there are all
+builds since the program was started. Until one has ended the versions it needs cannot be marked or moved. Quitting asks first. A build that fails or is cancelled
 leaves nothing behind, and what you kept is still kept.
 
-Each file is checked against the originals before it goes to its folder; see [merge](merge.md). Then nothing of the versions is kept any more, except of those where you changed what is kept since you pressed Build, and the list of builds
-names the other versions of the title. The two lines then say *Built. Click to clean up*, and the click opens that list:
+Each file is checked against the originals before it goes to its folder; see [merge](merge.md). Then nothing of the versions is kept any more, except of those where you changed what is kept since you pressed Build, and the page
+names the other versions of the title. The two lines then say *Built. Click to clean up*, and the click opens that page:
 
-- **Play** opens the new file beside the version that its picture is from, or alone once the others are deleted.
-- **Mark for deletion** is there for each of the other versions, and **Mark all others for deletion** marks all that are listed, with their number and size. If one cannot be marked, the list says which and why, and the others are marked.
+- **Play the final file** (Enter) opens it beside the version that its picture is from, or alone once the others are deleted.
+- **Mark for deletion** is there for each of the other versions, and **Mark all others for deletion** marks all that are listed, with their number and size. If one cannot be marked, the page says which and why, and the others are marked.
   Nothing more is marked once the new file is gone from its place.
 - **Delete marked files...** opens the list of marked files, limited to this title; see *Cleaning up*. From a comparison it closes that, and the way back is the same as there.
 
@@ -256,7 +262,7 @@ Nothing is marked or deleted by itself. If the file went to a folder that is not
 
 **Radarr.** Radarr may later replace a file that you chose, as its quality profile can rank another version higher. **Settings...** in the list of titles has, below how far the controls fade while the film plays and what the loupe shows, a form for Radarr's
 address and API key, with **Test**. It is off until that is saved with **Ask Radarr** on. Then a few lines at the bottom of the panel say whether Radarr would replace the version in the main folder
-with one like any of the title's other versions, and why, and the list of final files says so for each new file. The quality and score of each version are in that list, and in the panel while the mouse is on the lines.
+with one like any of the title's other versions, and why, and the page of a new file says so for that. The quality and score of each version are in the line at the bottom while the mouse is on it.
 **Stop Radarr replacing it** is only there if it would. It sets that one film to unmonitored, and is the only setting that this program ever changes in Radarr. A few seconds after a file in the main folder was placed, moved there, marked, unmarked or deleted, Radarr is also asked to rescan that film. If that fails, a line says so, and Radarr finds the change at its daily rescan. How it decides: [radarr](radarr.md).
 
 **Several versions.** Give two or more files of one title:

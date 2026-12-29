@@ -117,11 +117,17 @@ func filmBlocks(seed uint64, rows int) [][6]bool {
 }
 
 // wave is how wide the sound of one channel is on the film, against its room, from the top down.
-func filmWave(seed uint64, channel, points int) []float32 {
+func filmWave(seed uint64, channel, points int) []float32 { return filmWaves(seed, channel, points, 1) }
+
+// filmWaves is that so many times one after another. The last point is as the first.
+func filmWaves(seed uint64, channel, points, times int) []float32 {
 	r, out := rand.New(rand.NewPCG(seed, 11+uint64(channel))), make([]float32, points)
 	for i := range out {
-		u := float64(i) / float64(max(1, points-1)) * 2 * math.Pi
+		u := float64(i) / float64(max(1, points-1)) * float64(times) * 2 * math.Pi
 		out[i] = float32(.18 + .82*math.Abs(math.Sin(2*u+float64(channel)*.35)*math.Sin(u+1))*(.45+.55*r.Float64()))
+	}
+	if times > 1 {
+		out[points-1] = out[0]
 	}
 	return out
 }

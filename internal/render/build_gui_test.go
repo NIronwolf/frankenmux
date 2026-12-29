@@ -152,6 +152,9 @@ func TestBuildForm(t *testing.T) {
 	}
 	click := func(n string) {
 		t.Helper()
+		currentRenderer.call(func() {
+			buildShown.seen.since = time.Time{} // No wait after a change of the page.
+		})
 		var r barRect
 		var since time.Time
 		mu.Lock()
@@ -324,8 +327,10 @@ func TestBuildForm(t *testing.T) {
 		until("the name", func() bool { f := formNow(); return f.name == name && f.ready })
 		press(keyEnter, 0)
 		until("it began", func() bool {
-			return formNow().id == 0 && len(listNow().rows) > 0 && message("Building the final file")()
+			return formNow().id == 0 && listNow().open && len(listNow().rows) >= listNow().at && message("Building the final file")()
 		})
+		press(keyEscape, 0)
+		until("back at the comparison", func() bool { return !listNow().open })
 	}
 	at := func(i int, s building.State) func() bool {
 		return func() bool { l := listNow(); return len(l.rows) > i && l.rows[i].State == s }
@@ -346,6 +351,8 @@ func TestBuildForm(t *testing.T) {
 	click("Builds")
 	until("the list of builds", func() bool { return listNow().open && ov.typing.Load() })
 	click("Stop build 1")
+	until("whether to stop it", func() bool { return listNow().stopping })
+	click("Stop yes")
 	time.Sleep(100 * time.Millisecond)
 	gate.Unlock()
 	until("cancelled", at(0, building.Cancelled))
@@ -589,6 +596,8 @@ func TestBuildForm(t *testing.T) {
 	gate.Lock()
 	press(keyEnter, 0)
 	until("at the gate", at(0, building.Placing))
+	press(keyEscape, 0)
+	until("the page of it is closed", func() bool { return !listNow().open })
 
 	// Meanwhile a track of the picture's version is kept too. That version stays kept, and the other is let go.
 	press(keyTab, 1)

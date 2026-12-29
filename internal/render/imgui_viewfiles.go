@@ -135,7 +135,7 @@ type filesDrawing struct {
 }
 
 func (f *filesDrawing) focused() {
-	f.onButton = f.onButton || imgui.IsItemFocused() && imgui.CurrentIO().NavVisible()
+	f.onButton = f.onButton || hasKeys()
 }
 
 // fileRow is one version, wide pixels wide, with room for words at the left.

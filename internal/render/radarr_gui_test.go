@@ -106,6 +106,9 @@ func TestRadarr(t *testing.T) {
 	}
 	click := func(n string) {
 		t.Helper()
+		currentRenderer.call(func() {
+			buildShown.seen.since = time.Time{} // No wait after a change of the page.
+		})
 		var r barRect
 		var since time.Time
 		mu.Lock()
@@ -236,12 +239,16 @@ func TestRadarr(t *testing.T) {
 	until("ready", func() bool { return form.ready })
 	press(keyEnter, 0)
 	until("built", func() bool { return len(list.rows) == 1 && list.rows[0].State == building.Done })
-	click("Builds")
 	until("its verdict", func() bool {
 		a := list.rows[0].radarr
 		return a.State == radarr.Replaces && len(a.Details) == 3 && strings.Contains(a.Details[0], "score 1050 (MERGED +1000)")
 	})
 	time.Sleep(300 * time.Millisecond)
+	if dir := os.Getenv("FRANKENMUX_GUI_SHOTS"); dir != "" {
+		var saved sync.WaitGroup
+		saveFrame(t, &saved, filepath.Join(dir, "16-built-radarr.png"), &frameHook, &ov)
+		saved.Wait()
+	}
 	const put, post = `PUT /api/v3/movie/editor {"movieIds":[7],"monitored":false}`, `POST /api/v3/command {"name":"RescanMovie","movieId":7}`
 	changes := func() (out []string) {
 		for _, r := range fake.Requests() {

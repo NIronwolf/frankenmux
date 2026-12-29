@@ -49,6 +49,8 @@ type session struct {
 	watch       *buildWatch
 	builds      buildList
 	buildsShown buildList
+	reel        *reelStills // For the film of the build page.
+	reelShown   stills
 	built       int // How many of the builds that have ended were told.
 	originals   chan markedOriginal
 	marking     markRun
@@ -590,7 +592,8 @@ func (s *session) browse(o *Options, b *browser) error {
 			b.asking, b.builds, b.building, key = asking, builds, s.builds.open, -1
 		}
 		s.markNext(nil)
-		s.pollBuilds("")
+		s.pollBuilds("", false)
+		s.pollReel("")
 		if text := movingText(now); text != b.moving {
 			b.moving, key = text, -1
 		}

@@ -4196,13 +4196,21 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if known != nil && !marking {
 			s.markNext(markOriginal)
 		}
-		s.pollBuilds(note)
+		s.pollBuilds(note, true)
 		pollDesk()
+		picture := ""
+		if desk.isOpen() {
+			picture = releases[picked]
+		}
+		s.pollReel(picture)
 		if keptKnown < first { // What was kept is still to come.
 			return
 		}
 		for _, b := range s.endedBuilds() {
 			word.post(time.Now(), buildEnded(b))
+			if s.builds.open { // The page says it already.
+				wordBefore = word.text
+			}
 			if b.State != building.Done {
 				continue
 			}
@@ -4268,6 +4276,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if key == keyBuilds {
 			wordBefore = word.text
 		}
+		if key == keyBuildTitles {
+			if hand.on {
+				word.post(time.Now(), "Finish the manual sync first.")
+				return nil
+			}
+			s.back = s.list && s.builds.open
+		}
 		if key >= keyBuilds && key < keyLeaveOut || key >= keyStopBuild {
 			s.next = s.buildKey(key)
 			return nil
@@ -4281,14 +4296,23 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		switch {
 		case key == keyBuildGo:
-			if title := desk.form.title; desk.build(choice()) {
+			if title, id := desk.form.title, desk.build(choice()); id > 0 {
+				closeChooser()
 				word.post(time.Now(), "Building the final file of "+title+". You can go on with the next title meanwhile.")
+				wordBefore = word.text
+				s.showBuild(id) // Before the form is taken away, so the comparison is not seen between them.
 				watch.look()
 				listReleases()
 			}
 		case key == keyBuildCancel:
 			closeChooser()
 			desk.close()
+		case key == keyBuildSubs:
+			closeChooser()
+			desk.close()
+			show()
+			backlog.push(keyOpenPanel + panelSubtitles)
+			return nil
 		case key == keyBuildProposed:
 			desk.proposed()
 		case key == keyBuildBrowse:
@@ -4934,6 +4958,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	resizeTick := 0
 	nextTitle := time.Time{}
 	injected := false
+	held := false // The film was paused for the build page.
 	for o.Duration == 0 || time.Since(start).Seconds() < o.Duration {
 		t := time.Now()
 		loopCount++
@@ -4969,6 +4994,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			if key = 0; s.next != nil {
 				s.back = true
+			}
+			if s.back {
 				break
 			}
 		}
@@ -4982,7 +5009,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				s.page = nil
 				word.post(time.Now(), "Finish the manual sync first.")
 			} else { // The players end, so nothing keeps the files from being deleted.
-				from := comeBack{slices.Clone(releases), sides, cs[0].framePTS(), paused}
+				from := comeBack{slices.Clone(releases), sides, cs[0].framePTS(), paused && !held}
 				if solo {
 					from.sides = home
 				}
@@ -5009,6 +5036,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			notices.post(time.Now(), controlNotice(e))
 		}
 		pollBuilds()
+		// The build page covers the film, which waits for it.
+		covered := desk.isOpen() || s.builds.open
+		if hold := covered && !hand.on; held && !covered || hold && !held && !paused {
+			var e error
+			if held = hold; held != paused {
+				e = dispatchControl(32, 0)
+			}
+			if e != nil {
+				fmt.Printf("control warning: %v\n", e)
+				notices.post(time.Now(), controlNotice(e))
+			}
+		}
 		pollRadarr()
 		takeDrops(&onPicture)
 		select {

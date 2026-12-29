@@ -110,7 +110,12 @@ var (
 	// The small film frame (film.go).
 	filmBack  = rgb(0x0b0b0b)
 	filmHole  = rgb(0x545454)
-	filmEmpty = rgb(0x6a6a6a) // Around the place of what is not chosen yet.
+	filmEmpty = rgb(0x6a6a6a) // Around the place of what is not chosen yet, or left out,
+	filmBlank = rgb(0x3c3c3c) // and of what is not written yet.
+
+	// The build page.
+	ruleLine  = rgb(0x4c4c4c)
+	partHover = faint(white, .1) // The part that the mouse is on, in the list or on the film.
 
 	// The versions: the color, and the darker one of the stripes.
 	ticketColors = [6][2]imgui.Vec4{
@@ -210,6 +215,14 @@ const (
 	faceNote
 	faceFile       // The name of a file.
 	faceGroupLarge // A release group where there is room.
+
+	// The build page.
+	facePage // Its heading,
+	facePageLight
+	facePart     // its text,
+	facePartKind // what a part is,
+	facePercent  // and how far it is.
+	faceLeft
 	roles
 )
 
@@ -262,6 +275,12 @@ var roleLooks = [roles]roleLook{
 	faceNote:          {fontPark500, 13.3 * parkEm, parkMiddle},
 	faceFile:          {fontPark600, 15.5 * parkEm, parkMiddle},
 	faceGroupLarge:    {fontRouted, 19 * routedEm, routedMiddle},
+	facePage:          {fontGrenze600, 32 * grenzeEm, grenzeMiddle},
+	facePageLight:     {fontGrenze400, 32 * grenzeEm, grenzeMiddle},
+	facePart:          {fontPark500, 16 * parkEm, parkMiddle},
+	facePartKind:      {fontPark650, 16 * parkEm, parkMiddle},
+	facePercent:       {fontRouted, 50 * routedEm, routedMiddle},
+	faceLeft:          {fontPark500, 20 * parkEm, parkMiddle},
 }
 
 // fonts are those of one ImGui context. Each window has its own, as its textures are its own.

@@ -96,7 +96,7 @@ func (c *connectDrawing) lightPart(o *overlay, button func(barButton, bool), k f
 	line(x, end, filmEmpty)
 	line(x, place, textBright)
 	draw.AddCircleFilledV(imgui.NewVec2(place, middle), knob/2, imgui.ColorU32Vec4(white), 0)
-	if imgui.IsItemFocused() && imgui.CurrentIO().NavVisible() {
+	if hasKeys() {
 		draw.AddCircleV(imgui.NewVec2(place, middle), knob/2+3*k, imgui.ColorU32Vec4(white), 0, 1.5*k)
 	}
 	imgui.SetCursorScreenPos(imgui.NewVec2(imgui.WindowPos().X+right-usual.space().X, at.Y))
@@ -160,7 +160,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 		button := func(b barButton, off bool) {
 			b.dead = off
 			o.button(b, 0)
-			c.onButton = c.onButton || imgui.IsItemFocused()
+			c.onButton = c.onButton || hasKeys()
 		}
 		gap := imgui.NewVec2(0, 6*k)
 		c.lightPart(o, button, k)
@@ -214,7 +214,7 @@ func (o *overlay) connectDialog(f connectForm, w, h, k float32) {
 			c.reveal = !c.reveal
 			o.settle = max(o.settle, 3)
 		}
-		c.onButton = c.onButton || imgui.IsItemFocused()
+		c.onButton = c.onButton || hasKeys()
 		imgui.SetCursorPosX(labels)
 		wrapped(textDim, "In Radarr: Settings, General, Security. It is kept on this computer only.")
 		y := imgui.CursorPosY() // There is always room for two lines.
@@ -265,26 +265,3 @@ func stopButton(a radarr.Answer, key int) barButton {
 }
 
 const stopHelp = "Sets this one film to unmonitored in Radarr. Radarr then fetches nothing more for it by itself."
-
-func (o *overlay) stopRadarr(a radarr.Answer, key int) {
-	o.button(stopButton(a, key), 0)
-	tip(stopHelp)
-}
-
-// radarrOfBuild is that for a file in the list of builds, where there is room for the details.
-func (o *overlay) radarrOfBuild(r buildRow, wrap func(imgui.Vec4, string)) {
-	a := r.radarr
-	if a.State == radarr.Off {
-		return
-	}
-	wrap(radarrColor(a), a.Text)
-	for _, s := range a.Details {
-		wrap(textDim, s)
-	}
-	if a.Failed != "" {
-		wrap(textBad, a.Failed)
-	}
-	if a.State == radarr.Replaces {
-		o.stopRadarr(a, keyStopFilm+r.ID)
-	}
-}

@@ -20,14 +20,15 @@ import (
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
+	"gitea.nironwolf.com/nironwolf/frankenmux/internal/media"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
-// buildWatch keeps the list of the builds of this session. It has a goroutine of its own, as
+// buildWatch keeps the builds of this session for their page. It has a goroutine of its own, as
 // libraryWatch has.
 type buildWatch struct {
-	open atomic.Bool // The list is shown, so the originals are needed.
+	open atomic.Bool // The page is shown, so the originals are needed.
 	now  atomic.Pointer[buildList]
 	wake chan struct{}
 }
@@ -42,7 +43,7 @@ func (w *buildWatch) look() {
 func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *building.Queue, films *radarr.Radarr) {
 	var view *titles.View
 	var builds []building.Build
-	had := false
+	had, done := false, map[int]buildRow{}
 	var paths []string // What has a number: its place. Also what allOf returns.
 	number := func(path string) int {
 		if i := slices.Index(paths, path); i >= 0 {
@@ -53,23 +54,37 @@ func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *buildi
 	}
 	for ctx.Err() == nil {
 		now, open := queue.Builds(), w.open.Load()
+		if v := lib.View(); v != view || !had {
+			clear(done) // Progress alone is no reason to ask the disk again.
+		}
 		if v := lib.View(); !slices.Equal(now, builds) || v != view || open && !had {
 			l := buildList{sign: signOf(now, v)}
 			for _, b := range now {
 				r := buildRow{Build: b}
 				if open && b.State == building.Done {
-					r.originals, r.listed = originalsOf(lib, b, number)
-					r.all = number(allOf(b, r.originals))
+					is, ok := done[b.ID]
+					if !ok {
+						is.originals, is.listed = originalsOf(lib, b, number)
+						is.all = number(allOf(b, is.originals))
+						done[b.ID] = is
+					}
+					r.originals, r.listed, r.all = is.originals, is.listed, is.all
 				}
 				l.rows = append(l.rows, r)
 			}
 			builds, view, had = now, v, open
+			if open {
+				w.askRadarr(&l, queue, films) // First, so that nothing that is shown goes away for a moment.
+			}
 			w.now.Store(&l)
+		} else if l := w.now.Load(); open && l != nil {
+			l := *l
+			l.rows = slices.Clone(l.rows)
+			if w.askRadarr(&l, queue, films) {
+				w.now.Store(&l)
+			}
 		}
 		had = had && open
-		if open {
-			w.askRadarr(queue, films)
-		}
 		select {
 		case <-ctx.Done():
 		case <-w.wake:
@@ -80,14 +95,12 @@ func (w *buildWatch) run(ctx context.Context, lib *titles.Library, queue *buildi
 
 // askRadarr puts into the list what Radarr would do with each new file. It is compared with
 // the versions that were there before it, whether they still are or not.
-func (w *buildWatch) askRadarr(queue *building.Queue, films *radarr.Radarr) {
-	l := w.now.Load()
-	if l == nil || films == nil {
-		return
+func (w *buildWatch) askRadarr(l *buildList, queue *building.Queue, films *radarr.Radarr) (changed bool) {
+	if films == nil {
+		return false
 	}
-	rows, changed := slices.Clone(l.rows), false
-	for i := range rows {
-		r := &rows[i]
+	for i := range l.rows {
+		r := &l.rows[i]
 		if r.State != building.Done {
 			continue
 		}
@@ -102,11 +115,7 @@ func (w *buildWatch) askRadarr(queue *building.Queue, films *radarr.Radarr) {
 			r.radarr, changed = a, true
 		}
 	}
-	if changed {
-		now := *l
-		now.rows = rows
-		w.now.Store(&now)
-	}
+	return changed
 }
 
 // startBuilds readies the queue, and clears away what a killed run has left.
@@ -117,6 +126,7 @@ func (s *session) startBuilds(o Options) (end func()) {
 	s.queue = building.New(s.lib)
 	s.watch = &buildWatch{wake: make(chan struct{}, 1)}
 	s.originals = make(chan markedOriginal, 16)
+	s.reel = newReelStills(media.Probe)
 	ctx, cancel := context.WithCancel(context.Background())
 	watching := make(chan struct{})
 	go func() { defer close(watching); s.watch.run(ctx, s.lib, s.queue, s.radarr) }()
@@ -126,6 +136,7 @@ func (s *session) startBuilds(o Options) (end func()) {
 		}
 	}()
 	return func() {
+		s.reel.end()
 		s.queue.Close()
 		cancel()
 		<-watching
@@ -194,9 +205,17 @@ func (s *session) buildKey(key int) (play []string) {
 	builds := s.queue.Builds()
 	switch {
 	case key == keyBuilds:
-		list.open = true
-	case key == keyBuildsClose:
-		list.open = false
+		list.open, list.at, list.stopping = true, shownFirst(builds), false
+	case (key == keyBuildEarlier || key == keyBuildLater) && list.open:
+		if to := list.at - 1 + 2*(key-keyBuildEarlier); to >= 1 && to <= len(builds) {
+			list.at, list.stopping = to, false
+		}
+	case key == keyBuildAskStop:
+		list.stopping = list.open
+	case key == keyBuildGoOn:
+		list.stopping = false
+	case key == keyBuildsClose || key == keyBuildTitles:
+		list.open, list.stopping = false, false
 		if !s.marking.busy() {
 			s.marking.not = nil
 		}
@@ -229,6 +248,7 @@ func (s *session) buildKey(key int) (play []string) {
 		}
 	case key >= keyStopBuild && key < keyPlayBuild:
 		s.queue.Cancel(key - keyStopBuild)
+		list.stopping = false
 	case key >= keyPlayBuild && key < keyMarkOriginal:
 		i := slices.IndexFunc(builds, func(b building.Build) bool { return b.ID == key-keyPlayBuild && b.State == building.Done })
 		if i < 0 || s.marking.busy() { // The files are about to get other names.
@@ -258,15 +278,32 @@ func (s *session) buildKey(key int) (play []string) {
 	return play
 }
 
-// pollBuilds shows the sign and the list as they are now. note is what to say in the list
-// about a click, if there is something.
-func (s *session) pollBuilds(note string) {
+// showBuild opens the page with a build that was just asked for.
+func (s *session) showBuild(id int) {
+	s.builds.open, s.builds.at, s.builds.stopping = true, id, false
+	s.watch.open.Store(true)
+	s.watch.look()
+	s.pollBuilds("", true)
+}
+
+// pollBuilds shows the sign and the page as they are now. note is what to say on the page
+// about a click, if there is something, and compared that a comparison is behind it.
+func (s *session) pollBuilds(note string, compared bool) {
 	if s.queue == nil {
 		return
 	}
-	now := buildList{open: s.builds.open, note: strings.Join(s.marking.not, "\n"), busy: s.marking.busy()}
+	now := buildList{open: s.builds.open, at: s.builds.at, stopping: s.builds.stopping, compared: compared, titles: s.list, note: strings.Join(s.marking.not, "\n"), busy: s.marking.busy()}
 	if l := s.watch.now.Load(); l != nil {
 		now.sign, now.rows = l.sign, l.rows
+	}
+	if builds := s.queue.Builds(); now.open && len(now.rows) < len(builds) { // One was just asked for.
+		now.rows = slices.Clone(now.rows)
+		for _, b := range builds[len(now.rows):] {
+			now.rows = append(now.rows, buildRow{Build: b})
+		}
+	}
+	if r := now.row(); r == nil || r.State.Ended() {
+		now.stopping = false
 	}
 	s.builds = now
 	if note != "" {
@@ -275,6 +312,31 @@ func (s *session) pollBuilds(note string) {
 	if !reflect.DeepEqual(now, s.buildsShown) {
 		s.buildsShown = now
 		s.renderer.call(func() { showBuilds(now) })
+	}
+}
+
+// pollReel has the stills read for the film of the page that is open. picture is that of the form, ""
+// if that is closed. The new file comes before the version that its picture is from: on Windows
+// one that is being read cannot get the mark in its name.
+func (s *session) pollReel(picture string) {
+	if s.reel == nil {
+		return
+	}
+	of, most, from := picture, reelShots, []string{picture}
+	if r := s.builds.row(); of == "" && s.builds.open && r != nil {
+		if !r.State.Ended() {
+			most = 1 // Reading the others would take from the build. Mostly the form has read them all.
+		}
+		if of, from = r.Picture, []string{r.Picture}; r.State == building.Done {
+			from = []string{r.Path(), r.Picture, r.Picture + cleanup.Suffix}
+		}
+	}
+	if s.reel.want(of, most, from...); of == "" {
+		return // The last ones stay with the drawing: the page may be opened again.
+	}
+	if now := s.reel.have(of); now != s.reelShown {
+		s.reelShown = now
+		s.renderer.call(func() { showReel(now) })
 	}
 }
 

@@ -192,9 +192,9 @@ func tall(high float32) func() {
 }
 
 // buildBrowse is the whole window, w x h.
-func (o *overlay) buildBrowse(w, h, k float32) {
+func (o *overlay) buildBrowse(w, h, scale float32) {
 	l := &titlesShown
-	k = setScale(min(pageScale(w, h, k), w/browseLeast))
+	k := setScale(min(pageScale(w, h, scale), w/browseLeast))
 	rowScale = k
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(11*k, 4.8*k))
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.NewVec2(0, 0))
@@ -211,6 +211,7 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 
 	l.typing, l.dropDown, l.help = false, false, ""
 	switch {
+	case buildShown.open(): // It covers all of this.
 	case l.cleaning:
 		o.markedPage(w, h, k)
 	case l.empty():
@@ -235,7 +236,7 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	foot := h - footHigh*k/2
 	draw := imgui.WindowDrawList()
 	right := w - (2*edgeWide+sideWide+sideGap)*k
-	if l.work != "" && !l.cleaning {
+	if l.work != "" && !l.cleaning && !buildShown.open() {
 		wide := faceText.wide(l.work)
 		right -= wide + 14*k
 		faceText.write(draw, right+edgeWide*k, foot, textDim, l.work)
@@ -249,18 +250,21 @@ func (o *overlay) buildBrowse(w, h, k float32) {
 	} else if said == "" && len(l.titles) > 0 {
 		said = "Up and Down select a title, Enter opens the comparison."
 	}
-	faceText.line(draw, 34*k, foot, right-34*k, color, said)
+	if !buildShown.open() {
+		faceText.line(draw, 34*k, foot, right-34*k, color, said)
+	}
 	placed("line", imgui.NewVec2(34*k, foot-10*k), imgui.NewVec2(right, foot+10*k))
 
 	o.folderDialog(w, h, k)
 	o.groupDialog(w, h, k)
 	o.filesDialog(w, h, k)
 	o.deleteDialog(l.deletion, w, h, k)
-	o.buildsDialog(w, h, k)
+	o.buildPage(w, h, scale)
+	setScale(k)
 	o.connectDialog(l.connect, w, h, k)
 	o.quitDialog(l.asking, l.moving, l.builds, w, h, k)
 	l.dropped = l.dropDown
-	l.covered = l.dropDown || l.form.id != 0 || l.group.id != 0 || l.dialog() || buildShown.list.open
+	l.covered = l.dropDown || l.form.id != 0 || l.group.id != 0 || l.dialog() || buildShown.open()
 	if l.covered { // A press anywhere is for it, or closes it.
 		l.typing = true
 		o.items = append(o.items, pixelRect(0, 0, w, h))
@@ -354,7 +358,7 @@ func (o *overlay) joined(k float32, parts ...segment) float32 {
 		if i > 0 {
 			draw.AddRectFilled(at, imgui.NewVec2(at.X+hairline(), to.Y), imgui.ColorU32Vec4(buttonLine))
 		}
-		if imgui.IsItemFocused() && imgui.CurrentIO().NavVisible() {
+		if hasKeys() {
 			draw.AddRectV(imgui.NewVec2(at.X+k, at.Y+k), imgui.NewVec2(to.X-k, to.Y-k), imgui.ColorU32Vec4(white), buttonRound*k, 2*k, 0)
 		}
 		word := faceButton.fit(p.label, p.wide-10*k)

@@ -142,7 +142,7 @@ int on_startup_thread(void);
 
 #ifdef FRANKENMUX_IMGUI
 void overlay_state(int frames, int kb, int mouse);
-void overlay_want(int frames);   // render owner: more frames are needed
+void overlay_want(int frames);   // render owner: more frames are needed: 1 at 60 a second, 2 at 24
 void overlay_grab(int what);     // startup thread: the mouse is on the overlay: 1 on something in it, 2 on an open area
 void overlay_dirty(void);
 void overlay_key(int key, int action, int mods); // startup thread: a step key by mouse

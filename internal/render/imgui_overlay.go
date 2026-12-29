@@ -60,6 +60,7 @@ type overlay struct {
 	failed  bool
 	hidden  bool // The last frame had nothing to show.
 	settle  int  // Frames still to draw, for layout and hover to come to rest.
+	running bool // The film of a build runs, and needs nothing but its own frames.
 	placed  []barRect
 	items   []barRect
 
@@ -131,7 +132,8 @@ func overlayMode() string { return "" }
 
 func (o *overlay) closed() {
 	ov = newOverlay()
-	titlesShown = titleList{fresh: true} // Its texture went with the window too.
+	titlesShown = titleList{fresh: true} // Its texture went with the window too,
+	buildShown.film = reelDrawing{}      // and these.
 }
 
 // showBar sets what the next frame shows. It runs on the render owner.
@@ -382,7 +384,7 @@ func frankenmuxOverlayFrame(l *C.layout) {
 	look.fonts, look.unit = o.fonts, max(1e-3, float32(l.w)/max(1, float32(platform.main.seen.geom.width)))
 	io.SetMouseDragThreshold(6 * look.unit)
 	setScale(scale)
-	o.placed, o.items, o.stepAt, o.hinted = nil, nil, nil, ""
+	o.placed, o.items, o.stepAt, o.hinted, o.running = nil, nil, nil, "", false
 	if o.bar.browse {
 		// All of the window is the list's.
 		o.beside.Store(&barRect{})
@@ -407,7 +409,11 @@ func frankenmuxOverlayFrame(l *C.layout) {
 	if !o.fadeDone() {
 		o.settle = max(o.settle, 1)
 	}
-	C.overlay_want(C.int(min(1, o.settle)))
+	want := min(1, o.settle)
+	if want == 0 && o.running {
+		want = 2
+	}
+	C.overlay_want(C.int(want))
 	readFrame(frameHook, int(l.w), int(l.h))
 }
 
@@ -424,6 +430,11 @@ func (o *overlay) compare(l *C.layout, scale float32) {
 	o.k, o.place = k, l.place
 	beside := panel.units()
 	o.beside.Store(&beside)
+	if buildShown.open() { // It covers all of this.
+		o.drop()
+		o.pos.letGo()
+		return
+	}
 	o.lights(bar.units(), beside)
 	free := room // What the controls leave of it.
 	if l.over != 0 {
@@ -480,21 +491,19 @@ func (o *overlay) compare(l *C.layout, scale float32) {
 	}
 }
 
-// ask is the question before quitting, the form for the final file and the list of builds, over
-// the comparison in a window of w x h.
+// ask is the question before quitting and the build page, over the comparison in a window of w x h.
 func (o *overlay) ask(w, h, k float32) {
 	if !o.dialogOpen() && !o.asked {
 		return
 	}
 	o.asked = o.dialogOpen()
+	o.buildPage(w, h, k)
 	k = setScale(k)
 	imgui.PushStyleVarVec2(imgui.StyleVarFramePadding, imgui.NewVec2(10*k, 5*k))
 	defer imgui.PopStyleVar()
 	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
 	imgui.SetNextWindowSizeV(imgui.NewVec2(1, 1), imgui.CondAlways)
 	imgui.BeginV("ask", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoBackground|imgui.WindowFlagsNoInputs|imgui.WindowFlagsNoSavedSettings)
-	o.buildDialog(w, h, k)
-	o.buildsDialog(w, h, k)
 	o.quitDialog(o.bar.asking, o.bar.moving, o.bar.builds, w, h, k)
 	imgui.End()
 	if o.asked { // A press anywhere is for it.

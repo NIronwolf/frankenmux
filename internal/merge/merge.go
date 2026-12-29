@@ -132,31 +132,13 @@ func (p *Plan) Versions() (out []cleanup.File) {
 // with the reason.
 func Make(ctx context.Context, job Job) (*Plan, error) {
 	p := &Plan{}
-	pic, err := p.open(ctx, job.Picture, false)
-	if err != nil {
+	if err := p.picture(ctx, job); err != nil {
 		return nil, err
 	}
-	if len(pic.media.Video) == 0 {
-		return nil, fmt.Errorf("There is no picture in %s", filepath.Base(job.Picture))
-	}
-	p.length = pic.media.Container.Duration.Or(0)
+	p.length = p.files[0].media.Container.Duration.Or(0)
 	p.settle(job)
-	video := Planned{Track: Track{File: job.Picture, Default: true}, Kind: Picture, version: pic, file: pic}
-	video.stream, _ = pic.raw.nth("video", 0)
-	video.Group = strings.Join(video.groups(), "+")
-	video.Format = codecWord(video.stream.Codec)
-	p.Tracks = append(p.Tracks, video)
-	for _, part := range []struct {
-		kind   Kind
-		tracks []Track
-	}{{Sound, job.Sound}, {Commentary, job.Commentary}, {Subtitles, job.Subtitles}} {
-		for _, t := range part.tracks {
-			planned, err := p.track(ctx, part.kind, t)
-			if err != nil {
-				return nil, err
-			}
-			p.Tracks = append(p.Tracks, planned)
-		}
+	if err := p.tracks(ctx, job, p.track); err != nil {
+		return nil, err
 	}
 	p.leads()
 	p.Name = p.name()
@@ -165,6 +147,53 @@ func Make(ctx context.Context, job Job) (*Plan, error) {
 	}
 	p.Size = p.size(ctx)
 	return p, ctx.Err()
+}
+
+// Name is what Plan.Name will be. It needs no Sync, so it is there before the versions are lined
+// up: only the headers of the originals are read.
+func Name(ctx context.Context, job Job) (string, error) {
+	p := &Plan{}
+	if err := errors.Join(p.picture(ctx, job), ctx.Err()); err != nil {
+		return "", err
+	}
+	if err := p.tracks(ctx, job, p.found); err != nil {
+		return "", err
+	}
+	return p.name(), ctx.Err()
+}
+
+// picture puts the picture into the plan.
+func (p *Plan) picture(ctx context.Context, job Job) error {
+	pic, err := p.open(ctx, job.Picture, false)
+	if err != nil {
+		return err
+	}
+	if len(pic.media.Video) == 0 {
+		return fmt.Errorf("There is no picture in %s", filepath.Base(job.Picture))
+	}
+	video := Planned{Track: Track{File: job.Picture, Default: true}, Kind: Picture, version: pic, file: pic}
+	video.stream, _ = pic.raw.nth("video", 0)
+	video.Group = strings.Join(video.groups(), "+")
+	video.Format = codecWord(video.stream.Codec)
+	p.Tracks = append(p.Tracks, video)
+	return nil
+}
+
+// tracks puts all others into it, as plan makes them.
+func (p *Plan) tracks(ctx context.Context, job Job, plan func(context.Context, Kind, Track) (Planned, error)) error {
+	for _, part := range []struct {
+		kind   Kind
+		tracks []Track
+	}{{Sound, job.Sound}, {Commentary, job.Commentary}, {Subtitles, job.Subtitles}} {
+		for _, t := range part.tracks {
+			planned, err := plan(ctx, part.kind, t)
+			if err != nil {
+				return err
+			}
+			p.Tracks = append(p.Tracks, planned)
+		}
+	}
+	return nil
 }
 
 func (p *Plan) warn(format string, a ...any) {
@@ -201,7 +230,8 @@ func (p *Plan) open(ctx context.Context, path string, separate bool) (*file, err
 	return f, nil
 }
 
-func (p *Plan) track(ctx context.Context, kind Kind, t Track) (Planned, error) {
+// found is a track with what its file says of it.
+func (p *Plan) found(ctx context.Context, kind Kind, t Track) (Planned, error) {
 	out := Planned{Track: t, Kind: kind}
 	f, err := p.open(ctx, t.File, false)
 	if err != nil {
@@ -233,6 +263,16 @@ func (p *Plan) track(ctx context.Context, kind Kind, t Track) (Planned, error) {
 	} else {
 		out.Format = soundWords(f.media.Audio[t.Index])
 	}
+	return out, nil
+}
+
+// track is that with what has to be done to it.
+func (p *Plan) track(ctx context.Context, kind Kind, t Track) (Planned, error) {
+	out, err := p.found(ctx, kind, t)
+	if err != nil {
+		return out, err
+	}
+	f, s := out.file, out.stream
 	if out.Refused = holds(kind, s.Codec); out.Refused == "" && t.Separate != "" {
 		out.Refused = readable(f)
 	}

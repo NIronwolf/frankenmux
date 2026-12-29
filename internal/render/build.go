@@ -7,25 +7,28 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/building"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/cleanup"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/merge"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/radarr"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/settings"
+	timeline "gitea.nironwolf.com/nironwolf/frankenmux/internal/sync"
 	"gitea.nironwolf.com/nironwolf/frankenmux/internal/titles"
 )
 
-// The form that builds the final file from what was kept (issue 150), and the list of the
-// builds of this session. internal/merge plans and builds, and internal/building has it done
-// in the background. This file has the words and decisions, build_window.go what the window
-// does with them, and imgui_build.go the drawing.
+// The build page: the form that builds the final file from what was kept (issue 150), and how
+// each build of this session goes, up to the marking of the other versions. internal/merge plans
+// and builds, and internal/building has it done in the background. This file has the words and
+// decisions, build_window.go what the window does with them, and imgui_build.go the drawing.
 
 // What the mouse asks for. To those of the second group the number of what was
 // clicked is added. It is never used for something else, as a place in a list would be.
@@ -39,9 +42,15 @@ const (
 	keyBuildBrowse   = 1436
 	keyBuildStaging  = 1437 // Browse for the staging folder.
 	keyBuildPlaying  = 1438 // Add buildChoice.playing.
+	keyBuildSubs     = 1439 // Close it and show the subtitles.
 
-	keyBuilds      = 1440 // Open the list of builds,
-	keyBuildsClose = 1441
+	keyBuilds       = 1440 // Open the page with the last build,
+	keyBuildsClose  = 1441 // close it,
+	keyBuildTitles  = 1442 // or go to the titles from it.
+	keyBuildEarlier = 1443 // Another build of this session.
+	keyBuildLater   = 1444
+	keyBuildAskStop = 1445 // Ask whether to stop it.
+	keyBuildGoOn    = 1446
 
 	keyLeaveOut     = 12000 // buildPart.key
 	keyStopBuild    = 13000 // Build.ID
@@ -54,7 +63,7 @@ const (
 
 // isBuildKey reports whether a click is about the form or the list of builds.
 func isBuildKey(key int) bool {
-	return key >= keyBuild && key <= keyBuildsClose || key >= keyLeaveOut && key < buildKeyEnd
+	return key >= keyBuild && key <= keyBuildGoOn || key >= keyLeaveOut && key < buildKeyEnd
 }
 
 // partID names a kept track. The picture has the zero one with noTrack.
@@ -65,18 +74,20 @@ type partID struct {
 
 // buildPart is a part of the final file as the form lists it.
 type buildPart struct {
-	id     partID
-	key    int    // Of its button: keyLeaveOut and what the desk has numbered it.
-	kind   string // Such as Sound.
-	name   string // Language and title, or what the picture is like.
-	number int    // Of the version.
-	format string
-	group  string
-	first  bool // The default track of its kind.
-	nudge  string
-	note   string // It waits for the sync.
-	no     string // Why it cannot be used.
-	out    bool   // Left out of this file.
+	id       partID
+	key      int    // Of its button: keyLeaveOut and what the desk has numbered it.
+	kind     string // Such as Sound.
+	name     string // Language and title, or what the picture is like.
+	code     string // The language in two letters,
+	channels int    // and how many a sound track has.
+	number   int    // Of the version.
+	format   string
+	group    string
+	first    bool // The default track of its kind.
+	nudge    string
+	note     string // It waits for the sync.
+	no       string // Why it cannot be used.
+	out      bool   // Left out of this file.
 }
 
 // formatKind is the kind of the tag with its format.
@@ -101,7 +112,10 @@ type buildChoice struct {
 	noSound     string  // Why there must be a sound track in it: a version has one. "" if all is well.
 	playing     trackID // The sound track that is heard and could be it, or noTrack,
 	playingName string  // and what it is called.
-	noSubtitles string  // That there are none in it, though a version has some.
+	noSubtitles string  // That there are none in it, or none in the language of its sound, though a version has some.
+
+	naming  merge.Job // As job, also with what is not lined up yet: enough for the name.
+	seconds float64   // How long the film is.
 }
 
 // chosenParts reads that from the choices. line is how a version lies to the picked one, and
@@ -109,11 +123,11 @@ type buildChoice struct {
 func chosenParts(releases []string, rows []panelRow, picked int, board, subs *soundBoard, out map[partID]bool, line func(release int) (lineup, int)) buildChoice {
 	c := buildChoice{need: -1, kept: map[string]titles.Keep{}, playing: noTrack}
 	facts, _, _ := strings.Cut(rows[picked].facts, "\n")
-	c.job.Picture = releases[picked]
+	c.job.Picture, c.naming.Picture, c.seconds = releases[picked], releases[picked], rows[picked].is.seconds
 	c.parts = []buildPart{{id: partID{trackID: noTrack}, kind: "Picture", name: facts, number: rows[picked].number}}
 	used := []int{picked}
 	wait := map[string]bool{}
-	add := func(b *soundBoard, id trackID, kind string, first bool) (t merge.Track, ok bool) {
+	add := func(b *soundBoard, id trackID, kind string, first bool) (t merge.Track, ok, named bool) {
 		p := buildPart{id: partID{b.subtitles, id}, kind: kind, number: rows[id.release].number, first: first, nudge: nudgeText(b.nudge[id])}
 		p.name = "Track " + fmt.Sprint(id.n+1)
 		t = merge.Track{File: releases[id.release], Index: id.n, Nudge: b.nudge[id], Default: first}
@@ -122,7 +136,7 @@ func chosenParts(releases []string, rows []panelRow, picked int, board, subs *so
 			t.Separate, t.Index = s.File, s.Index
 		}
 		if i := b.at(id); i >= 0 {
-			p.name = b.tracks[i].name
+			p.name, p.code, p.channels = b.tracks[i].name, b.tracks[i].code, b.tracks[i].channels
 		}
 		if !slices.Contains(used, id.release) {
 			used = append(used, id.release)
@@ -150,7 +164,7 @@ func chosenParts(releases []string, rows []panelRow, picked int, board, subs *so
 			}
 		}
 		c.parts = append(c.parts, p)
-		return t, ok
+		return t, ok, !p.out && p.no == ""
 	}
 	order := func(b *soundBoard, commentary bool, first trackID) []trackID {
 		ids := slices.DeleteFunc(slices.Clone(b.kept), func(id trackID) bool {
@@ -178,19 +192,31 @@ func chosenParts(releases []string, rows []panelRow, picked int, board, subs *so
 		}
 	}
 	for _, id := range sounds {
-		if t, ok := add(board, id, "Sound", id == first); ok {
+		t, ok, named := add(board, id, "Sound", id == first)
+		if ok {
 			c.job.Sound = append(c.job.Sound, t)
+		}
+		if named {
+			c.naming.Sound = append(c.naming.Sound, t)
 		}
 	}
 	for _, id := range order(board, true, noTrack) {
-		if t, ok := add(board, id, "Commentary", false); ok {
+		t, ok, named := add(board, id, "Commentary", false)
+		if ok {
 			c.job.Commentary = append(c.job.Commentary, t)
+		}
+		if named {
+			c.naming.Commentary = append(c.naming.Commentary, t)
 		}
 	}
 	first = subs.defaultTrack()
 	for _, id := range order(subs, false, first) {
-		if t, ok := add(subs, id, "Subtitles", id == first); ok {
+		t, ok, named := add(subs, id, "Subtitles", id == first)
+		if ok {
 			c.job.Subtitles = append(c.job.Subtitles, t)
+		}
+		if named {
+			c.naming.Subtitles = append(c.naming.Subtitles, t)
 		}
 	}
 	for _, i := range used {
@@ -220,6 +246,8 @@ func (c *buildChoice) missing(rows []panelRow, board, subs *soundBoard, out map[
 	}
 	if !in("Subtitles") && len(subs.tracks) > 0 {
 		c.noSubtitles = "No subtitles are kept, but there are some."
+	} else {
+		c.noSubtitles = c.languageGap(rows, subs)
 	}
 	if in("Sound") {
 		return
@@ -246,6 +274,46 @@ func (c *buildChoice) missing(rows []panelRow, board, subs *soundBoard, out map[
 	}
 }
 
+// languageGap says that the file has sound in a language and no subtitles in it, though a version has
+// them. "" if that is not so.
+func (c *buildChoice) languageGap(rows []panelRow, subs *soundBoard) string {
+	has := func(kind, code string) bool {
+		return slices.ContainsFunc(c.parts, func(p buildPart) bool { return p.kind == kind && !p.out && p.code == code })
+	}
+	for _, p := range c.parts {
+		if p.kind != "Sound" || p.out || p.code == "" || has("Subtitles", p.code) {
+			continue
+		}
+		var numbers []int
+		for _, t := range subs.tracks {
+			if n := rows[t.id.release].number; t.code == p.code && !slices.Contains(numbers, n) {
+				numbers = append(numbers, n)
+			}
+		}
+		if len(numbers) == 0 {
+			continue
+		}
+		slices.Sort(numbers)
+		language, ok := settings.LanguageName(p.code)
+		if !ok {
+			language = p.code
+		}
+		who := fmt.Sprintf("Version %d has", numbers[0])
+		if last := len(numbers) - 1; last > 0 {
+			who = fmt.Sprintf(" and %d have", numbers[last])
+			for i := last - 1; i >= 0; i-- {
+				who = fmt.Sprint(numbers[i]) + who
+				if i > 0 {
+					who = ", " + who
+				}
+			}
+			who = "Versions " + who
+		}
+		return fmt.Sprintf("%s sound, but no %s subtitles. %s them.", language, language, who)
+	}
+	return ""
+}
+
 // buildOffer is the button in the panel.
 type buildOffer struct {
 	shown bool
@@ -263,9 +331,11 @@ type buildForm struct {
 	playing     string // The name of the track that can be added, "" for none.
 	noSubtitles string
 
-	name   string
-	named  int    // The field takes over name whenever this has changed.
-	nameNo string // What is wrong with it.
+	name     string
+	named    int    // The field takes over name whenever this has changed.
+	nameNo   string // What is wrong with it.
+	nameHint string // Why there is none yet.
+	proposed bool   // It is the proposed one, or there is none.
 
 	folder     string
 	foldered   int // As named.
@@ -280,6 +350,63 @@ type buildForm struct {
 	problem  string // Why there is no plan.
 	ready    bool   // It can be built.
 	choosing bool   // The system's chooser is open.
+}
+
+// saying is what the form says in the one place that it has for that.
+type saying struct {
+	kind   sayKind
+	text   string
+	button barButton // What helps, if something does.
+	more   []string  // What else there is.
+}
+
+type sayKind int
+
+const (
+	sayFine sayKind = iota
+	sayNote         // It can be built as it is.
+	sayWait
+	sayStop
+)
+
+const nothingMissing, readingFiles = "Nothing is missing.", "Reading the files..."
+
+// says is the most important thing first: what stops the build, then what it waits for, then what
+// the person should know.
+func (f *buildForm) says() saying {
+	var all []saying
+	add := func(kind sayKind, text string, b barButton) {
+		if text != "" {
+			all = append(all, saying{kind: kind, text: text, button: b})
+		}
+	}
+	none := barButton{}
+	add(sayStop, f.stagingNo, barButton{label: "Browse for another one...", key: keyBuildStaging, name: "Browse staging", dead: f.choosing})
+	if f.playing != "" {
+		add(sayStop, f.noSound, barButton{label: "Add playing track", key: keyBuildPlaying, name: "Add playing"})
+	} else {
+		add(sayStop, f.noSound, none)
+	}
+	add(sayStop, f.problem, none)
+	add(sayStop, f.nameNo, none)
+	add(sayStop, f.folderNo, none)
+	add(sayWait, f.state, none)
+	add(sayNote, f.noSubtitles, barButton{label: "Go to subtitles", key: keyBuildSubs, name: "Go to subtitles"})
+	for _, list := range [][]string{f.space, f.warnings, {f.folderNote}} {
+		for _, s := range list {
+			add(sayNote, s, none)
+		}
+	}
+	if len(all) == 0 {
+		return saying{text: nothingMissing}
+	}
+	first := all[0]
+	for _, s := range all[1:] {
+		if s.kind != sayWait { // That ends by itself.
+			first.more = append(first.more, s.text)
+		}
+	}
+	return first
 }
 
 // buildDesk is the open form with what it finds out in the background. It belongs to the
@@ -304,6 +431,12 @@ type buildDesk struct {
 	endPlan  func()
 	planning bool
 
+	nameJob  merge.Job // That the proposed name is or will be for.
+	proposal string    // "" until it is known.
+	nameErr  error
+	names    chan planAnswer
+	naming   bool
+
 	nameEdited, folderEdited bool
 	staging                  string // The one that the person has just chosen, to be saved.
 	serial                   int    // Raised to have everything looked at again.
@@ -317,6 +450,7 @@ type planAnswer struct {
 	form int
 	job  merge.Job
 	plan *merge.Plan
+	name string // Instead of the plan.
 	err  error
 }
 
@@ -329,7 +463,7 @@ func (d *buildDesk) open(title string) {
 	d.forms++
 	*d = buildDesk{ctx: d.ctx, jobs: d.jobs, lib: d.lib, queue: d.queue, store: d.store, forms: d.forms, keys: d.keys, endPlan: func() {},
 		form: buildForm{id: d.forms, title: title}, out: map[partID]bool{},
-		plans: make(chan planAnswer, 1), looks: make(chan placeAnswer, 1), serial: 1}
+		plans: make(chan planAnswer, 1), names: make(chan planAnswer, 1), looks: make(chan placeAnswer, 1), serial: 1}
 }
 
 // close takes the form away. The choices stay as they are.
@@ -452,9 +586,8 @@ func (d *buildDesk) update(c buildChoice) bool {
 		d.planning = false
 		if reflect.DeepEqual(a.job, d.job) {
 			d.plan, d.planErr = a.plan, a.err
-			if a.plan != nil && !d.nameEdited && d.form.name != a.plan.Name {
-				d.form.name = a.plan.Name
-				d.form.named++
+			if a.plan != nil {
+				d.propose(a.plan.Name)
 			}
 		} else {
 			d.planned = false
@@ -487,10 +620,11 @@ func (d *buildDesk) update(c buildChoice) bool {
 			d.jobs.Go(func() {
 				defer cancel()
 				p, err := merge.Make(ctx, job)
-				out <- planAnswer{id, job, p, err}
+				out <- planAnswer{form: id, job: job, plan: p, err: err}
 			})
 		}
 	}
+	d.nameEarly(c)
 	ask := placeAsk{picture: c.job.Picture, name: strings.TrimSpace(d.form.name), staging: d.staging, serial: d.serial}
 	if d.folderEdited {
 		ask.folder = d.form.folder
@@ -505,6 +639,45 @@ func (d *buildDesk) update(c buildChoice) bool {
 	}
 	d.show(c)
 	return !reflect.DeepEqual(before, d.form)
+}
+
+// nameEarly has the name proposed also while a version is still being lined up: that has nothing to
+// do with the name, and an empty field would look as if something were missing.
+func (d *buildDesk) nameEarly(c buildChoice) {
+	select {
+	case a := <-d.names:
+		if d.naming = false; reflect.DeepEqual(a.job, d.nameJob) && d.plan == nil {
+			if d.nameErr = a.err; a.err == nil {
+				d.propose(a.name)
+			}
+		}
+	default:
+	}
+	job := c.naming
+	for _, tracks := range []*[]merge.Track{&job.Sound, &job.Commentary, &job.Subtitles} {
+		*tracks = slices.Clone(*tracks)
+		for i := range *tracks {
+			(*tracks)[i].Sync = timeline.TimeMap{} // The name does not go by it.
+		}
+	}
+	if d.naming || reflect.DeepEqual(job, d.nameJob) {
+		return
+	}
+	d.naming, d.nameJob, d.nameErr = true, job, nil
+	ctx, id, out := d.ctx, d.form.id, d.names
+	d.jobs.Go(func() {
+		name, err := merge.Name(ctx, job)
+		out <- planAnswer{form: id, job: job, name: name, err: err}
+	})
+}
+
+// propose takes in the proposed name. The person's own stays.
+func (d *buildDesk) propose(name string) {
+	d.proposal, d.nameErr = name, nil
+	if !d.nameEdited && d.form.name != name {
+		d.form.name = name
+		d.form.named++
+	}
 }
 
 // show sets what the form says.
@@ -533,7 +706,7 @@ func (d *buildDesk) show(c buildChoice) {
 	case d.planErr != nil:
 		f.problem = sentence(d.planErr)
 	case d.plan == nil:
-		f.state = "Reading the files..."
+		f.state = readingFiles
 	default:
 		f.warnings = d.plan.Warnings
 		at := 0 // The tracks of the plan are those parts that are in the job, in the same order.
@@ -550,8 +723,12 @@ func (d *buildDesk) show(c buildChoice) {
 		f.size = firstUpper(aboutText(spaceText(d.plan.Size)))
 	}
 	name := strings.TrimSpace(f.name)
-	f.nameNo = ""
-	if d.plan != nil || d.nameEdited {
+	f.nameNo, f.nameHint = "", "The name is proposed as soon as the files are read."
+	if d.nameErr != nil {
+		f.nameHint = "There is no proposal for the name. Type one."
+	}
+	f.proposed = d.proposal == "" || name == d.proposal
+	if d.proposal != "" || d.nameEdited {
 		if err := merge.CheckName(name); err != nil {
 			f.nameNo = sentence(err)
 		}
@@ -589,8 +766,8 @@ func (d *buildDesk) editName(s string) {
 
 // proposed has the proposed name again.
 func (d *buildDesk) proposed() {
-	if d.plan != nil {
-		d.nameEdited, d.form.name = false, d.plan.Name
+	if d.proposal != "" {
+		d.nameEdited, d.form.name = false, d.proposal
 		d.form.named++
 	}
 }
@@ -619,19 +796,33 @@ func (d *buildDesk) leaveOut(key int) {
 	}
 }
 
-// build has the file built. It reports whether the form is done with.
-func (d *buildDesk) build(c buildChoice) bool {
-	if !d.form.ready || !reflect.DeepEqual(c.job, d.job) || c.wait != "" {
-		return false
+// aboutBuild is what the page shows of a build, besides what building.Build has.
+type aboutBuild struct {
+	parts   []buildPart
+	seconds float64
+}
+
+func aboutOf(b building.Build) *aboutBuild {
+	if a, ok := b.About.(*aboutBuild); ok {
+		return a
 	}
-	err := d.queue.Add(building.Job{Title: d.form.title, Plan: d.plan, Staging: d.places.staging, Folder: d.places.folder,
-		Proposed: !d.folderEdited, Name: strings.TrimSpace(d.form.name), Kept: c.kept})
+	return &aboutBuild{}
+}
+
+// build has the file built, and returns the number of the build. It is 0 if the form is not done with.
+func (d *buildDesk) build(c buildChoice) int {
+	if !d.form.ready || !reflect.DeepEqual(c.job, d.job) || c.wait != "" {
+		return 0
+	}
+	id, err := d.queue.Add(building.Job{Title: d.form.title, Plan: d.plan, Staging: d.places.staging, Folder: d.places.folder,
+		Proposed: !d.folderEdited, Name: strings.TrimSpace(d.form.name), Kept: c.kept,
+		About: &aboutBuild{slices.Clone(d.form.parts), c.seconds}})
 	if err != nil {
 		d.planErr = err // Until something changes.
-		return false
+		return 0
 	}
 	d.close()
-	return true
+	return id
 }
 
 // original is a version that the final file of its title was not needed for before.
@@ -651,13 +842,82 @@ type buildRow struct {
 	radarr    radarr.Answer
 }
 
-// buildList is the sign about the builds and the list that it opens.
+// buildList is the sign about the builds and the page that it opens.
 type buildList struct {
-	open bool
-	sign buildSign
-	rows []buildRow
-	note string // What became of the last click.
-	busy bool   // Files are being marked.
+	open     bool
+	at       int  // The build that is shown, by its number.
+	stopping bool // Whether to stop it is being asked.
+	compared bool // The page is over a comparison,
+	titles   bool // from which there is a way to the titles.
+	sign     buildSign
+	rows     []buildRow
+	note     string // What became of the last click.
+	busy     bool   // Files are being marked.
+}
+
+// row is the build that is shown, or nil.
+func (l *buildList) row() *buildRow {
+	for i := range l.rows {
+		if l.rows[i].ID == l.at {
+			return &l.rows[i]
+		}
+	}
+	return nil
+}
+
+// shownFirst is the build that the page opens with: the one that is worked on, or the last one.
+func shownFirst(builds []building.Build) int {
+	for _, b := range builds {
+		if !b.State.Ended() {
+			return b.ID
+		}
+	}
+	if len(builds) == 0 {
+		return 0
+	}
+	return builds[len(builds)-1].ID
+}
+
+// The words about a build on its page.
+func buildHeading(s building.State) string {
+	switch s {
+	case building.Waiting:
+		return "Waiting to be built"
+	case building.Done:
+		return "Built and checked"
+	case building.Failed:
+		return "Not built"
+	case building.Cancelled:
+		return "Cancelled"
+	}
+	return "Building the final file"
+}
+
+func buildPhase(s building.State) string {
+	switch s {
+	case building.Building:
+		return "Copying the parts"
+	case building.Checking:
+		return "Checking against the originals"
+	case building.Placing:
+		return "Moving to its folder"
+	}
+	return ""
+}
+
+// leftText is how long a build still takes. There is no number until it means something.
+func leftText(done float64, left time.Duration) string {
+	switch {
+	case done >= .98:
+		return "Almost done"
+	case left <= 0:
+		return "Working out the time left"
+	case left >= 2*time.Hour:
+		return fmt.Sprintf("About %d h %d min left", int(left.Hours()), int(left.Minutes())%60)
+	case left > 90*time.Second:
+		return fmt.Sprintf("About %d min left", int(math.Ceil(left.Minutes())))
+	}
+	return fmt.Sprintf("About %d s left", int(left.Seconds()))
 }
 
 func baseName(path string) string { return filepath.Base(cleanup.Original(path)) }
@@ -836,6 +1096,7 @@ func originalsOf(lib *titles.Library, b building.Build, id func(path string) int
 	}
 	add(versions, false)
 	add(marked, true)
+	slices.SortStableFunc(out, func(a, b original) int { return cmp.Compare(versionNumber(a.Path), versionNumber(b.Path)) })
 	return out, listed
 }
 

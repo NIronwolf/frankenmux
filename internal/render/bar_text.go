@@ -51,4 +51,6 @@ func showBuildForm(buildForm) {}
 
 func showBuilds(buildList) {}
 
+func showReel(stills) {}
+
 func enteredBuild() (name, folder string) { return "", "" }
