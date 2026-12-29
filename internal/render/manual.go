@@ -196,6 +196,7 @@ type barState struct {
 	asking  bool   // The question before quitting is open,
 	builds  bool   // and a final file is being built.
 	message string // A sentence over the picture.
+	offers  offers
 
 	areas [2]area // What the left and right file cover of the film; empty for no outline.
 

@@ -41,7 +41,7 @@ func startPanelRun(t *testing.T, o Options) *panelRun {
 			t.Fatal(err)
 		}
 	}
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state}, titles.Folder{Path: dir, Kind: titles.Movies})
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}, titles.Folder{Path: dir, Kind: titles.Movies})
 	r := &panelRun{t: t, done: make(chan error, 1), places: map[string]barRect{}}
 	browseHook = func(s browseState) { r.mu.Lock(); defer r.mu.Unlock(); r.shown = s }
 	placeHook = func(n string, at barRect) { r.mu.Lock(); defer r.mu.Unlock(); r.places[n] = at }

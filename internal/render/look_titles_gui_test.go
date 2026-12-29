@@ -175,7 +175,7 @@ func TestLookTitles(t *testing.T) {
 			t.Fatalf("%v: %s", err, b)
 		}
 	}
-	lib := madeUpLibrary(t, titles.Options{Config: state, Data: state, Cache: state})
+	lib := madeUpLibrary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")})
 	r := startTitles(t, lib)
 	defer func() {
 		injectKey(keyQuit, 1, 0)
@@ -379,7 +379,7 @@ func TestManyTitles(t *testing.T) {
 	guiSampledEnabled(t)
 	dir, state := t.TempDir(), t.TempDir()
 	madeUp(t, 5000, dir)
-	lib := madeUpLibrary(t, titles.Options{Config: state, Data: state, Cache: state}, titles.Folder{Path: dir, Kind: titles.Movies})
+	lib := madeUpLibrary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}, titles.Folder{Path: dir, Kind: titles.Movies})
 	r := startTitles(t, lib)
 	defer func() {
 		injectKey(keyQuit, 1, 0)

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestNothingMoves(t *testing.T) {
 	guiSampledEnabled(t)
 	library, other, state := t.TempDir(), t.TempDir(), t.TempDir()
 	lookFilms(t, other, library)
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state}, titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}, titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
 	defer lib.Close()
 	r := &panelRun{t: t, done: make(chan error, 1), places: map[string]barRect{}}
 	var panel panelState

@@ -337,7 +337,7 @@ func TestMarkBesideItself(t *testing.T) {
 	}
 	b := building.Build{ID: 1, State: building.Done, Folder: library, Name: name}
 	places := l.Places([]string{filepath.Join(link, name)})
-	if _, err := markBeside(l, toMark{places[0].File, b.Path()}); err == nil || !strings.Contains(err.Error(), "the new file itself") {
+	if _, err := markBeside(l, toMark{File: places[0].File, final: b.Path()}); err == nil || !strings.Contains(err.Error(), "the new file itself") {
 		t.Errorf("the new file by its other path: %v", err)
 	}
 	list, listed := originalsOf(l, b, func(string) int { return 0 })
@@ -345,7 +345,7 @@ func TestMarkBesideItself(t *testing.T) {
 		t.Fatalf("the others: %+v", list)
 	}
 	for _, f := range list {
-		if _, err := markBeside(l, toMark{f.File, b.Path()}); err != nil {
+		if _, err := markBeside(l, toMark{File: f.File, final: b.Path()}); err != nil {
 			t.Errorf("%s: %v", f.Path, err)
 		}
 		if _, err := os.Lstat(f.Path + cleanup.Suffix); err != nil {
@@ -374,13 +374,13 @@ func TestMarkBeside(t *testing.T) {
 	if err := os.Rename(final, final+".away"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := markBeside(l, toMark{places[0].File, final}); err == nil {
+	if _, err := markBeside(l, toMark{File: places[0].File, final: final}); err == nil {
 		t.Error("marked without the new file")
 	}
 	if err := os.Rename(final+".away", final); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := markBeside(l, toMark{places[0].File, final}); err != nil {
+	if _, err := markBeside(l, toMark{File: places[0].File, final: final}); err != nil {
 		t.Error(err)
 	}
 }

@@ -233,7 +233,7 @@ func TestClose(t *testing.T) {
 
 func TestSweep(t *testing.T) {
 	state, staging := t.TempDir(), t.TempDir()
-	q := New(titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: state, Cache: state})))
+	q := New(titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")})))
 	defer q.lib.Close()
 	ours := []string{".frankenmux-12-3.part", ".frankenmux-12-3.part.cover0"}
 	others := []string{".frankenmux-12-3.part.mkv", "frankenmux-12-3.part", ".frankenmux-x.part", "film.mkv"}

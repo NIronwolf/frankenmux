@@ -140,6 +140,11 @@ func (s *session) ended(now titles.Moving) []titles.Move {
 	}
 	out := s.lib.Moves(s.moved)
 	s.moved += len(out)
+	for _, m := range out {
+		if m.File.Path != "" {
+			s.history.forget(m.From.Path)
+		}
+	}
 	return out
 }
 

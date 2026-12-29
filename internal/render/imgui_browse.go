@@ -295,6 +295,10 @@ func (o *overlay) topBar(w, k float32) {
 		put(settings, "Opens the settings.")
 	}
 	put(files, "Opens videos right away, without a folder in the list. Changes no file.")
+	back, again, backHelp, againHelp := l.offers.buttons()
+	back.cap, again.cap = true, true
+	put(again, againHelp)
+	put(back, backHelp)
 	if !l.empty() {
 		defer tall(32)()
 		imgui.SetCursorPos(imgui.NewVec2(x, middle-imgui.FrameHeight()/2))

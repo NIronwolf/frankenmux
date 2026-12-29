@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -404,6 +405,13 @@ func (g glyph) draw(d *imgui.DrawList, x, y, s float32, col uint32) {
 	case glyphOut:
 		line(1, -1, 1, 4, -5, 4, -5, -1.4, -5, -1, 1, -1)
 		box(-1.4, -4.6, 5, .4)
+	case glyphUndo, glyphRedo: // An arrow that turns back, and its mirror image.
+		way := float32(1)
+		if g == glyphRedo {
+			way = -1
+		}
+		line(way*-1.6, -4.6, way*-4.8, -1.6, way*-1.6, 1.4)
+		line(way*-4.8, -1.6, way*1.6, -1.6, way*3.6, -.9, way*4.6, .9, way*4.6, 2, way*3.6, 3.8, way*1.6, 4.5, way*-1.6, 4.5)
 	case glyphOpen, glyphLocked:
 		padlock(d, at, s/10, thick, g == glyphLocked, col)
 	}
@@ -547,13 +555,17 @@ type fit int
 
 const (
 	fitWords fit = iota
+	fitSome      // Undo and Redo have only their signs.
 	fitKeys
 	fitSigns
 )
 
 func (f fit) button(b barButton) barButton {
 	b.cap = f != fitSigns
-	if f != fitWords && b.short {
+	if undo := b.key == keyTakeBack || b.key == keyDoAgain; undo && f == fitSome {
+		b.cap = false
+	}
+	if b.short && (f > fitSome || f == fitSome && !b.cap) {
 		b.label, b.room = "", ""
 	}
 	return b
@@ -660,6 +672,12 @@ func (o *overlay) buttonRow(p place) {
 		full,
 	}
 
+	back, again, backHelp, againHelp := b.offers.buttons()
+	if b.manual {
+		backHelp, againHelp = "Not while you sync by hand: Escape leaves that.", "Not while you sync by hand: Escape leaves that."
+	}
+	history := []item{{back, backHelp}, {again, againHelp}}
+
 	long := max(o.pos.long, 0)
 	whole := clock(long, long)
 	timeWide := faceTime.wide(whole) + faceFigures.wide(":00") + 14*k + faceFigures.wide("/ "+whole)
@@ -686,14 +704,15 @@ func (o *overlay) buttonRow(p place) {
 		}
 		return wide
 	}
+	all := slices.Concat([]item{titles}, left, volume, history, right)
 	f := fitWords
 	for ; f < fitSigns; f++ {
-		if measure(f, append(append(append([]item{titles}, left...), volume...), right...))+timeWide+slot(f)+4*16*k+2*edge <= p.w {
+		if measure(f, all)+timeWide+slot(f)+5*16*k+2*edge <= p.w {
 			break
 		}
 	}
 	// The narrowest windows get smaller buttons.
-	if need := measure(f, append(append(append([]item{titles}, left...), volume...), right...)) + timeWide + slot(f) + 4*8*k + 2*edge; need > p.w && need > 0 {
+	if need := measure(f, all) + timeWide + slot(f) + 5*8*k + 2*edge; need > p.w && need > 0 {
 		k = setScale(k * max(.3, p.w/need))
 		gap, edge = 6*k, 14*k
 		defer buttonsHigh(buttonHigh, 10)()
@@ -738,6 +757,12 @@ func (o *overlay) buttonRow(p place) {
 	x = p.x + p.w - edge + gap - measure(f, right)
 	end := x - 12*k
 	for _, i := range right {
+		show(i)
+	}
+	rule(end + 3*k)
+	x = end - 6*k + gap - measure(f, history)
+	end = x - 12*k
+	for _, i := range history {
 		show(i)
 	}
 	rule(end + 3*k)

@@ -56,7 +56,7 @@ func TestRadarr(t *testing.T) {
 	if _, err := store.Modify(t.Context(), func(s *settings.Settings) error { return s.SetValue("storage.staging_dir", staging) }); err != nil {
 		t.Fatal(err)
 	}
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state, Changed: films.Changed},
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache"), Changed: films.Changed},
 		titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
 	defer lib.Close()
 

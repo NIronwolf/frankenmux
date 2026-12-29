@@ -197,7 +197,7 @@ func TestHelpKeys(t *testing.T) {
 	bound := map[int]string{
 		32: "space", 44: "comma", 46: "period", 81: "Q", 256: "Escape",
 		262: "right", 263: "left", 266: "PgUp", 267: "PgDn",
-		keySetAnchor: "Enter", keyManualSync: "Y", keyMute: "M", keyLater: "H", keyFullscreen: "F11",
+		keySetAnchor: "Enter", keyManualSync: "Y", keyMute: "M", keyLater: "H", keyFullscreen: "F11", keyTakeBack: "Ctrl+Z", keyDoAgain: "Ctrl+Y",
 	}
 	for k := 48; k <= 57; k++ {
 		bound[k] = "digit"
@@ -228,7 +228,7 @@ func TestHelpText(t *testing.T) {
 		if !strings.Contains(text, glossaryPath) {
 			t.Fatal("help does not point to the glossary")
 		}
-		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "Enter", "  M ", "  L ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T "} {
+		for _, want := range []string{"Space", "PgUp / PgDn", "  ? ", "Q ", "  F11 ", "Alt+1 / Alt+2 / Alt+3", "Alt+4", "Enter", "  M ", "  L ", "  Y ", "Shift+Y", "  Tab ", "  F / H ", "Shift+G", "  T ", "Ctrl+Z", "Ctrl+Y"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("help is missing %q", want)
 			}

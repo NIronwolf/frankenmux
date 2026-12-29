@@ -92,6 +92,8 @@ const (
 	glyphLeft
 	glyphAbove
 	glyphOut
+	glyphUndo
+	glyphRedo
 )
 
 // The comma and period keys. Holding one steps on or plays, so their buttons pass on the

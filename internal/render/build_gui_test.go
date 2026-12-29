@@ -88,7 +88,7 @@ func TestBuildForm(t *testing.T) {
 		}
 		return os.Rename(from, to)
 	}
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state, Rename: rename},
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache"), Rename: rename},
 		titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
 	defer lib.Close()
 	store := settings.NewStore(config)
@@ -741,7 +741,7 @@ func TestBuildForm(t *testing.T) {
 		t.Error("it is still there")
 	}
 	click("Delete close")
-	until("closed after it", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 })
+	until("closed after it", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 && !ov.typing.Load() })
 	status.add("")
 	press(keyEscape, 0)
 	until("the comparison without it", func() bool {
@@ -769,7 +769,7 @@ func TestBuildForm(t *testing.T) {
 	click("Delete yes")
 	until("it is deleted", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.ended })
 	click("Delete close")
-	until("closed again", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 })
+	until("closed again", func() bool { mu.Lock(); defer mu.Unlock(); return shown.deletion.id == 0 && !ov.typing.Load() })
 	if _, err := os.Lstat(hill[0] + cleanup.Suffix); err == nil {
 		t.Error("the last original is still there")
 	}

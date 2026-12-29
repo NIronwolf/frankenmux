@@ -126,6 +126,8 @@ type browseState struct {
 	builds   bool   // and a final file is being built.
 	building bool   // The list of builds is open.
 
+	offers offers // What can be undone and done again.
+
 	settable bool // There are settings to show,
 	connect  connectForm
 }
@@ -158,6 +160,7 @@ type browser struct {
 	browseState
 	ofGroup []titles.Title  // Those of the group that is shown.
 	keep    map[string]bool // Titles that stay in the list whatever is to be shown.
+	history *history
 
 	forms   int      // How many there have been.
 	waiting []string // Folders that were dropped, for the forms after this one.
@@ -170,7 +173,7 @@ type browser struct {
 }
 
 func newBrowser(lib *titles.Library) *browser {
-	b := &browser{lib: lib, keep: map[string]bool{}, asides: newAsides(lib)}
+	b := &browser{lib: lib, keep: map[string]bool{}, asides: newAsides(lib), history: newHistory()}
 	b.how = lib.Listed()
 	b.refresh()
 	return b
@@ -338,6 +341,7 @@ func (b *browser) key(key, page int, clicked string) (open *titles.Title) {
 		if f := b.selected(); f.Key != "" {
 			b.keep[f.Key], b.chosen = true, true
 			b.lib.ToggleDone(f.Key)
+			b.history.add(&deed{title: headingText(f.Name, f.Year), of: originals(versionPaths(&f)), text: doneText(!f.Done), done: &doneChange{f.Key, !f.Done}})
 		}
 	case keyNextRelease:
 		b.move(1)

@@ -125,7 +125,7 @@ func TestLook(t *testing.T) {
 	}
 	library, other, state, config, staging := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	lookFilms(t, other, library)
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state})
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")})
 	defer lib.Close()
 	store := settings.NewStore(config)
 	if _, err := store.Modify(context.Background(), func(s *settings.Settings) error { return s.SetValue("storage.staging_dir", staging) }); err != nil {

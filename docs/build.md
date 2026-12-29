@@ -187,6 +187,7 @@ Everything can be done with the mouse; the keys in the list are for speed:
 | V | view its files |
 | D | mark it as done, or not |
 | F or Ctrl+F | find by title or year; Escape empties the field and then leaves it |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | undo and redo |
 | Escape | show all again after a search; back from the marked files, to the comparison if they were opened from there |
 
 B, or the button `Titles` in the row under the picture, goes back from a title to the same place in the list. A title that was
@@ -225,6 +226,22 @@ This works for files in your folders. For others the buttons are off until their
 **Show all titles** adds the others. **Delete for good...** is always about the files in sight. **Back to the comparison**, Escape or B opens the comparison again, without the deleted files: on the Picture page, at the same time in the film,
 paused if it was, with the same versions on the left and right if they are still there.
 A log of all this is in the data directory. The rules are in [ADR 0005](decisions/0005-cleanup-of-originals.md).
+
+**Undo and redo.** The buttons **Undo** and **Redo** are in the row under the picture, over the list of titles, in *View files* and on the page with the marked files; Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) do the same.
+They take back, and do again, what you chose: the picked picture, kept tracks with the default and what you said about commentaries, marks for deletion, which version is on which side, and a title marked as done.
+A line says what was undone, and pointing at a button says what it would do.
+
+- In the list they are about all titles, the last thing first, and the line names the title. In a comparison they are only about that title.
+- What came of a choice goes back with it: the default that the program set, the mark that was taken away because you picked the version, and the next version that Del showed. Going through versions with Up and Down is one step.
+  Which version was on which side is forgotten when the title is closed.
+- Taking back a mark gives the file its name back, with the same rules as the button. If something is in the way, or if what would be changed is not as you left it any more, because of another window for instance,
+  nothing is changed, the line says why, and that step is dropped. The next Ctrl+Z goes on with the one before it.
+- Moving a file, deleting and building cannot be undone. After them the steps that were about those files are gone. Undo never brings a file back and never deletes one.
+- On the page of a finished build Ctrl+Z and Ctrl+Y are only for the marks that were made there. **Mark all others for deletion** is one step. In the form, and while a file is built, they do nothing.
+- The place in the film is not part of it, nor is the sync: that has Backspace. While you sync by hand both are off, and in a text field the keys are those of the field.
+- In a comparison with only some of a title's versions, a step about one that is not open is refused and dropped.
+- Leaving a comparison waits until a mark on its way, and an undo asked for, are done.
+- The last 100 steps are kept, until the program is closed.
 
 **Building the final file.** **Build final file...** in the panel, on all three pages, is on as soon as a picture is picked. It opens a page in the place of the comparison. A film that plays is paused, and goes on when you come back.
 At the left is the form, at the right a long strip of film with what goes into the file: stills of the picked picture, the sound tracks beside it and the subtitles below, each in the color of its version and with its number.

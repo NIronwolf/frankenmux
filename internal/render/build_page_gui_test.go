@@ -94,7 +94,7 @@ func TestBuildPage(t *testing.T) {
 	library, other, state, config, staging := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	pageFilms(t, other, library)
 	var gate sync.Mutex // What is built waits here before it goes to the main folder.
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state, Rename: func(from, to string) error {
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache"), Rename: func(from, to string) error {
 		if strings.HasPrefix(to, library) {
 			gate.Lock()
 			defer gate.Unlock()
@@ -296,6 +296,12 @@ func TestBuildPage(t *testing.T) {
 	now = all()
 	delete(now, "Go to subtitles")
 	same("a wrong name", was, now)
+	// In the form the keys are for the text: no choice goes back.
+	key(90, 2) // Ctrl+Z
+	time.Sleep(300 * time.Millisecond)
+	if p := panelNow(); formNow().id == 0 || p.picked < 0 {
+		t.Errorf("undo in the form: %+v", p)
+	}
 	press("Proposed")
 	r.until("the proposed one", func() bool { f := formNow(); return f.ready && f.proposed })
 	press("Go to subtitles")
@@ -399,6 +405,27 @@ func TestBuildPage(t *testing.T) {
 	time.Sleep(time.Second)
 	save("14-all-marked")
 	now = all()
+	// That was one click, so one undo takes it back, and not the one before it.
+	marks := func(want int) {
+		t.Helper()
+		r.until(fmt.Sprint(want, " are marked"), func() bool {
+			l := listNow()
+			n, _ := countOriginals(l.rows[0].originals, true)
+			return n == want && !l.busy
+		})
+	}
+	says := func(want string) {
+		t.Helper()
+		r.until(want, func() bool { return strings.HasPrefix(listNow().undone, want) })
+	}
+	key(90, 2) // Ctrl+Z
+	marks(1)
+	says("Undone: marked 3 versions for deletion")
+	save("14-undone")
+	key(89, 2) // Ctrl+Y
+	marks(4)
+	says("Done again: marked 3 versions for deletion")
+	same("undone and done again", now, all())
 	for _, m := range []map[string]barRect{last, now} {
 		for n := range m {
 			if strings.HasPrefix(n, "Mark ") { // Their names go by the files.

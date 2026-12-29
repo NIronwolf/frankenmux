@@ -11,6 +11,7 @@ import "C"
 
 import (
 	"context"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -148,8 +149,10 @@ func folderChannel() chan picked { return make(chan picked, 1) }
 
 // markedOriginal is what became of a click on Mark for deletion in the list of builds.
 type markedOriginal struct {
-	path string
-	err  error
+	path  string
+	err   error
+	group int         // toMark.group
+	done  *markChange // It was no version of a title that is open.
 }
 
 func (s *session) building() bool {
@@ -166,6 +169,11 @@ func (s *session) endedBuilds() []building.Build {
 	}
 	out := s.queue.Ended(s.built)
 	s.built += len(out)
+	for _, b := range out {
+		if b.State == building.Done {
+			s.history.built(slices.Collect(maps.Keys(s.queue.Kept(b.ID))))
+		}
+	}
 	return out
 }
 
@@ -179,6 +187,9 @@ func (s *session) markNext(open func(f toMark) bool) {
 	select {
 	case d := <-s.originals:
 		m.ended(d.path, d.err)
+		if d.done != nil {
+			s.history.noteMark(s.lib, *d.done, d.group)
+		}
 		s.watch.look()
 	default:
 	}
@@ -190,8 +201,12 @@ func (s *session) markNext(open func(f toMark) bool) {
 	}
 	lib, out := s.lib, s.originals
 	go func() {
-		_, err := markBeside(lib, f)
-		out <- markedOriginal{f.Path, err}
+		now, err := markBeside(lib, f)
+		d := markedOriginal{path: f.Path, err: err, group: f.group}
+		if err == nil {
+			d.done = &markChange{f.File, now, f.final}
+		}
+		out <- d
 	}()
 }
 
@@ -236,9 +251,14 @@ func (s *session) buildKey(key int) (play []string) {
 	case key >= keyMarkOriginal && key < keyStopFilm && list.open:
 		for _, r := range list.rows {
 			var files []toMark
+			n, group := key-keyMarkOriginal, 0
+			if r.all == n { // One click, so one step.
+				s.groups++
+				group = s.groups
+			}
 			for _, f := range r.originals {
-				if n := key - keyMarkOriginal; !f.marked && (f.id == n || r.all == n) {
-					files = append(files, toMark{f.File, r.Path()})
+				if !f.marked && (f.id == n || r.all == n) {
+					files = append(files, toMark{f.File, r.Path(), group})
 				}
 			}
 			if len(files) > 0 {
@@ -278,6 +298,19 @@ func (s *session) buildKey(key int) (play []string) {
 	return play
 }
 
+// wish notes a key for undo or redo. On the build page it is for the marks that were made there, once the build is done.
+func (s *session) wish(back bool) {
+	w := wish{back: back}
+	if s.builds.open {
+		r := s.builds.row()
+		if r == nil || r.State != building.Done {
+			return
+		}
+		w.final = r.Path()
+	}
+	s.history.wanted = append(s.history.wanted, w)
+}
+
 // showBuild opens the page with a build that was just asked for.
 func (s *session) showBuild(id int) {
 	s.builds.open, s.builds.at, s.builds.stopping = true, id, false
@@ -306,7 +339,9 @@ func (s *session) pollBuilds(note string, compared bool) {
 		now.stopping = false
 	}
 	s.builds = now
-	if note != "" {
+	if note != "" && note == s.history.line {
+		now.undone = note
+	} else if note != "" {
 		now.note = strings.TrimSpace(now.note + "\n" + note)
 	}
 	if !reflect.DeepEqual(now, s.buildsShown) {

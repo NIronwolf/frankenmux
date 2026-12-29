@@ -22,7 +22,7 @@ func testLibrary(t *testing.T, folder string, names ...string) *titles.Library {
 		}
 	}
 	state := t.TempDir()
-	l := titles.Open(titles.Options{Config: state, Data: state, Cache: state,
+	l := titles.Open(titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache"),
 		Probe: func(context.Context, string) (media.Source, error) { return media.Source{}, nil },
 		Look:  func(_ context.Context, p string) (string, error) { return p, nil }})
 	t.Cleanup(l.Close)

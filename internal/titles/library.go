@@ -388,6 +388,22 @@ func (l *Library) ToggleDone(key string) {
 	l.mark(key, func(m *mark) { m.Done, m.Of = !m.done(n), n })
 }
 
+// SetDone is that for one that is done or not as was says. It reports false, and changes nothing, for
+// others: another window or a new version can have changed it.
+func (l *Library) SetDone(key string, was, done bool) (ok bool) {
+	i := slices.IndexFunc(l.View().Titles, func(t Title) bool { return t.Key == key })
+	if i < 0 {
+		return false
+	}
+	n := len(l.View().Titles[i].Versions)
+	l.mark(key, func(m *mark) {
+		if ok = m.done(n) == was; ok {
+			m.Done, m.Of = done, n
+		}
+	})
+	return ok
+}
+
 func (l *Library) mark(key string, change func(*mark)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -174,7 +174,7 @@ func TestPick(t *testing.T) {
 func TestCacheOfTheLastForm(t *testing.T) {
 	dir, root := t.TempDir(), t.TempDir()
 	for form, want := range map[int]bool{1: false, 2: true, cacheForm: true} {
-		l := Open(Options{Config: dir, Data: dir, Cache: dir})
+		l := Open(Options{Config: dir, Data: dir, Cache: filepath.Join(dir, "cache")})
 		if err := l.Put("", Folder{Path: root, Kind: Movies}); err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestCacheOfTheLastForm(t *testing.T) {
 		}}})
 		l.unsaved = false
 		l.Close()
-		l = Open(Options{Config: dir, Data: dir, Cache: dir})
+		l = Open(Options{Config: dir, Data: dir, Cache: filepath.Join(dir, "cache")})
 		v := l.View()
 		if (len(v.Titles) == 1) != want {
 			t.Fatalf("form %d: %+v", form, v.Titles)
@@ -198,7 +198,7 @@ func TestCacheOfTheLastForm(t *testing.T) {
 
 func TestListing(t *testing.T) {
 	dir := t.TempDir()
-	l := Open(Options{Config: dir, Data: dir, Cache: dir})
+	l := Open(Options{Config: dir, Data: dir, Cache: filepath.Join(dir, "cache")})
 	defer l.Close()
 	want := Listing{By: BySize, Down: true, Show: Done, Group: "g1", Last: "g1", Folded: []string{"movies"}, Explained: true}
 	l.KeepListed(want)
@@ -424,7 +424,7 @@ func TestGeneratedMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	l := Open(WithCache(c, Options{Config: state, Data: state, Cache: state}))
+	l := Open(WithCache(c, Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}))
 	defer l.Close()
 	l.Start()
 	add(t, l, root)
@@ -470,7 +470,7 @@ func TestMeasureTitles(t *testing.T) {
 	walked := func(v *View) bool { return len(v.Folders) == 1 && !v.Folders[0].Looking && len(v.Titles) == many }
 	for _, what := range []string{"first scan", "second start"} {
 		start := time.Now()
-		l := Open(WithCache(c, Options{Config: state, Data: state, Cache: state}))
+		l := Open(WithCache(c, Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}))
 		if what == "first scan" {
 			l.Start()
 			add(t, l, root)
@@ -485,7 +485,7 @@ func TestMeasureTitles(t *testing.T) {
 		l.Close()
 	}
 	start := time.Now()
-	l := Open(Options{Config: state, Data: state, Cache: state})
+	l := Open(Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")})
 	v := l.View()
 	opened := time.Since(start)
 	start = time.Now()

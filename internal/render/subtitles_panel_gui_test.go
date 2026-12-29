@@ -64,7 +64,7 @@ func TestSubtitlesPanel(t *testing.T) {
 		"-metadata:s:a:0", "language=eng", "-metadata:s:s:0", "language=ger", "-metadata:s:s:0", "title=Full", filepath.Join(dir, b))...)
 	separate := write(filepath.Join(dir, strings.TrimSuffix(b, ".mkv")+".en.forced.srt"), srt("Sign", upTo(60)...))
 
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state}, titles.Folder{Path: dir, Kind: titles.Movies})
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}, titles.Folder{Path: dir, Kind: titles.Movies})
 	defer lib.Close()
 	var mu sync.Mutex
 	var shown browseState

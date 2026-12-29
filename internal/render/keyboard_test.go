@@ -2,6 +2,7 @@
 package render
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -52,6 +53,9 @@ func TestBoardKeys(t *testing.T) {
 			if does[k] != "" {
 				t.Errorf("%s: %s says %q", c.name, k, does[k])
 			}
+		}
+		if n := strings.Count(fmt.Sprint(others), "Ctrl+"); n != map[bool]int{true: 0, false: 2}[c.b.manual] {
+			t.Errorf("%s: %d keys for undo and redo", c.name, n)
 		}
 		for _, k := range others {
 			if k.name == "Del" && c.title != "Picture panel" {

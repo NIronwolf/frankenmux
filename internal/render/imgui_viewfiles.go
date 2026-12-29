@@ -66,6 +66,17 @@ func placeFile(r *fileRow, wide, k float32) fileDrawn {
 	return d
 }
 
+// undoKeys passes on the keys for undo and redo, for what has the keys while it is open.
+func undoKeys() {
+	switch io := imgui.CurrentIO(); {
+	case !io.KeyCtrl() || io.KeyAlt():
+	case imgui.IsKeyPressedBoolV(imgui.KeyZ, false):
+		click(map[bool]int{true: keyDoAgain, false: keyTakeBack}[io.KeyShift()])
+	case imgui.IsKeyPressedBoolV(imgui.KeyY, false):
+		click(keyDoAgain)
+	}
+}
+
 func (o *overlay) filesDialog(w, h, k float32) {
 	l := &titlesShown
 	f := &l.browseState.files
@@ -75,6 +86,8 @@ func (o *overlay) filesDialog(w, h, k float32) {
 		onButton := l.files.onButton
 		l.files.onButton = false
 		switch {
+		case imgui.CurrentIO().KeyCtrl():
+			undoKeys()
 		case pressed(imgui.KeyEscape) || pressed(imgui.KeyV):
 			click(keyFilesClose)
 		case !onButton && (pressed(imgui.KeyEnter) || pressed(imgui.KeyKeypadEnter)):
@@ -120,7 +133,18 @@ func (o *overlay) filesDialog(w, h, k float32) {
 		defer done()
 		cancel := barButton{label: "Close", shortcut: "Esc", key: keyFilesClose, cap: true, name: "Files close"}
 		open := barButton{label: "Compare the " + counted(t.Count(), "version"), shortcut: "Enter", key: keyEnter, cap: true, main: true, name: "Files compare"}
-		imgui.SetCursorPosX(imgui.WindowWidth() - 16*k - open.space().X - 8*k - cancel.space().X)
+		undo, redo, undoHelp, redoHelp := l.offers.buttons()
+		undo.cap, redo.cap = true, true
+		o.helped(undo, 0, undoHelp)
+		l.files.focused()
+		imgui.SameLineV(0, 8*k)
+		o.helped(redo, 0, redoHelp)
+		l.files.focused()
+		from, end := 16*k+undo.space().X+8*k+redo.space().X+16*k, imgui.WindowWidth()-16*k-open.space().X-8*k-cancel.space().X
+		// What was done is said here too: the line under the list is in the dark behind this.
+		imgui.SetCursorPos(imgui.NewVec2(from, y+40*k+(imgui.FrameHeight()-imgui.TextLineHeight())/2))
+		text(textBright, faceText.fit(l.line, end-16*k-from))
+		imgui.SetCursorPos(imgui.NewVec2(end, y+40*k))
 		o.button(cancel, 0)
 		l.files.focused()
 		imgui.SameLineV(0, 8*k)

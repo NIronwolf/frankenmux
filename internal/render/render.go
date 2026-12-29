@@ -523,6 +523,9 @@ func run(o Options, startupOnly bool) error {
 	if o.Titles != nil && barBuilt && !o.Measure {
 		list = newBrowser(o.Titles)
 		s.list, s.lib = true, o.Titles
+		s.history = list.history
+	} else {
+		s.history = newHistory()
 	}
 	if s.lib != nil {
 		s.radarr = o.Radarr
@@ -546,6 +549,9 @@ func run(o Options, startupOnly bool) error {
 		}
 		s.back = false
 		e := showTitle(o, &s, startupOnly)
+		s.history.closed(func(path string) bool {
+			return s.lib != nil && slices.ContainsFunc(s.lib.Places([]string{path, path + cleanup.Suffix}), func(p titles.Place) bool { return p.File.Path != "" })
+		})
 		if e != nil && listed {
 			// One title that does not open is no reason to end.
 			fmt.Println("title warning:", e)
@@ -589,6 +595,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	if s.resume = nil; resume != nil {
 		sides = resume.sides
 	}
+	s.history.wanted = nil
 	// alone is that there is one release only. It is on both sides then, so that everything
 	// goes on as with a pair, and the left picture is shown.
 	alone := false
@@ -3498,6 +3505,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			status += statusNote + "\n" + readout
 			full := C.window_full() != 0
 			bar := barState{manual: hand.on, sound: solo && !subbing, subtitles: solo && subbing, titles: s.list}
+			if !hand.on {
+				bar.offers = s.history.offers(releases)
+			}
 			if !o.Measure {
 				bar.builds = builds
 				bar.moving, bar.asking, bar.message = moving, asking, word.active(time.Now())
@@ -3652,6 +3662,41 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		c.isHDR = slices.Contains([]string{"pq", "hlg"}, c.get("video-params/gamma"))
 		c.eof = c.get("eof-reached") == "yes"
 		return nil
+	}
+	// What the person does goes into the history as steps (history.go).
+	noteStep := func(st deed) *deed {
+		st.title, st.of = heading(releases, known), originals(releases)
+		now := s.history.add(&st)
+		if word.text == s.history.line {
+			word.until = time.Time{}
+		}
+		return now
+	}
+	// chosen notes what do changes of what is picked and kept, with a default that comes of it.
+	chosen := func(do func(), text func() string) *deed {
+		was, order := openFacts(releases, picked, unsettled, &board, &subs), trackOrder(releases, &board, &subs)
+		do()
+		c := choiceBetween(was, order, openFacts(releases, picked, unsettled, &board, &subs), trackOrder(releases, &board, &subs))
+		if len(c.slots) == 0 {
+			return nil
+		}
+		return noteStep(deed{text: text(), choice: c})
+	}
+	// pairNow is the versions on the left and right, also while the sound panel shows one alone.
+	pairNow := func() [2]string {
+		pair := sides
+		if solo {
+			pair = home
+		}
+		return [2]string{cleanup.Original(releases[pair[0]]), cleanup.Original(releases[pair[1]])}
+	}
+	noteSides := func(was [2]string, text string, browse bool) {
+		if now := pairNow(); now != was {
+			noteStep(deed{text: text, sides: &[2][2]string{was, now}, browse: browse})
+		}
+	}
+	sideText := func(verb string, i, side int) string {
+		return fmt.Sprintf("%s version %d on the %s", verb, rows[i].number, [2]string{"left", "right"}[side])
 	}
 	// showSides puts these two releases on the left and right. The film stays where it
 	// is, playing or paused: a side that keeps its release keeps its picture, and a new
@@ -3867,6 +3912,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if a.side >= 0 && !alone {
 			want = putRelease(want, at, a.side)
 		}
+		if !single && !alone && a.side >= 0 {
+			was := pairNow()
+			defer func() { noteSides(was, sideText("Put", at, a.side), false) }()
+		}
 		if solo { // They are shown when the picture panel is.
 			home = want
 			listReleases()
@@ -3887,9 +3936,12 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	// the background, and pollCleanup takes over what came of it.
 	type markDone struct {
 		at   int
+		was  titles.File
 		file titles.File
 		err  error
-		list bool // It was asked for in the list of builds, which says what is wrong.
+		list bool   // It was asked for in the list of builds, which says what is wrong.
+		by   *deed  // The one that it came of, nil if it is one itself.
+		of   toMark // What it was in that list.
 	}
 	marks, marking := make(chan markDone, 1), false
 	markingAt := -1 // The release, while marking is set.
@@ -3927,10 +3979,15 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	}
 	// letLive takes the mark for deletion from a release that something was just kept of.
 	// pollCleanup does it, as the file may be about to get that mark, or not be known yet.
-	var toUnmark []int
-	letLive := func(i int) {
-		if i >= 0 && (rows[i].marked || marking && markingAt == i) {
-			toUnmark = append(toUnmark, i)
+	type unmark struct {
+		at int
+		by *deed // What was kept: the two are undone together.
+	}
+	var toUnmark []unmark
+	var freed []int // The versions whose marks a step on its way changes: nothing reads them until then.
+	letLive := func(i int, by *deed) {
+		if s.lib != nil && i >= 0 && (rows[i].marked || marking && (markingAt == i || slices.Contains(freed, i))) {
+			toUnmark = append(toUnmark, unmark{i, by})
 		}
 	}
 	endSearchOf := func(i int) {
@@ -3996,6 +4053,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			scanned.Store(f.Path, v)
 		}
 		o.Paths = [2]string{releases[sides[0]], releases[sides[1]]}
+		if at := slices.Index(s.next, from); at >= 0 {
+			s.next[at] = f.Path
+		}
 		// The list knows this already, and says so in a moment.
 		now := *known
 		now.places = maps.Clone(now.places)
@@ -4009,21 +4069,21 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		saveChoices()
 		listReleases()
 	}
-	// startMark marks release i, or takes the mark away. With final it is for the list of builds.
-	startMark := func(i int, file titles.File, final string) {
+	// startMark marks release i, or takes the mark away. With of it is for the list of builds.
+	startMark := func(i int, file titles.File, of toMark, by *deed) {
 		marking, markingAt = true, i
 		letGo(i)
 		on := !rows[i].marked
 		jobs.Go(func() {
 			choices.flush() // One that was just taken back is not to be in the way.
-			if final != "" {
-				now, err := markBeside(s.lib, toMark{file, final})
-				marks <- markDone{i, now, err, true}
-				s.originals <- markedOriginal{file.Path, err}
+			if of.final != "" {
+				now, err := markBeside(s.lib, of)
+				marks <- markDone{i, file, now, err, true, nil, of}
+				s.originals <- markedOriginal{path: file.Path, err: err}
 				return
 			}
 			now, err := changeMark(s.lib, file, on)
-			marks <- markDone{i, now, err, false}
+			marks <- markDone{i, file, now, err, false, by, toMark{}}
 		})
 	}
 	// markOriginal is for session.markNext.
@@ -4033,13 +4093,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			return false
 		}
 		if why := cmp.Or(rows[i].care.off, kept(i).Reason()); why != "" {
-			s.originals <- markedOriginal{f.Path, errors.New(why)}
+			s.originals <- markedOriginal{path: f.Path, err: errors.New(why)}
 			return true
 		}
-		startMark(i, f.File, f.final)
+		startMark(i, f.File, f, nil)
 		return true
 	}
-	markFile := func(i int) {
+	markFile := func(i int, by *deed) {
 		if known == nil || marking || i >= len(rows) || !rows[i].care.shown {
 			return
 		}
@@ -4051,7 +4111,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			word.post(time.Now(), why+".")
 			return
 		}
-		startMark(i, known.places[releases[i]].File, "")
+		startMark(i, known.places[releases[i]].File, toMark{}, by)
 	}
 	moveFile := func(i int) {
 		if known == nil || marking || i >= len(rows) || rows[i].marked || !rows[i].care.move || rows[i].care.off != "" {
@@ -4065,6 +4125,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		s.lib.Move(known.places[releases[i]].File)
 		watch.look()
 	}
+	var leave func() // Set once the person wants to leave this title, which waits for unfinished.
+	leaveAt := time.Time{}
 	markEnded := func(m markDone) error {
 		marking = false
 		if m.err != nil {
@@ -4074,17 +4136,30 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			readOn(m.at)
 			return nil
 		}
-		want := sides
+		want, before := sides, pairNow()
 		if solo {
 			want = home
 		}
 		// The next one in the list takes its place on the right.
 		if rows[m.at].marked = cleanup.IsMarked(m.file.Path); rows[m.at].marked {
-			if want[1] == m.at {
+			if want[1] == m.at && leave == nil {
 				want[1] = nextRelease(rows, m.at, 1, want[0])
 			}
 		}
 		fileRenamed(m.at, m.file, known.places[releases[m.at]].Main)
+		if change := (markChange{m.was, m.file, m.of.final}); m.by != nil {
+			m.by.marks = append(m.by.marks, change)
+		} else {
+			st := noteStep(deed{text: markText(rows[m.at].number, rows[m.at].marked), marks: []markChange{change}, group: m.of.group})
+			if st.sides != nil { // It is from the same click as the one before.
+				before = st.sides[0]
+			}
+			defer func() {
+				if now := pairNow(); now != before {
+					st.sides = &[2][2]string{before, now}
+				}
+			}()
+		}
 		if solo {
 			home = want
 		}
@@ -4118,10 +4193,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		default:
 		}
 		if known != nil && !marking && len(toUnmark) > 0 {
-			i := toUnmark[0]
+			i, by := toUnmark[0].at, toUnmark[0].by
 			toUnmark = toUnmark[1:]
 			if rows[i].marked && kept(i).Reason() != "" {
-				markFile(i)
+				markFile(i, by)
 			}
 		}
 		now := watch.now.Load()
@@ -4154,6 +4229,115 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			word.post(time.Now(), moveEnded(m))
 		}
 		return nil
+	}
+	// putSides puts the versions on the left and right as they were in a step. It reports false if they
+	// are not as it left them.
+	putSides := func(t *travel) (bool, error) {
+		from, to := t.sides[0], t.sides[1]
+		if t.back {
+			from, to = to, from
+		}
+		at, open := [2]int{}, originals(releases)
+		for i := range at {
+			if at[i] = slices.Index(open, to[i]); at[i] < 0 {
+				return false, nil
+			}
+		}
+		if pairNow() != from {
+			return false, nil
+		}
+		if solo {
+			home = at
+			return true, nil
+		}
+		return true, showSides(at)
+	}
+	// endTravel shows what came of a step that was taken back or done again.
+	endTravel := func(t *travel) (e error) {
+		if t.err == nil && len(t.slots) > 0 && !t.adopt(t.back, releases, &picked, &unsettled, &board, &subs) {
+			choices.last = nil // The person has chosen something else meanwhile, and that counts.
+		}
+		for i, now := range t.now {
+			from, _ := t.marks[i].ends(t.back)
+			if at := slices.Index(releases, from.Path); at >= 0 {
+				fileRenamed(at, now, known.places[from.Path].Main)
+			}
+		}
+		if len(t.marks) > 0 {
+			marking = false
+		}
+		for _, i := range freed {
+			readOn(i)
+		}
+		freed = nil
+		if t.sides != nil && t.err == nil {
+			var ok bool
+			if ok, e = putSides(t); !ok && len(t.marks) == 0 {
+				t.err = errSince
+			}
+		}
+		s.history.finish(t)
+		saveChoices()
+		listReleases()
+		s.history.line = t.said(false)
+		word.post(time.Now(), s.history.line)
+		return e
+	}
+	// pollTravel takes the steps back, or does them again, that keys and clicks asked for: one after the
+	// other, and after what the person did just before. For the main loop.
+	pollTravel := func() error {
+		h := s.history
+		select {
+		case t := <-h.ended:
+			return endTravel(t)
+		default:
+		}
+		if len(h.wanted) == 0 || h.busy != nil || marking || s.marking.busy() || len(toUnmark) > 0 || s.lib != nil && (known == nil || keptKnown < first) {
+			return nil
+		}
+		w := h.wanted[0]
+		back := w.back
+		h.wanted = h.wanted[1:]
+		st := h.find(w, releases)
+		if st == nil {
+			word.post(time.Now(), map[bool]string{true: "There is nothing to undo.", false: "There is nothing to redo."}[back])
+			return nil
+		}
+		t := h.begin(st, back)
+		if w.final == "" && !st.open(releases) { // On its page it is about versions that are there to see, open or not.
+			t.err = errNotOpen
+		} else if !st.fits(back, releases, picked, unsettled, &board, &subs) {
+			t.err = errSince
+		}
+		for _, m := range st.marks {
+			from, _ := m.ends(back)
+			if i := slices.Index(releases, from.Path); i >= 0 {
+				freed = append(freed, i)
+			} else if slices.Contains(originals(releases), cleanup.Original(from.Path)) {
+				t.err = errSince
+			}
+		}
+		if t.err != nil || st.sides != nil && len(st.marks) == 0 {
+			freed = nil
+			return endTravel(t)
+		}
+		marking, markingAt = len(st.marks) > 0, -1
+		for _, i := range freed {
+			letGo(i)
+		}
+		jobs.Go(func() {
+			choices.flush()
+			t.run(s.lib, true)
+			h.ended <- t
+		})
+		return nil
+	}
+	// unfinished reports whether a mark or a step is on its way, or waits: it would be lost with the comparison.
+	unfinished := func() bool { return marking || len(toUnmark) > 0 || s.history.pending() }
+	leaving := func(do func()) {
+		if leave == nil {
+			leave, leaveAt = do, time.Now()
+		}
 	}
 	// pollRadarr shows what Radarr would do with the file in the main library. For the main loop.
 	verdictAt := time.Time{}
@@ -4281,7 +4465,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				word.post(time.Now(), "Finish the manual sync first.")
 				return nil
 			}
-			s.back = s.list && s.builds.open
+			if s.list && s.builds.open {
+				leaving(func() {})
+			}
 		}
 		if key >= keyBuilds && key < keyLeaveOut || key >= keyStopBuild {
 			s.next = s.buildKey(key)
@@ -4321,8 +4507,9 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			browse(-desk.form.id, "")
 		case key == keyBuildPlaying:
 			if id := choice().playing; id != noTrack {
-				board.keep(id)
-				letLive(id.release)
+				letLive(id.release, chosen(func() { board.keep(id) }, func() string {
+					return trackText(trackKept, board.tracks[board.at(id)], false, rows[id.release].number)
+				}))
 				saveChoices()
 				listReleases()
 				pollDesk()
@@ -4337,15 +4524,18 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	releaseControl := func(key, side int) error {
 		switch {
 		case key == keySwapSides:
-			return showSides([2]int{sides[1], sides[0]})
+			was := pairNow()
+			e := showSides([2]int{sides[1], sides[0]})
+			noteSides(was, "Swapped the sides", false)
+			return e
 		case key == keyMark:
-			markFile(sides[1])
+			markFile(sides[1], nil)
 			return nil
 		case key >= keyMoveFile:
 			moveFile(key - keyMoveFile)
 			return nil
 		case key >= keyMarkFile:
-			markFile(key - keyMarkFile)
+			markFile(key-keyMarkFile, nil)
 			return nil
 		case key == keyKeep || key >= keyMarkRelease:
 			mark := key - keyMarkRelease
@@ -4355,8 +4545,13 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if mark == picked {
 				mark = -1
 			}
-			picked, unsettled = mark, nil
-			letLive(picked)
+			was := picked
+			letLive(mark, chosen(func() { picked, unsettled = mark, nil }, func() string {
+				if picked < 0 {
+					return "Took back the pick of " + versionText(rows[was].number)
+				}
+				return "Picked " + versionText(rows[picked].number)
+			}))
 			saveChoices()
 			listReleases()
 			if key == keyKeep {
@@ -4368,7 +4563,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			}
 			return nil
 		case key >= keyPutRelease:
-			return showSides(putRelease(sides, key-keyPutRelease, side))
+			was, i := pairNow(), key-keyPutRelease
+			e := showSides(putRelease(sides, i, side))
+			noteSides(was, sideText("Put", i, side), false)
+			return e
 		}
 		// Presses that came while a file was loading are taken together, so that only
 		// the last release is loaded.
@@ -4392,7 +4590,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			if target == sides[side] { // There is no other.
 				return nil
 			}
-			return showSides(putRelease(sides, target, at))
+			was := pairNow()
+			e := showSides(putRelease(sides, target, at))
+			noteSides(was, sideText("Went to", target, at), true)
+			return e
 		}
 	}
 	// findAgain finds the automatic sync anew. What is in force stays until there is an
@@ -4487,10 +4688,26 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		if subbing {
 			b, what = &subs, "SUBTITLES"
 		}
-		keep := func(id trackID, do func(trackID)) {
-			do(id)
-			if slices.Contains(b.kept, id) {
-				letLive(id.release)
+		// note does something with a track, which is a step. is says whether that is so now, and it
+		// is yes or no then.
+		note := func(id trackID, do func(trackID), is func(soundTrack) bool, yes, no trackSteps) *deed {
+			i := b.at(id)
+			if i < 0 {
+				return nil
+			}
+			t := b.tracks[i]
+			return chosen(func() { do(id) }, func() string {
+				what := no
+				if is(t) {
+					what = yes
+				}
+				return trackText(what, t, b.subtitles, rows[id.release].number)
+			})
+		}
+		isKept := func(t soundTrack) bool { return slices.Contains(b.kept, t.id) }
+		keep := func(id trackID) {
+			if st := note(id, b.keep, isKept, trackKept, trackLetGo); slices.Contains(b.kept, id) {
+				letLive(id.release, st)
 			}
 		}
 		first := func(id trackID) {
@@ -4498,7 +4715,10 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				word.post(time.Now(), "A commentary can be kept, but it cannot be the default.")
 				return
 			}
-			keep(id, b.makeFirst)
+			st := note(id, b.makeFirst, func(t soundTrack) bool { return b.first == t.id }, trackDefault, trackNoDefault)
+			if slices.Contains(b.kept, id) {
+				letLive(id.release, st)
+			}
 		}
 		if ms, ok := nudgeStep(key, side); ok {
 			if b.now != noTrack {
@@ -4517,7 +4737,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			case key == keyUndo:
 				delete(b.nudge, b.now)
 			case key == keyKeep && side == 0:
-				keep(b.now, b.keep)
+				keep(b.now)
 			case key == keyKeep:
 				first(b.now)
 			case key >= keyPutTrack:
@@ -4527,11 +4747,11 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 					case keyPutTrack:
 						b.choose(id)
 					case keyMarkTrack:
-						keep(id, b.keep)
+						keep(id)
 					case keyDefaultTrack:
 						first(id)
 					case keyCommentaryTrack:
-						b.changeCommentary(id)
+						note(id, b.changeCommentary, b.isCommentary, trackCommentary, trackNoCommentary)
 					}
 				}
 			case isReleaseKey(key), isSyncKey(key):
@@ -4573,6 +4793,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 		}
 		if key != 0 && key != 46 && key != keyEscape {
 			tapResume = false
+		}
+		if key == keyTakeBack || key == keyDoAgain {
+			if hand.on {
+				word.post(time.Now(), "Finish the manual sync first.")
+			} else {
+				s.wish(key == keyTakeBack)
+			}
+			return nil
 		}
 		if hand.on && key != 0 {
 			if s, back, ok := manualStep(key); ok {
@@ -4962,8 +5190,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 	for o.Duration == 0 || time.Since(start).Seconds() < o.Duration {
 		t := time.Now()
 		loopCount++
-		key, side := decodeInput(backlog.next(nextInput))
-		if key == 0 && shown {
+		key, side := 0, 0
+		if leave != nil && time.Since(leaveAt) > patience && word.active(t) == "" {
+			word.post(t, "Waiting for a file to get its new name...")
+		}
+		if leave == nil || time.Since(leaveAt) > patience { // Else the keys are for what comes next.
+			key, side = decodeInput(backlog.next(nextInput))
+		}
+		if key == 0 && shown && leave == nil {
 			// A step or arrow key held down: the next step, now that the last one is on screen.
 			if k, s := decodeInput(heldKey()); isStepKey(k, hand.on) {
 				key, side = k, s
@@ -4973,8 +5207,8 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			break
 		}
 		if key == keyBack && s.list && !hand.on {
-			s.back = true
-			break
+			leaving(func() {})
+			key = 0
 		}
 		if s.lib != nil && key >= keyAskQuit && key <= keyStopQuit {
 			if key == keyAskQuit && desk.isOpen() {
@@ -4993,10 +5227,7 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				notices.post(time.Now(), controlNotice(e))
 			}
 			if key = 0; s.next != nil {
-				s.back = true
-			}
-			if s.back {
-				break
+				leaving(func() {})
 			}
 		}
 		if key == keyMarkedHere {
@@ -5009,13 +5240,19 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 				s.page = nil
 				word.post(time.Now(), "Finish the manual sync first.")
 			} else { // The players end, so nothing keeps the files from being deleted.
-				from := comeBack{slices.Clone(releases), sides, cs[0].framePTS(), paused && !held}
-				if solo {
-					from.sides = home
-				}
-				s.from, s.back = &from, true
-				break
+				leaving(func() {
+					from := comeBack{slices.Clone(releases), sides, cs[0].framePTS(), paused && !held}
+					if solo {
+						from.sides = home
+					}
+					s.from = &from
+				})
 			}
+		}
+		if leave != nil && !unfinished() {
+			leave()
+			s.back = true
+			break
 		}
 		if key != 0 {
 			shown = false
@@ -5035,10 +5272,14 @@ func showTitle(o Options, s *session, startupOnly bool) error {
 			fmt.Printf("control warning: %v\n", e)
 			notices.post(time.Now(), controlNotice(e))
 		}
+		if e := pollTravel(); e != nil {
+			fmt.Printf("control warning: %v\n", e)
+			notices.post(time.Now(), controlNotice(e))
+		}
 		pollBuilds()
 		// The build page covers the film, which waits for it.
 		covered := desk.isOpen() || s.builds.open
-		if hold := covered && !hand.on; held && !covered || hold && !held && !paused {
+		if hold := covered && !hand.on; held && !covered && leave == nil || hold && !held && !paused {
 			var e error
 			if held = hold; held != paused {
 				e = dispatchControl(32, 0)

@@ -867,6 +867,9 @@ func (p *buildPage) done() {
 	if p.enter() && !buildShown.onButtonBefore() && !l.busy {
 		click(play.key)
 	}
+	if !p.quiet {
+		undoKeys()
+	}
 	number := versionNumber(r.Path())
 	at := x + 4*k
 	if number > 0 {
@@ -1041,6 +1044,8 @@ func (p *buildPage) help(w, h, end float32) {
 	b, k := &buildShown, p.k
 	s, color := p.hinted, textDim
 	switch {
+	case b.list.undone != "": // Also over a button: the mouse mostly still is on the one that was wrong.
+		s, color = b.list.undone, textBright
 	case s != "":
 	case p.said != "":
 		s = p.said

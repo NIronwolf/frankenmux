@@ -12,7 +12,14 @@ static int repeatable_key(int key) {
 // 4 is GLFW_MOD_ALT, 48 to 57 are the digits.
 // HELP_UP is the release of the slash key: holding it shows the shortcuts.
 // ASK_QUIT stands for quitting while the program first has something to ask.
-enum { ALT_DIGIT = 1000, HELP_UP = 1400, ASK_QUIT = 1420 };
+// UNDO and REDO go by the letter on the key: see on_key.
+enum { ALT_DIGIT = 1000, HELP_UP = 1400, UNDO = 1404, REDO = 1405, ASK_QUIT = 1420 };
+// undo_key is what Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y ask for, 0 for any other key. 1 is GLFW_MOD_SHIFT and 2 GLFW_MOD_CONTROL.
+static int undo_key(int letter, int mods) {
+  if (!(mods & 2) || (mods & 4)) return 0;
+  if (letter == 90) return mods & 1 ? REDO : UNDO;
+  return letter == 89 && !(mods & 1) ? REDO : 0;
+}
 static int key_queue[256], key_head, key_tail;
 static int encode_key(int key, int mods) {
   if ((mods & 4) && key >= 48 && key <= 57) key += ALT_DIGIT - 48;

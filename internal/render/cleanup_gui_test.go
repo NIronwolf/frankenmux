@@ -93,7 +93,7 @@ func TestCleanUp(t *testing.T) {
 		}
 		return os.Rename(from, to)
 	}
-	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: state, Rename: rename},
+	lib := onlyTemporary(t, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache"), Rename: rename},
 		titles.Folder{Path: library, Kind: titles.Movies, Main: true}, titles.Folder{Path: other, Kind: titles.Movies})
 	defer lib.Close()
 

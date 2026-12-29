@@ -308,6 +308,14 @@ func (o *overlay) markedPage(w, h, k float32) {
 	at := w - 20*k - back.space().X
 	imgui.SetCursorPos(imgui.NewVec2(at, 21*k))
 	o.helped(back, 0, help)
+	undo, redo, undoHelp, redoHelp := l.offers.buttons()
+	undo.cap, redo.cap = true, true
+	at -= redo.space().X + 12*k
+	imgui.SetCursorPos(imgui.NewVec2(at, 21*k))
+	o.helped(redo, 0, redoHelp)
+	at -= undo.space().X + 12*k
+	imgui.SetCursorPos(imgui.NewVec2(at, 21*k))
+	o.helped(undo, 0, undoHelp)
 	of := "All titles"
 	if l.only.key != "" {
 		of = l.only.name

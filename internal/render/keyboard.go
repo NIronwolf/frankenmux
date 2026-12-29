@@ -90,6 +90,10 @@ func boardKeys(b barState, alone bool) (rows [][]boardKey, others []boardKey) {
 	if !b.manual {
 		add("PgUp PgDn", "Chapter back, forward")
 	}
+	if !b.manual {
+		add("Ctrl+Z", "Undo")
+		add("Ctrl+Y", "Redo")
+	}
 	add("Del", del)
 	add("F11", "Full screen")
 	if !b.full {

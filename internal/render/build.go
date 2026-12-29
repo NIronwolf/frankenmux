@@ -852,6 +852,7 @@ type buildList struct {
 	sign     buildSign
 	rows     []buildRow
 	note     string // What became of the last click.
+	undone   string // What Ctrl+Z or Ctrl+Y did a moment ago.
 	busy     bool   // Files are being marked.
 }
 
@@ -1031,6 +1032,7 @@ func allOf(b building.Build, list []original) string {
 type toMark struct {
 	titles.File
 	final string
+	group int // The click, if that was for all.
 }
 
 // markRun is the versions that clicks in the list of builds want marked. They are marked one

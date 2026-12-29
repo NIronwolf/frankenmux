@@ -732,7 +732,6 @@ uintptr_t window_handle(void) {
   return 0;
 #endif
 }
-#ifdef FRANKENMUX_IMGUI
 // The letter on the key, for Ctrl+A and the like: keyboards differ in where it is.
 // Injected keys have no scancode, and without a keyboard GLFW must not be asked.
 static int letter_key(int key, int scancode) {
@@ -740,7 +739,6 @@ static int letter_key(int key, int scancode) {
   if (name && name[0] >= 'a' && name[0] <= 'z' && !name[1]) return name[0] - 'a' + GLFW_KEY_A;
   return key;
 }
-#endif
 static int last_key, last_action, last_mods, last_injected;
 const char *measurement_input_state(void) {
   static char state[256];
@@ -798,7 +796,8 @@ static void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
     on_close(w);
     return;
   }
-  enqueue_key(key, mods);
+  int undo = undo_key(letter_key(key, scancode), mods);
+  enqueue_key(undo ? undo : key, undo ? 0 : mods);
 }
 #ifdef FRANKENMUX_IMGUI
 // A step button is its key, held down for as long as it is pressed.

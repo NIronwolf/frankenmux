@@ -75,7 +75,7 @@ func TestBrowseTitles(t *testing.T) {
 	var status, picture statusLog
 	statusHook, pictureHook, holdInject = status.add, picture.add, true
 	defer func() { statusHook, pictureHook, browseHook, placeHook, holdInject = nil, nil, nil, nil, false }()
-	lib := titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: state, Cache: state}))
+	lib := titles.Open(titles.WithCache(nil, titles.Options{Config: state, Data: state, Cache: filepath.Join(state, "cache")}))
 	defer lib.Close()
 	done := make(chan error, 1)
 	go func() {

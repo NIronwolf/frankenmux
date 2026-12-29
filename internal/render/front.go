@@ -54,7 +54,9 @@ type session struct {
 	built       int // How many of the builds that have ended were told.
 	originals   chan markedOriginal
 	marking     markRun
+	groups      int      // How many clicks on Mark all others there were.
 	next        []string // Files to open instead of going back to the list.
+	history     *history
 
 	page   *onlyTitle // The page with the marked files is to be opened for this title,
 	from   *comeBack  // from this comparison,
@@ -332,15 +334,18 @@ func (s *session) browse(o *Options, b *browser) error {
 	type markEnd struct {
 		on  bool
 		err error
+		markChange
 	}
 	unmarks := make(chan markEnd)
 	gone := make(chan titles.Deleted)
 	stopDeleting := func() {}
+	marking := 0 // How many of them are under way.
 	setMark := func(file titles.File, on bool) {
+		marking++
 		jobs.Go(func() {
-			_, err := changeMark(b.lib, file, on)
+			now, err := changeMark(b.lib, file, on)
 			select {
-			case unmarks <- markEnd{on, err}:
+			case unmarks <- markEnd{on, err, markChange{was: file, is: now}}:
 			case <-ctx.Done():
 			}
 		})
@@ -380,12 +385,19 @@ func (s *session) browse(o *Options, b *browser) error {
 		b.group, b.files = groupForm{}, filesView{}
 	}()
 	b.settable = s.radarr != nil
+	s.history.wanted = nil
 	tests := make(chan connectTest)
 	var help peek
 	bar := barState{browse: true}
 	fresh := true
+	opening := time.Time{} // When a title was chosen.
+	noted := s.history.since
 	for {
-		event := nextInput()
+		event := 0
+		// A title that is about to open gets the keys that follow, as long as that does not take too long.
+		if !s.history.holds() && (len(s.releases) == 0 || time.Since(opening) > patience) {
+			event = nextInput()
+		}
 		if event == 0 {
 			if k, _ := decodeInput(heldKey()); k == keyNextRelease || k == keyPrevRelease || k == keyPageDown || k == keyPageUp {
 				event = k
@@ -398,6 +410,7 @@ func (s *session) browse(o *Options, b *browser) error {
 		}
 		switch key {
 		case keyQuit:
+			s.releases = nil
 			return nil
 		case keyFullscreen:
 			onMainTop(func() { C.fullscreen() })
@@ -433,6 +446,10 @@ func (s *session) browse(o *Options, b *browser) error {
 		case keyFileMark:
 			if r := b.files.row(clickedOn()); r != nil && r.markOff() == "" {
 				setMark(r.File, !r.marked)
+			}
+		case keyTakeBack, keyDoAgain:
+			if (!modal || b.files.id != 0 || b.building) && b.form.id == 0 && b.group.id == 0 {
+				s.wish(key == keyTakeBack)
 			}
 		case keyUnmarkFile:
 			if !modal {
@@ -504,8 +521,18 @@ func (s *session) browse(o *Options, b *browser) error {
 			opened = nil // After it.
 		}
 		select {
+		case t := <-s.history.ended:
+			key = -1
+			s.history.finish(t)
+			s.history.line, noted = t.said(true), s.history.since
+			b.say(time.Now(), s.history.line)
+			asked, filesAsked.title = titles.Title{}, titles.Title{} // What is chosen can be another now.
 		case m := <-unmarks:
 			key = -1
+			marking--
+			if m.err == nil {
+				s.history.noteMark(s.lib, m.markChange, 0)
+			}
 			switch {
 			case m.err != nil && m.on:
 				b.say(time.Now(), "Not marked. "+sentence(m.err))
@@ -535,6 +562,9 @@ func (s *session) browse(o *Options, b *browser) error {
 		case d := <-gone:
 			key = -1
 			b.deleted(d)
+			if d.Err == nil {
+				s.history.forget(d.Path)
+			}
 		case d := <-drops:
 			key = -1
 			if b.dialog() {
@@ -592,8 +622,26 @@ func (s *session) browse(o *Options, b *browser) error {
 			b.asking, b.builds, b.building, key = asking, builds, s.builds.open, -1
 		}
 		s.markNext(nil)
-		s.pollBuilds("", false)
+		undone := ""
+		if b.message == s.history.line && time.Now().Before(b.until) {
+			undone = b.message
+		}
+		s.pollBuilds(undone, false)
 		s.pollReel("")
+		if h := s.history; len(h.wanted) > 0 && h.busy == nil && marking == 0 && !s.marking.busy() {
+			w := h.wanted[0]
+			h.wanted = h.wanted[1:]
+			if st := h.find(w, nil); st != nil {
+				if st.done != nil { // It stays in the list, whatever is to be shown.
+					b.keep[st.done.key] = true
+				}
+				t := h.begin(st, w.back)
+				jobs.Go(func() { t.run(b.lib, false); h.ended <- t })
+			}
+		}
+		if o := s.history.offers(nil); o != b.offers {
+			b.offers, key = o, -1
+		}
 		if text := movingText(now); text != b.moving {
 			b.moving, key = text, -1
 		}
@@ -607,6 +655,11 @@ func (s *session) browse(o *Options, b *browser) error {
 		if s.radarr != nil && time.Now().After(b.until) {
 			if text := s.radarr.Failure(); text != "" {
 				b.message, b.until = text, time.Now().Add(3*noticeDuration)
+			}
+		}
+		if h := s.history; h.since != noted {
+			if noted = h.since; b.message == h.line {
+				b.until = time.Time{}
 			}
 		}
 		changed := b.refresh()
@@ -638,7 +691,9 @@ func (s *session) browse(o *Options, b *browser) error {
 			fresh = false
 		}
 		s.draw("")
-		if len(s.releases) > 0 {
+		if len(s.releases) == 0 {
+			opening = time.Now()
+		} else if marking == 0 && !s.history.pending() { // Else a mark or its undoing would be lost with the list.
 			b.until = time.Time{}
 			// Keys that were pressed since were meant for the list.
 			for k, _ := takeKey(); k != 0 && k != keyQuit; k, _ = takeKey() {
